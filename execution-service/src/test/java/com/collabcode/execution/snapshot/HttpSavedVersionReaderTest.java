@@ -250,4 +250,63 @@ class HttpSavedVersionReaderTest {
                 .isInstanceOf(RoomServiceUnavailableException.class)
                 .hasMessageContaining("Room service is unavailable");
     }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry sends module_ids in one call and handles 422 NO_ENTRY_FILE")
+    void readSnapshot_targetEntry_successAndNoEntryFile() {
+        responseStatus = 200;
+        responseBody = """
+                {
+                  "room_id": "test-room",
+                  "entry": "main.py",
+                  "modules": [
+                    {
+                      "module_id": "mod_entry",
+                      "name": "main.py",
+                      "content": "from helper import add\\nprint(add(2, 3))",
+                      "version": 2,
+                      "saved_by": { "member_id": "m_1", "display_name": "Ada" },
+                      "owner": { "member_id": "m_1", "display_name": "Ada" },
+                      "saved_at": "2026-11-01T10:00:00Z"
+                    },
+                    {
+                      "module_id": "mod_helper",
+                      "name": "helper.py",
+                      "content": "def add(a, b): return a + b",
+                      "version": 1,
+                      "saved_by": { "member_id": "m_2", "display_name": "Lin" },
+                      "owner": { "member_id": "m_2", "display_name": "Lin" },
+                      "saved_at": "2026-11-01T10:01:00Z"
+                    }
+                  ]
+                }
+                """;
+
+        HttpSavedVersionReader reader = new HttpSavedVersionReader(
+                objectMapper,
+                "http://127.0.0.1:" + port,
+                "secret-token"
+        );
+
+        SavedSource source = new SavedSource("entry", java.util.List.of("mod_helper"), null);
+        SnapshotResult result = reader.readSnapshot("test-room", source);
+
+        assertThat(result.getEntry()).isEqualTo("main.py");
+        assertThat(result.getModules()).hasSize(2);
+        assertThat(lastReceivedBody.get()).contains("\"target\":\"entry\"").contains("\"mod_helper\"");
+
+        responseStatus = 422;
+        responseBody = """
+                {
+                  "error": {
+                    "code": "NO_ENTRY_FILE",
+                    "message": "No entry file is set."
+                  }
+                }
+                """;
+        SavedSource allSource = new SavedSource("entry", "all", null);
+        assertThatThrownBy(() -> reader.readSnapshot("test-room", allSource))
+                .isInstanceOf(com.collabcode.execution.exception.NoEntryFileException.class)
+                .hasMessage("No entry file is set.");
+    }
 }

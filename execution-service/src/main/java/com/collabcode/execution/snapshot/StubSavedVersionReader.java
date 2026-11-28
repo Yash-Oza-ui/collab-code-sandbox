@@ -3,6 +3,7 @@ package com.collabcode.execution.snapshot;
 import com.collabcode.execution.exception.ModuleNotFoundException;
 import com.collabcode.execution.exception.ModuleNotRunnableException;
 import com.collabcode.execution.exception.ModuleNotSavedException;
+import com.collabcode.execution.exception.NoEntryFileException;
 import com.collabcode.execution.exception.RoomServiceUnavailableException;
 import com.collabcode.execution.model.SavedSource;
 import org.springframework.context.annotation.Profile;
@@ -74,6 +75,10 @@ public class StubSavedVersionReader implements SavedVersionReader {
         }
 
         // target: "entry"
+        if (roomId != null && roomId.contains("no-entry")) {
+            throw new NoEntryFileException(null, "No entry file is set.");
+        }
+
         List<SnapshotModule> modules = new ArrayList<>();
         SnapshotModule mainMod = new SnapshotModule(
                 "mod_9Qx7mBvA2nR0",
@@ -99,15 +104,22 @@ public class StubSavedVersionReader implements SavedVersionReader {
             modules.add(helperMod);
         } else if (source.getModule_ids() instanceof List<?> list) {
             for (Object id : list) {
+                String idStr = String.valueOf(id);
+                if (idStr.contains("not_found")) {
+                    throw new ModuleNotFoundException(null, "Module not found: " + idStr);
+                }
+                if (idStr.contains("not_saved") || idStr.contains("never_saved")) {
+                    throw new ModuleNotSavedException(null, "Module '" + idStr + "' has never been saved. Save it first.");
+                }
                 if ("mod_5Lm8Np2Qr4St".equals(id)) {
                     modules.add(helperMod);
                 } else if ("mod_9Qx7mBvA2nR0".equals(id)) {
                     modules.add(mainMod);
                 } else {
                     modules.add(new SnapshotModule(
-                            String.valueOf(id),
-                            "module_" + id + ".py",
-                            "print(\"hello from \" + '" + id + "')\n",
+                            idStr,
+                            "module_" + idStr + ".py",
+                            "print(\"hello from \" + '" + idStr + "')\n",
                             1,
                             ada,
                             ada,

@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
@@ -632,5 +633,135 @@ public class ModuleService {
                 .filter(m -> !m.pending() && m.isEntry())
                 .findFirst()
                 .orElse(null);
+    }
+
+    /** Immutable snapshot of a single saved module version (T-17 V2.8, US-47, US-48). */
+    public record SnapshotModuleData(
+            String moduleId,
+            String name,
+            String content,
+            int version,
+            String ownerMemberId,
+            String savedByMemberId,
+            String savedByDisplayName,
+            Instant savedAt) {}
+
+    /** Atomic snapshot read result for a single run (T-17 V2.8). */
+    public record SnapshotReadResult(
+            String entryName,
+            List<SnapshotModuleData> modules) {}
+
+    public static final class SnapshotException extends RuntimeException {
+        private final int status;
+        private final String code;
+
+        public SnapshotException(int status, String code, String message) {
+            super(message);
+            this.status = status;
+            this.code = code;
+        }
+
+        public int status() { return status; }
+        public String code() { return code; }
+    }
+
+    /**
+     * Atomically reads a single runnable saved module for {@code target: "module"} (US-47).
+     */
+    public synchronized SnapshotReadResult readModuleSnapshot(String roomId, String moduleId) {
+        requireOpenRoom(roomId);
+        if (moduleId == null || moduleId.isBlank()) {
+            throw new SnapshotException(422, "INVALID_REQUEST",
+                    "Field 'module_id' is required when target is 'module'.");
+        }
+        ModuleRecord module = find(roomId, moduleId);
+        if (module == null || module.pending()) {
+            throw new SnapshotException(404, "MODULE_NOT_FOUND", "Module not found: " + moduleId);
+        }
+        if (!module.runnable()) {
+            throw new SnapshotException(422, "MODULE_NOT_RUNNABLE",
+                    "Module '" + module.name() + "' is not marked runnable.");
+        }
+        if (module.version() == 0 || module.savedAt() == null) {
+            throw new SnapshotException(422, "MODULE_NOT_SAVED",
+                    "Module '" + module.name() + "' has never been saved. Save it first.");
+        }
+        return new SnapshotReadResult(module.name(), List.of(toSnapshotModuleData(module)));
+    }
+
+    /**
+     * Atomically reads the entry file and selected (or all) modules for {@code target: "entry"} (US-48).
+     * Executed under {@code ModuleService}'s monitor lock so a concurrent save cannot mix versions.
+     */
+    public synchronized SnapshotReadResult readEntrySnapshot(String roomId, Object moduleIdsObj) {
+        requireOpenRoom(roomId);
+        ModuleRecord entryModule = findEntryModule(roomId);
+        if (entryModule == null) {
+            throw new SnapshotException(422, "NO_ENTRY_FILE", "No entry file is set.");
+        }
+        if (entryModule.version() == 0 || entryModule.savedAt() == null) {
+            throw new SnapshotException(422, "MODULE_NOT_SAVED",
+                    "Module '" + entryModule.name() + "' has never been saved. Save it first.");
+        }
+
+        List<ModuleRecord> modulesToInclude = new ArrayList<>();
+        modulesToInclude.add(entryModule);
+
+        if ("all".equals(moduleIdsObj)) {
+            List<ModuleRecord> allApproved = getApprovedModules(roomId);
+            for (ModuleRecord m : allApproved) {
+                if (m.version() == 0 || m.savedAt() == null) {
+                    throw new SnapshotException(422, "MODULE_NOT_SAVED",
+                            "Module '" + m.name() + "' has never been saved. Save it first.");
+                }
+                if (!m.moduleId().equals(entryModule.moduleId())) {
+                    modulesToInclude.add(m);
+                }
+            }
+        } else if (moduleIdsObj instanceof List<?> idList) {
+            if (idList.isEmpty()) {
+                throw new SnapshotException(422, "INVALID_REQUEST",
+                        "Field 'module_ids' array must not be empty.");
+            }
+            for (Object idObj : idList) {
+                if (!(idObj instanceof String mid) || mid.isBlank()) {
+                    throw new SnapshotException(422, "INVALID_REQUEST",
+                            "Field 'module_ids' must contain non-blank strings.");
+                }
+                ModuleRecord m = find(roomId, mid);
+                if (m == null || m.pending()) {
+                    throw new SnapshotException(404, "MODULE_NOT_FOUND",
+                            "Module not found: " + mid);
+                }
+                if (m.version() == 0 || m.savedAt() == null) {
+                    throw new SnapshotException(422, "MODULE_NOT_SAVED",
+                            "Module '" + m.name() + "' has never been saved. Save it first.");
+                }
+                if (!m.moduleId().equals(entryModule.moduleId()) && !modulesToInclude.contains(m)) {
+                    modulesToInclude.add(m);
+                }
+            }
+        } else {
+            throw new SnapshotException(422, "INVALID_REQUEST",
+                    "Field 'module_ids' must be 'all' or a non-empty list of module IDs.");
+        }
+
+        List<SnapshotModuleData> snapshotData = modulesToInclude.stream()
+                .map(ModuleService::toSnapshotModuleData)
+                .toList();
+        return new SnapshotReadResult(entryModule.name(), snapshotData);
+    }
+
+    private static SnapshotModuleData toSnapshotModuleData(ModuleRecord m) {
+        return new SnapshotModuleData(
+                m.moduleId(),
+                m.name(),
+                m.savedText() != null ? m.savedText() : "",
+                m.version(),
+                m.ownerMemberId(),
+                m.savedByMemberId(),
+                m.savedByDisplayName(),
+                m.savedAt()
+        );
     }
 }
