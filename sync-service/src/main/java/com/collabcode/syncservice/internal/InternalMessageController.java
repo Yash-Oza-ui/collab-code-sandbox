@@ -233,97 +233,26 @@ public class InternalMessageController {
                     "Module service is unavailable.", null);
         }
 
-        if ("module".equals(target)) {
-            String moduleId = (String) sourceMap.get("module_id");
-            if (moduleId == null || moduleId.isBlank()) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST",
-                        "Field 'module_id' is required when target is 'module'.", null);
-            }
+        try {
+            ModuleService.SnapshotReadResult snapshot = "module".equals(target)
+                    ? moduleService.readModuleSnapshot(roomId, (String) sourceMap.get("module_id"))
+                    : moduleService.readEntrySnapshot(roomId, sourceMap.get("module_ids"));
 
-            ModuleRecord module = moduleService.find(roomId, moduleId);
-            if (module == null || module.pending()) {
-                return error(HttpStatus.NOT_FOUND, "MODULE_NOT_FOUND",
-                        "Module not found: " + moduleId, null);
-            }
-            if (!module.runnable()) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "MODULE_NOT_RUNNABLE",
-                        "Module '" + module.name() + "' is not marked runnable.", null);
-            }
-            if (module.version() == 0 || module.savedAt() == null) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "MODULE_NOT_SAVED",
-                        "Module '" + module.name() + "' has never been saved. Save it first.", null);
-            }
-
-            Map<String, Object> moduleEntry = buildSnapshotModule(room, module);
-            Map<String, Object> resp = new LinkedHashMap<>();
-            resp.put("room_id", roomId);
-            resp.put("entry", module.name());
-            resp.put("modules", List.of(moduleEntry));
-            return ResponseEntity.ok(resp);
-        } else {
-            // target: "entry"
-            ModuleRecord entryModule = moduleService.findEntryModule(roomId);
-            if (entryModule == null) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "NO_ENTRY_FILE",
-                        "No entry file is set.", null);
-            }
-            if (entryModule.version() == 0 || entryModule.savedAt() == null) {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "MODULE_NOT_SAVED",
-                        "Module '" + entryModule.name() + "' has never been saved. Save it first.", null);
-            }
-
-            Object moduleIdsObj = sourceMap.get("module_ids");
-            List<ModuleRecord> modulesToInclude = new ArrayList<>();
-            modulesToInclude.add(entryModule);
-
-            if ("all".equals(moduleIdsObj)) {
-                List<ModuleRecord> allApproved = moduleService.getApprovedModules(roomId);
-                for (ModuleRecord m : allApproved) {
-                    if (m.version() == 0 || m.savedAt() == null) {
-                        return error(HttpStatus.UNPROCESSABLE_ENTITY, "MODULE_NOT_SAVED",
-                                "Module '" + m.name() + "' has never been saved. Save it first.", null);
-                    }
-                    if (!m.moduleId().equals(entryModule.moduleId())) {
-                        modulesToInclude.add(m);
-                    }
-                }
-            } else if (moduleIdsObj instanceof List<?> idList) {
-                for (Object idObj : idList) {
-                    if (!(idObj instanceof String mid) || mid.isBlank()) {
-                        return error(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST",
-                                "Field 'module_ids' must contain non-blank strings.", null);
-                    }
-                    ModuleRecord m = moduleService.find(roomId, mid);
-                    if (m == null || m.pending()) {
-                        return error(HttpStatus.NOT_FOUND, "MODULE_NOT_FOUND",
-                                "Module not found: " + mid, null);
-                    }
-                    if (m.version() == 0 || m.savedAt() == null) {
-                        return error(HttpStatus.UNPROCESSABLE_ENTITY, "MODULE_NOT_SAVED",
-                                "Module '" + m.name() + "' has never been saved. Save it first.", null);
-                    }
-                    if (!m.moduleId().equals(entryModule.moduleId()) && !modulesToInclude.contains(m)) {
-                        modulesToInclude.add(m);
-                    }
-                }
-            } else {
-                return error(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST",
-                        "Field 'module_ids' must be 'all' or a list of module IDs.", null);
-            }
-
-            List<Map<String, Object>> moduleList = modulesToInclude.stream()
+            List<Map<String, Object>> moduleList = snapshot.modules().stream()
                     .map(m -> buildSnapshotModule(room, m))
                     .toList();
 
             Map<String, Object> resp = new LinkedHashMap<>();
             resp.put("room_id", roomId);
-            resp.put("entry", entryModule.name());
+            resp.put("entry", snapshot.entryName());
             resp.put("modules", moduleList);
             return ResponseEntity.ok(resp);
+        } catch (ModuleService.SnapshotException e) {
+            return error(HttpStatus.valueOf(e.status()), e.code(), e.getMessage(), null);
         }
     }
 
-    private static Map<String, Object> buildSnapshotModule(Room room, ModuleRecord module) {
+    private static Map<String, Object> buildSnapshotModule(Room room, ModuleService.SnapshotModuleData module) {
         Member ownerMember = room.getMembers().get(module.ownerMemberId());
         String ownerDisplayName = ownerMember != null ? ownerMember.getDisplayName() : module.ownerMemberId();
         Map<String, Object> owner = new LinkedHashMap<>();
@@ -337,7 +266,7 @@ public class InternalMessageController {
         Map<String, Object> modEntry = new LinkedHashMap<>();
         modEntry.put("module_id", module.moduleId());
         modEntry.put("name", module.name());
-        modEntry.put("content", module.savedText());
+        modEntry.put("content", module.content());
         modEntry.put("version", module.version());
         modEntry.put("owner", owner);
         modEntry.put("saved_by", savedBy);

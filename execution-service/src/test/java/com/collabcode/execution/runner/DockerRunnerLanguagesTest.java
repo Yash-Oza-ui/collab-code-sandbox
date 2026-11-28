@@ -235,4 +235,49 @@ class DockerRunnerLanguagesTest {
             return !finishes;
         }
     }
+
+    @Test
+    @DisplayName("US-48: Multi-file compile and run commands work for all five DR1 languages")
+    void multiFileCompileAndRunCommands_allFiveLanguages() {
+        // C++
+        RunSpec cppSpec = new RunSpec("cpp",
+                List.of(new RunFile("main.cpp", ""), new RunFile("helper.cpp", ""), new RunFile("helper.h", "")),
+                "main.cpp", "");
+        List<String> cppCompile = runner.buildCompileCommand("cpp", cppSpec);
+        assertTrue(cppCompile.contains("/sandbox/code/main.cpp"));
+        assertTrue(cppCompile.contains("/sandbox/code/helper.cpp"));
+        assertFalse(cppCompile.contains("/sandbox/code/helper.h"));
+        assertTrue(cppCompile.contains("-I/sandbox/code"));
+        assertEquals(List.of("/sandbox/build/a.out"), runner.buildRunCommand("cpp", cppSpec));
+
+        // C
+        RunSpec cSpec = new RunSpec("c",
+                List.of(new RunFile("main.c", ""), new RunFile("helper.c", "")),
+                "main.c", "");
+        List<String> cCompile = runner.buildCompileCommand("c", cSpec);
+        assertTrue(cCompile.contains("/sandbox/code/main.c"));
+        assertTrue(cCompile.contains("/sandbox/code/helper.c"));
+        assertEquals(List.of("/sandbox/build/a.out"), runner.buildRunCommand("c", cSpec));
+
+        // Java
+        RunSpec javaSpec = new RunSpec("java",
+                List.of(new RunFile("Main.java", ""), new RunFile("Helper.java", "")),
+                "Main.java", "");
+        List<String> javaCompile = runner.buildCompileCommand("java", javaSpec);
+        assertTrue(javaCompile.contains("/sandbox/code/Main.java"));
+        assertTrue(javaCompile.contains("/sandbox/code/Helper.java"));
+        assertEquals(List.of("java", "-cp", "/sandbox/build", "Main"), runner.buildRunCommand("java", javaSpec));
+
+        // Python
+        RunSpec pySpec = new RunSpec("python",
+                List.of(new RunFile("main.py", ""), new RunFile("helper.py", "")),
+                "main.py", "");
+        assertEquals(List.of("python", "/sandbox/code/main.py"), runner.buildRunCommand("python", pySpec));
+
+        // JavaScript
+        RunSpec jsSpec = new RunSpec("javascript",
+                List.of(new RunFile("main.js", ""), new RunFile("helper.js", "")),
+                "main.js", "");
+        assertEquals(List.of("node", "/sandbox/code/main.js"), runner.buildRunCommand("javascript", jsSpec));
+    }
 }

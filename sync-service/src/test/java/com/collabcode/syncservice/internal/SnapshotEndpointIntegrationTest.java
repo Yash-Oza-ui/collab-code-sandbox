@@ -232,4 +232,205 @@ class SnapshotEndpointIntegrationTest {
         assertThat(json.get("error").get("code").asText()).isEqualTo("INVALID_REQUEST");
         assertThat(json.get("error").get("message").asText()).contains("Open mode rooms");
     }
+
+    // ------------------------------------------------------------------ US-48: target: "entry"
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with selected module_ids includes entry + selected only, excludes unselected")
+    void snapshot_targetEntry_selectedModules_returnsEntryAndSelectedOnly() throws Exception {
+        String roomId = "openRoomEntrySelected1";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        room.getMembers().put(alice.getMemberId(), alice);
+        roomStore.put(room);
+
+        ModuleRecord mainMod = moduleService.createModule(roomId, host.getMemberId(), "main.py", false);
+        moduleService.saveModule(roomId, mainMod.moduleId(), host, "from helper import add\nprint(add(2, 3))\n");
+        moduleService.setEntry(roomId, mainMod.moduleId(), host, "owner-tok", true);
+
+        ModuleRecord helperMod = moduleService.createModule(roomId, alice.getMemberId(), "helper.py", false);
+        moduleService.saveModule(roomId, helperMod.moduleId(), alice, "def add(a, b): return a + b\n");
+
+        ModuleRecord extraMod = moduleService.createModule(roomId, alice.getMemberId(), "extra.py", false);
+        moduleService.saveModule(roomId, extraMod.moduleId(), alice, "SECRET_TEXT = 'never read'\n");
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": ["%s"]
+                  }
+                }
+                """.formatted(helperMod.moduleId());
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(200);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("room_id").asText()).isEqualTo(roomId);
+        assertThat(json.get("entry").asText()).isEqualTo("main.py");
+        assertThat(json.get("modules")).hasSize(2);
+        assertThat(json.get("modules").get(0).get("module_id").asText()).isEqualTo(mainMod.moduleId());
+        assertThat(json.get("modules").get(0).get("name").asText()).isEqualTo("main.py");
+        assertThat(json.get("modules").get(1).get("module_id").asText()).isEqualTo(helperMod.moduleId());
+        assertThat(json.get("modules").get(1).get("name").asText()).isEqualTo("helper.py");
+        assertThat(resp.body()).doesNotContain("extra.py").doesNotContain("SECRET_TEXT");
+    }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with module_ids='all' returns entry + all approved modules")
+    void snapshot_targetEntry_allModules_returnsAll() throws Exception {
+        String roomId = "openRoomEntryAll12345";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        room.getMembers().put(alice.getMemberId(), alice);
+        roomStore.put(room);
+
+        ModuleRecord mainMod = moduleService.createModule(roomId, host.getMemberId(), "main.py", false);
+        moduleService.saveModule(roomId, mainMod.moduleId(), host, "print('main')\n");
+        moduleService.setEntry(roomId, mainMod.moduleId(), host, "owner-tok", true);
+
+        ModuleRecord helperMod = moduleService.createModule(roomId, alice.getMemberId(), "helper.py", false);
+        moduleService.saveModule(roomId, helperMod.moduleId(), alice, "x = 1\n");
+
+        ModuleRecord pendingMod = moduleService.createModule(roomId, alice.getMemberId(), "pending.py", true);
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": "all"
+                  }
+                }
+                """;
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(200);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("entry").asText()).isEqualTo("main.py");
+        assertThat(json.get("modules")).hasSize(2);
+        assertThat(resp.body()).doesNotContain(pendingMod.moduleId());
+    }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with no entry file set returns 422 NO_ENTRY_FILE")
+    void snapshot_targetEntry_noEntryFile_returns422NoEntryFile() throws Exception {
+        String roomId = "openRoomNoEntry123456";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        roomStore.put(room);
+
+        ModuleRecord mod = moduleService.createModule(roomId, host.getMemberId(), "helper.py", false);
+        moduleService.saveModule(roomId, mod.moduleId(), host, "x = 1\n");
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": "all"
+                  }
+                }
+                """;
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(422);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("error").get("code").asText()).isEqualTo("NO_ENTRY_FILE");
+        assertThat(json.get("error").get("message").asText()).contains("No entry file");
+    }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with unknown module_id returns 404 MODULE_NOT_FOUND")
+    void snapshot_targetEntry_unknownModule_returns404ModuleNotFound() throws Exception {
+        String roomId = "openRoomUnknownMod123";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        roomStore.put(room);
+
+        ModuleRecord mainMod = moduleService.createModule(roomId, host.getMemberId(), "main.py", false);
+        moduleService.saveModule(roomId, mainMod.moduleId(), host, "print('hi')\n");
+        moduleService.setEntry(roomId, mainMod.moduleId(), host, "owner-tok", true);
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": ["mod_does_not_exist"]
+                  }
+                }
+                """;
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(404);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("error").get("code").asText()).isEqualTo("MODULE_NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with never-saved module returns 422 MODULE_NOT_SAVED naming the module")
+    void snapshot_targetEntry_neverSavedModule_returns422NamingModule() throws Exception {
+        String roomId = "openRoomNeverSaved123";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        roomStore.put(room);
+
+        ModuleRecord mainMod = moduleService.createModule(roomId, host.getMemberId(), "main.py", false);
+        moduleService.saveModule(roomId, mainMod.moduleId(), host, "print('hi')\n");
+        moduleService.setEntry(roomId, mainMod.moduleId(), host, "owner-tok", true);
+
+        ModuleRecord unsavedMod = moduleService.createModule(roomId, host.getMemberId(), "unsaved_helper.py", false);
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": ["%s"]
+                  }
+                }
+                """.formatted(unsavedMod.moduleId());
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(422);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("error").get("code").asText()).isEqualTo("MODULE_NOT_SAVED");
+        assertThat(json.get("error").get("message").asText()).contains("unsaved_helper.py");
+    }
+
+    @Test
+    @DisplayName("US-48: Snapshot target=entry with empty module_ids array returns 422 INVALID_REQUEST")
+    void snapshot_targetEntry_emptyModuleIds_returns422InvalidRequest() throws Exception {
+        String roomId = "openRoomEmptyIds12345";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("owner-tok"));
+        room.getMembers().put(host.getMemberId(), host);
+        roomStore.put(room);
+
+        ModuleRecord mainMod = moduleService.createModule(roomId, host.getMemberId(), "main.py", false);
+        moduleService.saveModule(roomId, mainMod.moduleId(), host, "print('hi')\n");
+        moduleService.setEntry(roomId, mainMod.moduleId(), host, "owner-tok", true);
+
+        String requestBody = """
+                {
+                  "source": {
+                    "kind": "saved",
+                    "target": "entry",
+                    "module_ids": []
+                  }
+                }
+                """;
+
+        HttpResponse<String> resp = postSnapshot(roomId, requestBody, TOKEN);
+        assertThat(resp.statusCode()).isEqualTo(422);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        assertThat(json.get("error").get("code").asText()).isEqualTo("INVALID_REQUEST");
+    }
 }
