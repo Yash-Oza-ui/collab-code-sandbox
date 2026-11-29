@@ -441,6 +441,25 @@ public class ControlHandler extends AbstractWebSocketHandler {
     }
 
     /**
+     * Close all open document sockets subscribed to a deleted module (US-41, FR21.4).
+     */
+    public void closeModuleDocSockets(String roomId, String moduleId) {
+        if (registry == null || roomId == null || moduleId == null) {
+            return;
+        }
+        for (WebSocketSession target : registry.getAllSessionsInRoom(roomId)) {
+            if (moduleId.equals(target.getAttributes().get("docId"))) {
+                try {
+                    target.close(new CloseStatus(1000, "Module deleted"));
+                } catch (Exception e) {
+                    log.debug("Control: failed to close doc socket for deleted module={} room={}: {}",
+                            moduleId, roomId, e.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
      * Broadcast an {@code audit-entry} message to every control socket in the room (US-58, V2.23; FR34).
      */
     public void broadcastAuditEntry(String roomId, Room.AuditLogEntry entry) {

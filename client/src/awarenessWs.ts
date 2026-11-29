@@ -1026,7 +1026,21 @@ export function connectAwarenessWs(
           } else if (msg.type === 'analysis-result') {
             onAnalysisResult?.(msg as AnalysisResultMessage)
           } else if (msg.type === 'module-updated') {
-            onModuleUpdated?.(msg as ModuleUpdatedMessage)
+            const updatedModule = msg as ModuleUpdatedMessage
+            if (updatedModule.deleted && updatedModule.module_id) {
+              closeModuleSocket(updatedModule.module_id)
+              const managed = managedModuleDocs.get(updatedModule.module_id)
+              if (managed) {
+                managedModuleDocs.delete(updatedModule.module_id)
+                managed.destroy()
+              }
+              if (activeDocId === updatedModule.module_id) {
+                closeDocumentSocket()
+                activeDocId = undefined
+                currentActiveDoc = undefined
+              }
+            }
+            onModuleUpdated?.(updatedModule)
           } else if (msg.type === 'edit-access-requested') {
             onEditAccessRequested?.(msg as EditAccessRequestedMessage)
           } else if (msg.type === 'edit-access-responded') {

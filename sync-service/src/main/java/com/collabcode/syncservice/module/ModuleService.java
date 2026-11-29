@@ -530,7 +530,76 @@ public class ModuleService {
      * Callable only by the module owner.
      */
     public synchronized ModuleRecord setRunnable(String roomId, String moduleId, Member caller, boolean runnable) {
-        requireOpenRoom(roomId);
+        ModuleRecord module = requireOwnedApprovedModule(roomId, moduleId, caller).module();
+        module.setRunnable(runnable);
+        return module;
+    }
+
+    /**
+     * Rename an approved module (US-41, FR21.4, V2.6, V2.25).
+     * Callable only by the module owner. Preserves {@code module_id}, writers,
+     * runnable status, entry flag, and saved versions.
+     */
+    public synchronized ModuleRecord renameModule(String roomId, String moduleId, Member caller, String newName) {
+        OwnedModuleContext ctx = requireOwnedApprovedModule(roomId, moduleId, caller);
+        Room room = ctx.room();
+        ModuleRecord module = ctx.module();
+
+        String trimmed = newName == null ? null : newName.trim();
+        ModuleFileNameValidator.validate(trimmed, room.getLanguage());
+
+        Map<String, ModuleRecord> modules = byRoom.get(roomId);
+        if (modules != null && modules.values().stream()
+                .anyMatch(other -> !other.moduleId().equals(moduleId) && other.name().equals(trimmed))) {
+            throw new IllegalStateException("NAME_TAKEN");
+        }
+
+        module.setName(trimmed);
+        return module;
+    }
+
+    /**
+     * Delete an approved module along with its writers, saved versions, and entry flag (US-41, FR21.4, V2.6, V2.25).
+     * Callable only by the module owner.
+     */
+    public synchronized ModuleRecord deleteModule(String roomId, String moduleId, Member caller) {
+        ModuleRecord module = requireOwnedApprovedModule(roomId, moduleId, caller).module();
+        Map<String, ModuleRecord> modules = byRoom.get(roomId);
+        if (modules != null) {
+            modules.remove(moduleId);
+        }
+        module.clearDeletedState();
+        return module;
+    }
+
+    /**
+     * Transfer ownership of an approved module to another non-Observer room member (US-41, FR21.4, FR21.3).
+     * Uses {@link ModuleRecord#transferOwnership(String)} so the module always has exactly one owner.
+     */
+    public synchronized ModuleRecord transferModule(String roomId, String moduleId, Member caller, String toMemberId) {
+        OwnedModuleContext ctx = requireOwnedApprovedModule(roomId, moduleId, caller);
+        Room room = ctx.room();
+        ModuleRecord module = ctx.module();
+
+        if (toMemberId == null || toMemberId.isBlank()) {
+            throw new IllegalArgumentException("INVALID_REQUEST");
+        }
+        Member target = room.getMembers().get(toMemberId);
+        if (target == null) {
+            throw new IllegalArgumentException("MEMBER_NOT_FOUND");
+        }
+        if (target.getRole() == Role.OBSERVER) {
+            throw new IllegalArgumentException("OBSERVER_CANNOT_OWN");
+        }
+
+        module.transferOwnership(toMemberId);
+        return module;
+    }
+
+    private record OwnedModuleContext(Room room, ModuleRecord module) {}
+
+    private OwnedModuleContext requireOwnedApprovedModule(String roomId, String moduleId, Member caller) {
+        Room room = requireOpenRoom(roomId);
         if (caller == null) {
             throw new IllegalArgumentException("SESSION_NOT_FOUND");
         }
@@ -538,14 +607,13 @@ public class ModuleService {
         if (module == null) {
             throw new IllegalStateException("MODULE_NOT_FOUND");
         }
-        if (module.pending()) {
-            throw new IllegalStateException("MODULE_PENDING");
-        }
         if (!caller.getMemberId().equals(module.ownerMemberId())) {
             throw new SecurityException("NOT_MODULE_OWNER");
         }
-        module.setRunnable(runnable);
-        return module;
+        if (module.pending()) {
+            throw new IllegalStateException("MODULE_PENDING");
+        }
+        return new OwnedModuleContext(room, module);
     }
 
     /**

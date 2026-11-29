@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Authoritative Open-workspace module state needed by the V2.5/V2.6 boundary (FR20.1, DR4, US-39). */
 public final class ModuleRecord {
     private final String moduleId;
-    private final String name;
+    private volatile String name;
     private volatile String ownerMemberId;
     private final Set<String> writers = ConcurrentHashMap.newKeySet();
     private volatile boolean runnable = true;
@@ -44,6 +44,7 @@ public final class ModuleRecord {
 
     public String moduleId() { return moduleId; }
     public String name() { return name; }
+    public synchronized void setName(String name) { this.name = name; }
     public String ownerMemberId() { return ownerMemberId; }
     public Set<String> writers() { return writers; }
 
@@ -132,5 +133,19 @@ public final class ModuleRecord {
                 when);
         this.savedVersions.add(snapshot);
         return snapshot;
+    }
+
+    /**
+     * Clears saved versions, text, write-access list, and entry flag when deleted (US-41, FR21.4).
+     */
+    public synchronized void clearDeletedState() {
+        this.writers.clear();
+        this.savedVersions.clear();
+        this.savedText = "";
+        this.savedByMemberId = null;
+        this.savedByDisplayName = null;
+        this.savedAt = null;
+        this.isEntry = false;
+        this.dirty = false;
     }
 }
