@@ -9,6 +9,7 @@ import {
   listPendingModules,
   requestModule,
   revokeWriteAccess,
+  saveModule,
   setModuleEntry,
   setModuleRunnable,
   validateModuleName,
@@ -662,6 +663,91 @@ describe('setModuleEntry', () => {
       expect(res.status).toBe(404)
       expect(res.code).toBe('MODULE_NOT_FOUND')
       expect(res.error).toBe('Module not found in this workspace.')
+    }
+  })
+})
+
+describe('saveModule size limit (US-63)', () => {
+  const ctx = (fetchMock: ReturnType<typeof vi.fn>) => ({
+    roomId: 'room-123',
+    sessionId: 'sess-writer',
+    fetchFn: fetchMock as unknown as typeof fetch,
+    baseUrl: 'http://localhost:8081',
+  })
+
+  it('shows the server message, never the raw code, when a save is over the size limit', async () => {
+    const message = 'This module is too large to save. The module size limit is 1048576 bytes. Make it smaller and save again.'
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ request_id: null, error: { code: 'LIMIT_REACHED', message, retry_after_seconds: null } }),
+    })
+
+    const res = await saveModule(ctx(fetchMock), 'mod_big', 'x'.repeat(10))
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8081/v1/rooms/room-123/modules/mod_big/save',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ text: 'x'.repeat(10) }) }),
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.status).toBe(409)
+      expect(res.code).toBe('LIMIT_REACHED')
+      expect(res.error).toBe(message)
+    }
+  })
+
+  it('falls back to plain words when the refusal has no message', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: { code: 'LIMIT_REACHED' } }),
+    })
+
+    const res = await saveModule(ctx(fetchMock), 'mod_big', 'x')
+
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error).toBe('This module is too large to save. Make it smaller and save again.')
+      expect(res.error).not.toContain('LIMIT_REACHED')
+    }
+  })
+})
+
+describe('module count limit messages (US-63)', () => {
+  const limitResponse = () =>
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: { code: 'LIMIT_REACHED', message: 'LIMIT_REACHED' } }),
+    })
+  const hostCtx = (fetchMock: ReturnType<typeof vi.fn>) => ({
+    roomId: 'room-123',
+    sessionId: 'sess-host',
+    ownerToken: 'token-secret',
+    fetchFn: fetchMock as unknown as typeof fetch,
+    baseUrl: 'http://localhost:8081',
+  })
+
+  it('shows a plain module-limit message when creating a module past the limit', async () => {
+    const res = await createModule(hostCtx(limitResponse()), 'eleventh.py')
+
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.status).toBe(409)
+      expect(res.error).toBe('This workspace has reached its module limit. Please ask the Host to free up space.')
+    }
+  })
+
+  it('shows a plain module-limit message when the Host approves a request past the limit', async () => {
+    const res = await approveModule(hostCtx(limitResponse()), 'mod_pending')
+
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.status).toBe(409)
+      expect(res.error).toBe(
+        'This workspace has reached its module limit. Please decline a pending request or free up space.',
+      )
     }
   })
 })

@@ -766,4 +766,33 @@ class ModuleControllerUnitTest {
                         org.mockito.ArgumentMatchers.eq(false),
                         org.mockito.ArgumentMatchers.any());
     }
+
+    @Test
+    @DisplayName("US-63: save over the size limit is 409 LIMIT_REACHED naming the limit; nothing saved or broadcast")
+    void us63_saveOverSizeLimit_returns409_andKeepsPreviousVersion() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(moduleService, "maxModuleSizeBytes", 8L);
+        ModuleRecord mod = moduleService.createModule(OPEN_ROOM_ID, host.getMemberId(), "big.py", false);
+
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/save")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Session-Id", HOST_SESSION)
+                        .content("{\"text\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(1));
+        broadcasts.clear();
+
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/save")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Session-Id", HOST_SESSION)
+                        .content("{\"text\":\"123456789\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("LIMIT_REACHED"))
+                .andExpect(jsonPath("$.error.message").value(
+                        "This module is too large to save. The module size limit is 8 bytes. "
+                                + "Make it smaller and save again."));
+
+        assertThat(mod.version()).isEqualTo(1);
+        assertThat(mod.savedText()).isEqualTo("12345678");
+        assertThat(broadcasts).isEmpty();
+    }
 }

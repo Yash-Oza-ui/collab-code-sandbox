@@ -12,10 +12,20 @@ The following tests were conducted on a local Windows development machine using 
 |---|---:|---:|---:|---:|---|
 | T1-O (Open Room) | 10 | 5 | 8.20 ms | 200 ms | PASS |
 | T1-P (Pair Room) | 10 | Not applicable | 4.16 ms | 200 ms | PASS |
+| T1-O, modules near the size limit | 10 | 5 × ~893 KB | 12.06 ms | 200 ms | PASS |
 
 Evidence:
 - `docs/us63-baseline/T1-O.json`
 - `docs/us63-baseline/T1-P.json`
+- `docs/us63-baseline/T1-O-near-limit.json`
+
+The near-limit run used the harness unchanged, with the people limit at 10 (the extra join was refused with `ROOM_FULL`):
+
+```text
+node tests/load/harness.mjs --variant T1-O --users 10 --edits 50 --modules 5 --seed-lines 80000
+```
+
+`--seed-lines 80000` is split over the 5 modules, so each module was seeded with 16,000 lines = 892,922 UTF-8 bytes (85% of the 1,048,576-byte limit). Every module was synced to all 10 members, and p95 edit latency stayed at 12.06 ms (max 22.71 ms), well under the 200 ms NFR1 target. The machine hostname was removed from the saved file. The `workload_note` and `limits_in_force` fields are fixed text written by the harness and do not describe this run; `seed_lines` and the latency numbers do.
 
 ## Provisional Configuration Defaults
 
@@ -23,23 +33,30 @@ Evidence:
 |---|---:|---|
 | Maximum people per room | 10 | Matches the required supported maximum for the US-31 final-host test. Both baseline scenarios supported 10 members with p95 below 200 ms. |
 | Maximum modules per Open room | 10 | Provisional upper bound. T1-O confirms acceptable performance at five modules but does not establish the safety of ten modules. Further load testing is required. |
-| Maximum saved-module size | 1,048,576 bytes | Provisional configuration value only. The US-45 save implementation and module-size testing are required before this limit can be enforced or validated. |
+| Maximum saved-module size | 1,048,576 bytes (UTF-8) | Matches the 1 MiB cap on one document frame (`WebSocketConfig`, `DocumentHandler.MAX_BINARY_BYTES`): a joiner receives a whole module in one frame, so a larger saved module could not be delivered to a late joiner anyway. The near-limit run above shows 5 modules close to this size keep p95 far below 200 ms, so no lower value is needed. Still provisional until the US-31 final-host run. |
 
 All three values are configurable using the corresponding environment variables listed in `docs/host-config.md`.
 
 ## Enforcement Locations
 
-- **People limit:** `RoomService.join()` refuses excess members with `ROOM_FULL`. Existing members can reconnect without being counted twice.
+- **People limit:** `RoomService.join()` refuses excess members with `join-refused` `ROOM_FULL` and a plain-words message, which the join page shows. Existing members can reconnect without being counted twice: a person is counted once per session, so a second tab is not another person.
+- **Host return:** the Host is always able to return. A join with the valid owner token is never refused by the people limit. If the Host comes back from a new session (for example another browser) while the room is full, the Host is added as a member, so the roster can be one above the limit until someone leaves.
 - **Module count:** `ModuleService` enforces the limit when modules are created or pending requests are approved. Excess operations return `LIMIT_REACHED` (HTTP 409).
-- **Module size:** Must be enforced where US-45 saves complete module content. This enforcement is pending until that functionality is available.
+- **Module size:** `ModuleService.saveModule()`, the single save function from US-45, is the one place the server sees a module's whole text. It checks the UTF-8 byte length of `text` before anything is stored. A save over the limit returns `LIMIT_REACHED` (HTTP 409) with a message that names the configured limit; the previous saved version, its version number, `saved_by`, `saved_at` and the dirty dot stay exactly as they were, and no `module-updated` is sent. Permission is checked first, so a member who may not save never learns the limit. Runs read saved versions only (US-47), so a run never sees text over the limit. The client shows the server's plain-words message, never the code.
 
 Pair mode has no modules, so module-count and module-size limits do not apply.
+
+Each limit is per room: one room reaching a limit does not affect another room.
+
+Integration tests on the real sync-service: `tests/integration/test-us63-room-limits.sh` (people limit, reconnect and second tab, Host return, module count on creation and approval, per-room isolation, Pair mode) and `tests/integration/test-us63-module-size-limit.sh` (at the limit saved, one byte over refused, UTF-8 bytes, old version kept). Both read the limits from the same settings as sync-service, so changing a value in `.env` changes the behaviour and the tests with no code change.
 
 ## Live Document Limitation
 
 The WebSocket relay forwards Yjs document updates without parsing document content, as required by CR13. Consequently, a live document can grow between saves. A saved-module size limit cannot prevent that transient growth.
 
-T-21 findings about deleted content retained within Yjs documents should be reviewed when available.
+Between saves the live document can therefore become larger than the limit through many small edits; each single frame is still capped at 1 MiB. Such a module cannot be saved until it is made smaller, and the last saved version stays the one that runs. Closing this gap would require the relay to parse documents, which CR13 forbids.
+
+T-21 (keeping deleted content in Yjs documents) has no recorded result yet. Retained history makes the document on the wire larger than its visible text, but the limit is checked on the saved text, so T-21 does not change where or how the limit is enforced. Review it when T-21 records its result.
 
 ## Final-Host Verification
 
@@ -47,10 +64,8 @@ These are development-machine measurements, not final deployment results.
 
 US-31 is responsible for repeating the load tests on the final deployment host and verifying that the supported room capacity of ten members rejects an additional join with `ROOM_FULL`.
 
-## Outstanding Dependencies
+## Follow-ups (not blocking US-63)
 
-- US-45: Saved-module size enforcement and preservation of the previous saved version after rejection.
-- Additional module-count and module-size measurements.
-- T-21: Review document growth caused by retained Yjs history.
-
-The US-63 issue remains open until all acceptance criteria are implemented and verified.
+- A T1-O run at ten modules, to confirm the provisional module-count default of 10.
+- T-21: review document growth caused by retained Yjs history once T-21 records its result.
+- US-31: repeat these runs on the final deployment host.
