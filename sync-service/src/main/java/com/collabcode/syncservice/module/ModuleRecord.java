@@ -81,8 +81,9 @@ public final class ModuleRecord {
     }
 
     /**
-     * US-42: Transfer ownership of an existing module.
-     * Does not change its pending status, content,
+     * US-41 / US-42: Transfer ownership of an existing module.
+     * Removes the new owner from {@code writers} if present (the owner always
+     * has write access), and does not change pending status, content, other
      * writers, runnable status, entry status or version.
      */
     public synchronized void transferOwnership(String newOwnerMemberId) {
@@ -90,6 +91,7 @@ public final class ModuleRecord {
             throw new IllegalArgumentException("INVALID_OWNER");
         }
         this.ownerMemberId = newOwnerMemberId;
+        this.writers.remove(newOwnerMemberId);
     }
 
     public boolean canEdit(String memberId) {

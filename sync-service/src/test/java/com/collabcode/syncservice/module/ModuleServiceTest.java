@@ -530,4 +530,24 @@ class ModuleServiceTest {
         assertThat(moduleService.createApprovedModule(OPEN_ROOM_ID, host, "two.py"))
                 .isNotNull();
     }
+
+    @Test
+    @DisplayName("US-41: transferOwnership removes new owner from writers while keeping other writers")
+    void transferOwnership_removesNewOwnerFromWriters() {
+        Member otherParticipant = new Member("m_part2", "s_part2", "Participant2", Role.PARTICIPANT, false, true);
+        roomStore.get(OPEN_ROOM_ID).getMembers().put(otherParticipant.getMemberId(), otherParticipant);
+
+        ModuleRecord module = moduleService.createApprovedModule(OPEN_ROOM_ID, host, "shared.py");
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, module.moduleId(), host, OWNER_TOKEN, participant.getMemberId());
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, module.moduleId(), host, OWNER_TOKEN, otherParticipant.getMemberId());
+
+        assertThat(module.writers()).containsExactlyInAnyOrder(participant.getMemberId(), otherParticipant.getMemberId());
+
+        module.transferOwnership(participant.getMemberId());
+
+        assertThat(module.ownerMemberId()).isEqualTo(participant.getMemberId());
+        assertThat(module.writers()).containsExactly(otherParticipant.getMemberId());
+        assertThat(module.writers()).doesNotContain(participant.getMemberId());
+        assertThat(module.canEdit(participant.getMemberId())).isTrue();
+    }
 }
