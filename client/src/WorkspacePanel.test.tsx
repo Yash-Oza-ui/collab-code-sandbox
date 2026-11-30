@@ -683,4 +683,183 @@ describe('WorkspacePanel', () => {
       root.unmount()
     })
   })
+
+  it('shows Rename, Transfer, Delete controls only to the module owner and hides them from non-owner Host (US-41)', async () => {
+    const root = createRoot(container)
+
+    act(() => {
+      root.render(
+        <WorkspacePanel
+          roomId="room-1"
+          isHost={true}
+          language="python"
+          modules={sampleModules}
+          activeModuleId="mod_1"
+          onSelectModule={vi.fn()}
+          onRenameModule={vi.fn()}
+          onTransferModule={vi.fn()}
+          onDeleteModule={vi.fn()}
+          myMemberId="m_1"
+        />,
+      )
+    })
+
+    // Host (m_1) owns mod_1, does NOT own mod_2 (owned by m_2)
+    expect(container.querySelector('[data-testid="rename-module-mod_1"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="transfer-module-mod_1"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="delete-module-mod_1"]')).not.toBeNull()
+
+    expect(container.querySelector('[data-testid="rename-module-mod_2"]')).toBeNull()
+    expect(container.querySelector('[data-testid="transfer-module-mod_2"]')).toBeNull()
+    expect(container.querySelector('[data-testid="delete-module-mod_2"]')).toBeNull()
+
+    act(() => {
+      root.unmount()
+    })
+  })
+
+  it('validates DR4 name locally and calls onRenameModule for valid new name (US-41)', async () => {
+    const root = createRoot(container)
+    const onRename = vi.fn().mockResolvedValue(true)
+
+    act(() => {
+      root.render(
+        <WorkspacePanel
+          roomId="room-1"
+          isHost={false}
+          language="python"
+          modules={sampleModules}
+          activeModuleId="mod_2"
+          onSelectModule={vi.fn()}
+          onRenameModule={onRename}
+          myMemberId="m_2"
+        />,
+      )
+    })
+
+    const renameBtn = container.querySelector('[data-testid="rename-module-mod_2"]') as HTMLButtonElement
+    act(() => {
+      renameBtn.click()
+    })
+
+    const input = container.querySelector('[data-testid="rename-input-mod_2"]') as HTMLInputElement
+    const form = container.querySelector('[data-testid="rename-form-mod_2"]') as HTMLFormElement
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+
+    // Wrong extension refused locally
+    act(() => {
+      setValue.call(input, 'bad.js')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(onRename).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="rename-error-mod_2"]')?.textContent).toContain("language 'python'")
+
+    // Valid extension submits
+    await act(async () => {
+      setValue.call(input, 'helper.py')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(onRename).toHaveBeenCalledWith('mod_2', 'helper.py')
+
+    act(() => {
+      root.unmount()
+    })
+  })
+
+  it('filters Observers and current owner out of Transfer selector and calls onTransferModule (US-41)', async () => {
+    const root = createRoot(container)
+    const onTransfer = vi.fn().mockResolvedValue(true)
+    const roster = [
+      { member_id: 'm_1', display_name: 'Alice', role: 'host' },
+      { member_id: 'm_2', display_name: 'Bob', role: 'participant' },
+      { member_id: 'm_obs', display_name: 'Watcher', role: 'observer' },
+    ]
+
+    act(() => {
+      root.render(
+        <WorkspacePanel
+          roomId="room-1"
+          isHost={true}
+          language="python"
+          modules={sampleModules}
+          activeModuleId="mod_1"
+          onSelectModule={vi.fn()}
+          onTransferModule={onTransfer}
+          roster={roster}
+          myMemberId="m_1"
+        />,
+      )
+    })
+
+    const transferBtn = container.querySelector('[data-testid="transfer-module-mod_1"]') as HTMLButtonElement
+    act(() => {
+      transferBtn.click()
+    })
+
+    const select = container.querySelector('[data-testid="transfer-select-mod_1"]') as HTMLSelectElement
+    const optionValues = Array.from(select.options).map((o) => o.value)
+    expect(optionValues).toEqual(['m_2'])
+
+    const confirmBtn = container.querySelector('[data-testid="confirm-transfer-mod_1"]') as HTMLButtonElement
+    await act(async () => {
+      confirmBtn.click()
+    })
+    expect(onTransfer).toHaveBeenCalledWith('mod_1', 'm_2')
+
+    act(() => {
+      root.unmount()
+    })
+  })
+
+  it('requires confirmation before calling onDeleteModule (US-41)', async () => {
+    const root = createRoot(container)
+    const onDelete = vi.fn().mockResolvedValue(true)
+
+    act(() => {
+      root.render(
+        <WorkspacePanel
+          roomId="room-1"
+          isHost={false}
+          language="python"
+          modules={sampleModules}
+          activeModuleId="mod_2"
+          onSelectModule={vi.fn()}
+          onDeleteModule={onDelete}
+          myMemberId="m_2"
+        />,
+      )
+    })
+
+    const deleteBtn = container.querySelector('[data-testid="delete-module-mod_2"]') as HTMLButtonElement
+    act(() => {
+      deleteBtn.click()
+    })
+
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="delete-confirm-mod_2"]')?.textContent).toContain('solver.py')
+
+    // Cancel closes confirmation without deleting
+    const cancelBtn = container.querySelector('[data-testid="cancel-delete-mod_2"]') as HTMLButtonElement
+    act(() => {
+      cancelBtn.click()
+    })
+    expect(container.querySelector('[data-testid="delete-confirm-mod_2"]')).toBeNull()
+    expect(onDelete).not.toHaveBeenCalled()
+
+    // Confirm deletes
+    act(() => {
+      deleteBtn.click()
+    })
+    const confirmBtn = container.querySelector('[data-testid="confirm-delete-mod_2"]') as HTMLButtonElement
+    await act(async () => {
+      confirmBtn.click()
+    })
+    expect(onDelete).toHaveBeenCalledWith('mod_2')
+
+    act(() => {
+      root.unmount()
+    })
+  })
 })

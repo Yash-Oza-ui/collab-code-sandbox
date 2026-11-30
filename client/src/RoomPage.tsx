@@ -13,14 +13,17 @@ import {
   approveModule,
   createModule,
   declineModule,
+  deleteModule,
   saveModule,
   grantWriteAccess,
   listModules,
   listPendingModules,
+  renameModule,
   requestModule,
   revokeWriteAccess,
   setModuleEntry,
   setModuleRunnable,
+  transferModule,
   validateModuleName,
   type WorkspaceModule,
 } from './workspaceApi'
@@ -1634,6 +1637,89 @@ export default function RoomPage(props: RoomPageProps = {}) {
     [roomId, wsOptions?.fetchFn, wsOptions?.syncWsUrl],
   )
 
+  const getModuleManageContext = useCallback(() => {
+    const currentSessionId = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
+    const syncBase = wsOptions?.syncWsUrl
+      ? wsOptions.syncWsUrl.replace(/^ws/, 'http').replace(/\/ws\/rooms.*$/, '')
+      : undefined
+    return {
+      roomId: roomId || '',
+      sessionId: currentSessionId,
+      baseUrl: syncBase,
+      fetchFn: wsOptions?.fetchFn,
+    }
+  }, [roomId, wsOptions])
+
+  const upsertWorkspaceModule = useCallback((updated: WorkspaceModule) => {
+    setWorkspaceModules((prev) => {
+      const idx = prev.findIndex((m) => m.module_id === updated.module_id)
+      if (idx >= 0) {
+        const copy = [...prev]
+        copy[idx] = updated
+        return copy
+      }
+      return [...prev, updated]
+    })
+  }, [])
+
+  const handleRenameModule = useCallback(
+    async (moduleId: string, newName: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await renameModule(getModuleManageContext(), moduleId, newName)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      upsertWorkspaceModule(res.data)
+      return true
+    },
+    [getModuleManageContext, roomId, upsertWorkspaceModule],
+  )
+
+  const handleDeleteModule = useCallback(
+    async (moduleId: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await deleteModule(getModuleManageContext(), moduleId)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      setWorkspaceModules((prev) => {
+        const remaining = prev.filter((m) => m.module_id !== moduleId)
+        if (activeModuleIdRef.current === moduleId) {
+          const next = remaining.find((m) => !m.pending)?.module_id ?? null
+          setActiveModuleId(next)
+          activeModuleIdRef.current = next
+          if (next) {
+            const targetDoc = getModuleDoc(next)
+            bindEditorToDoc(targetDoc)
+            connRef.current?.switchDoc?.(next, targetDoc)
+          }
+        }
+        return remaining
+      })
+      return true
+    },
+    [bindEditorToDoc, getModuleDoc, getModuleManageContext, roomId],
+  )
+
+  const handleTransferModule = useCallback(
+    async (moduleId: string, toMemberId: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await transferModule(getModuleManageContext(), moduleId, toMemberId)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      upsertWorkspaceModule(res.data)
+      return true
+    },
+    [getModuleManageContext, roomId, upsertWorkspaceModule],
+  )
+
   // A run-result frame can carry a stale or untrusted display_name. Only the
   // server roster's member_id -> display_name mapping may label the runner.
   const runnerMember = runOutput?.runner?.member_id
@@ -1921,6 +2007,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
           onSetEntry={handleSetEntry}
           onGrantWriteAccess={handleGrantWriteAccess}
           onRevokeWriteAccess={handleRevokeWriteAccess}
+          onRenameModule={handleRenameModule}
+          onDeleteModule={handleDeleteModule}
+          onTransferModule={handleTransferModule}
           creationError={workspaceError}
           isCreating={isCreatingModule}
           roster={roster}

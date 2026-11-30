@@ -2204,3 +2204,86 @@ to every joined room control socket (including the Host):
 rooms it starts `false`; in Debug Together and Open rooms it starts `true`.
 Switching does not change Run or editing permissions. On room deletion the flag
 is cleared with the room, and regeneration preserves its current value.
+
+## V2.25 Module management: rename, delete and transfer (US-41, FR21.4) — Proposed
+
+**Traceability:** FR21.4, FR21.3, US-41, V2.6 (decision 7).  
+**Reviewers:** Yash Oza (US-40 / `sync-service` ownership) and Het Kapadiya (client).
+
+This section confirms the exact request/response payloads, error conditions, and ownership rules for the three V2.6 module-management endpoints.
+
+### 1. Rename a module
+
+```http
+PATCH /v1/rooms/{room_id}/modules/{module_id} HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+```
+
+Request body (`docs/examples/v2-module-rename-request.json`):
+
+```json
+{
+  "name": "solver2.py"
+}
+```
+
+Response `200 OK` (`docs/examples/v2-module-rename-response.json`) — also pushed to all joined control sockets as `module-updated` (`deleted: false`):
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Validation:** Pending modules cannot be renamed (`422 INVALID_REQUEST`). The new `name` must satisfy the DR4 naming rules for the room's language (`422 INVALID_REQUEST` if blank, missing extension, wrong extension, or contains path/traversal characters) and must be unique in the workspace (`409 NAME_TAKEN` if already taken by another module).
+- **Preserved state:** `module_id`, `owner_member_id`, `writers`, `runnable`, `is_entry`, `version`, `dirty`, `saved_by`, and `saved_at` all stay intact.
+
+### 2. Delete a module
+
+```http
+DELETE /v1/rooms/{room_id}/modules/{module_id} HTTP/1.1
+Host: sync-service:8081
+X-Session-Id: <caller-session-id>
+```
+
+Response: `204 No Content` (empty body).
+
+Broadcast pushed to all joined control sockets (`docs/examples/v2-module-deleted-ws.json`):
+
+```json
+{
+  "type": "module-updated",
+  "module_id": "mod_9Qx7mBvA2nR0",
+  "deleted": true
+}
+```
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Cleanup & Lifecycle:** Removes the module record, its saved versions, and its `writers` list. The deleted `module_id` is never reused. Subsequent document socket connections or runs targeting the deleted `module_id` are refused (`4405` on WebSocket / `404 MODULE_NOT_FOUND` on REST). Any run already in progress has already read its snapshot and is unaffected (T-17 decision 8).
+- **Entry file:** If the deleted module had `is_entry: true`, the workspace has no entry file afterwards (subsequent entry-file runs fail with `NO_ENTRY_FILE` per US-48, and the Host sees the control to set a new one).
+
+### 3. Transfer module ownership
+
+```http
+POST /v1/rooms/{room_id}/modules/{module_id}/transfer HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+```
+
+Request body (`docs/examples/v2-module-transfer-request.json`):
+
+```json
+{
+  "to_member_id": "m_4b19d2"
+}
+```
+
+Response `200 OK` (`docs/examples/v2-module-transfer-response.json`) — also pushed to all joined control sockets as `module-updated` (`deleted: false`):
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Target validation:** Pending modules cannot be transferred (`422 INVALID_REQUEST`). `to_member_id` must identify a current member of the room (`404 MEMBER_NOT_FOUND` if missing/removed) and must not be an Observer (`422 INVALID_REQUEST`, since Observers cannot edit or own modules per FR9.4).
+- **Single-owner invariant & write access:** Uses the single ownership-change function (`ModuleRecord.transferOwnership` under `ModuleService` synchronization) so the module has **exactly one owner** at every moment (FR21.3). The previous owner keeps no special write access after transfer (they are not added to `writers` automatically, and can only edit if explicitly granted write access by the new owner or Host). If `to_member_id` was previously in `writers`, they are removed from `writers` upon becoming owner.
+
+### 4. Common refusals
+
+- **Pair mode:** Refuses rename, delete, and transfer with `422 INVALID_REQUEST` (`PAIR_MODE_NO_MODULES`).
+- **Missing/unknown caller or module:** Missing/blank `X-Session-Id` -> `422 INVALID_REQUEST`; unknown `X-Session-Id` -> `404 SESSION_NOT_FOUND`; unknown `module_id` -> `404 MODULE_NOT_FOUND`.
+
