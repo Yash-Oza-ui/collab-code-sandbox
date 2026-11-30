@@ -71,17 +71,17 @@ try:
     data = json.load(sys.stdin)
     failure = data.get("failure")
     if not isinstance(failure, dict):
-        sys.exit(f"failure field is missing or not an object: {failure!r}")
+        sys.exit("failure field is missing or not an object: " + repr(failure))
     if not isinstance(failure.get("name"), str) or not failure.get("name"):
-        sys.exit(f"failure.name missing: {failure!r}")
+        sys.exit("failure.name missing: " + repr(failure))
     if not isinstance(failure.get("module_id"), str) or not failure.get("module_id"):
-        sys.exit(f"failure.module_id missing: {failure!r}")
+        sys.exit("failure.module_id missing: " + repr(failure))
     owner = failure.get("owner")
     if not isinstance(owner, dict) or not owner.get("display_name"):
-        sys.exit(f"failure.owner.display_name missing: {owner!r}")
+        sys.exit("failure.owner.display_name missing: " + repr(owner))
     print("OK")
 except Exception as e:
-    sys.exit(f"Validation failed: {e}")
+    sys.exit("Validation failed: " + str(e))
 ' 2>&1
   fi
 }
@@ -107,11 +107,12 @@ validate_pair_failure_null_json() {
 import sys, json
 try:
     data = json.load(sys.stdin)
-    if data.get("failure") is not None:
-        sys.exit(f"Pair mode failure must be null, got {data.get(\"failure\")!r}")
+    val = data.get("failure")
+    if val is not None:
+        sys.exit("Pair mode failure must be null, got " + repr(val))
     print("OK")
 except Exception as e:
-    sys.exit(f"Validation failed: {e}")
+    sys.exit("Validation failed: " + str(e))
 ' 2>&1
   fi
 }
