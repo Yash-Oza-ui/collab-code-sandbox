@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function parseArgs(argv) {
   const a = { variant: 'T1-P', users: 10, edits: 50, intervalMs: 200, modules: 5,
-              seedLines: 1000, url: 'http://localhost:8081', wsUrl: null, out: null, label: null, editCheck: null }
+              seedLines: 1000, url: 'http://localhost:8081', wsUrl: null, out: null, label: null, editCheck: null, gc: true }
   for (let i = 2; i < argv.length; i++) {
     const [k, inl] = argv[i].split('='); const v = inl !== undefined ? inl : argv[i + 1]
     const take = () => { if (inl === undefined) i++ }
@@ -42,6 +42,7 @@ function parseArgs(argv) {
       case '--users': a.users = Number(v); take(); break
       case '--edits': a.edits = Number(v); take(); break
       case '--interval': a.intervalMs = Number(v); take(); break // 200ms => ~5 chars/sec
+      case '--gc': a.gc = v !== 'false' && v !== 'off'; take(); break
       case '--modules': a.modules = Number(v); take(); break
       case '--seed-lines': a.seedLines = Number(v); take(); break
       case '--url': a.url = v; take(); break
@@ -102,9 +103,9 @@ function joinControl(wsBase, roomId, sessionId, displayName, ownerToken) {
 
 // A (user, doc) endpoint: a Y.Doc wired to a document socket. Editors forward
 // local updates; everyone applies remote updates and reads the probe map.
-function openDoc(wsBase, roomId, docId, sessionId, isEditor, myEditorKey, onProbe) {
+function openDoc(wsBase, roomId, docId, sessionId, isEditor, myEditorKey, onProbe, gcEnabled = true) {
   return new Promise((resolve, reject) => {
-    const doc = new Y.Doc()
+    const doc = new Y.Doc({ gc: gcEnabled })
     const text = doc.getText('code')
     const probe = doc.getMap('probe')
     const ws = new WebSocket(`${wsBase}/ws/rooms/${roomId}/docs/${docId}?session_id=${sessionId}`)
@@ -231,9 +232,9 @@ async function main() {
     const readers = Array.from({ length: users }, (_, i) => i).filter((i) => !owners.includes(i))
     for (let m = 0; m < moduleIds.length; m++) {
       const docId = moduleIds[m], ownerIdx = owners[m], key = `e${ownerIdx}`
-      const ownerEp = await openDoc(wsBase, room.room_id, docId, sessions[ownerIdx], true, key, wireProbe(key))
+      const ownerEp = await openDoc(wsBase, room.room_id, docId, sessions[ownerIdx], true, key, wireProbe(key), args.gc)
       const readerEps = []
-      for (const r of readers) readerEps.push(await openDoc(wsBase, room.room_id, docId, sessions[r], false, `e${r}`, wireProbe(`e${r}`)))
+      for (const r of readers) readerEps.push(await openDoc(wsBase, room.room_id, docId, sessions[r], false, `e${r}`, wireProbe(`e${r}`), args.gc))
       docs.push({ docId, seedLines: Math.round(seedLines / moduleIds.length) || 200, editors: [{ idx: ownerIdx, key, ep: ownerEp }], readerEps })
     }
   } else {
@@ -241,8 +242,8 @@ async function main() {
     const editors = variant === 'T1-A' ? Array.from({ length: users }, (_, i) => i) : [0]
     const readers = Array.from({ length: users }, (_, i) => i).filter((i) => !editors.includes(i))
     const eps = {} // idx -> endpoint
-    for (const e of editors) eps[e] = await openDoc(wsBase, room.room_id, 'main', sessions[e], true, `e${e}`, wireProbe(`e${e}`))
-    for (const r of readers) eps[r] = await openDoc(wsBase, room.room_id, 'main', sessions[r], false, `e${r}`, wireProbe(`e${r}`))
+    for (const e of editors) eps[e] = await openDoc(wsBase, room.room_id, 'main', sessions[e], true, `e${e}`, wireProbe(`e${e}`), args.gc)
+    for (const r of readers) eps[r] = await openDoc(wsBase, room.room_id, 'main', sessions[r], false, `e${r}`, wireProbe(`e${r}`), args.gc)
     docs.push({ docId: 'main', seedLines, editors: editors.map((idx) => ({ idx, key: `e${idx}`, ep: eps[idx] })),
                 readerEps: readers.map((r) => eps[r]) })
   }
@@ -297,7 +298,7 @@ async function main() {
     variant, users, typists: typistCount, edits_per_typist: edits, typing_interval_ms: intervalMs,
     seed_lines: seedLines,
     edit_check: serverEditCheck === 'off' ? 'disabled (CR13 baseline, test-only) — verified against the server' : 'enabled (NFR13) — verified against the server',
-    edit_check_mode: serverEditCheck,
+    edit_check_mode: serverEditCheck, gc: args.gc,
     latency_ms: stats, nfr1_target_p95_ms: NFR1, nfr1_met: stats.p95_ms == null ? null : stats.p95_ms < NFR1,
     room_full_check: roomFull,
     limits_in_force: { people_limit: 'US-63 (not enforced in main)', module_limit: 'US-63', module_size_limit: '1 MiB document frame cap (DocumentHandler); per-module content limit is US-63' },

@@ -714,3 +714,138 @@ export async function saveModule(
   }
   return { ok: true, data: body as WorkspaceModule }
 }
+
+function manageModuleErrorText(code: string | undefined, serverMessage: string | undefined, fallback: string): string {
+  switch (code) {
+    case 'NOT_MODULE_OWNER':
+      return 'Only the module owner can perform this action.'
+    case 'NAME_TAKEN':
+      return 'A module with this name already exists in this workspace.'
+    case 'MODULE_NOT_FOUND':
+      return 'Module not found in this workspace.'
+    case 'MEMBER_NOT_FOUND':
+      return 'Selected member is not in this room.'
+    case 'INVALID_REQUEST':
+      return serverMessage || fallback
+    default:
+      return serverMessage || code || fallback
+  }
+}
+
+async function requestModuleManage<T>(
+  ctx: WorkspaceApiContext,
+  pathSuffix: string,
+  method: 'PATCH' | 'DELETE' | 'POST',
+  bodyObj: Record<string, unknown> | undefined,
+  fallbackError: string,
+  expectNoContent: boolean = false,
+): Promise<WorkspaceApiResult<T>> {
+  const fetchFn = ctx.fetchFn ?? fetch
+  const base = (
+    ctx.baseUrl ??
+    config.syncWsUrl.replace(/^ws/, 'http').replace(/\/ws\/rooms.*$/, '')
+  ).replace(/\/$/, '')
+
+  const headers: Record<string, string> = {
+    'X-Session-Id': ctx.sessionId,
+  }
+  if (bodyObj !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  try {
+    const res = await fetchFn(
+      `${base}/v1/rooms/${encodeURIComponent(ctx.roomId)}/modules${pathSuffix}`,
+      {
+        method,
+        headers,
+        ...(bodyObj !== undefined ? { body: JSON.stringify(bodyObj) } : {}),
+      },
+    )
+
+    if (!res.ok) {
+      let code: string | undefined
+      let message: string | undefined
+      try {
+        const errBody = (await res.json()) as { error?: { code?: string; message?: string } }
+        code = errBody?.error?.code
+        message = errBody?.error?.message
+      } catch {
+        // non-json
+      }
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: manageModuleErrorText(code, message, `${fallbackError} (HTTP ${res.status}).`),
+      }
+    }
+
+    if (expectNoContent || res.status === 204) {
+      return { ok: true, data: undefined as unknown as T }
+    }
+
+    const data = (await res.json()) as T
+    return { ok: true, data }
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : `Network error: ${fallbackError}.`,
+    }
+  }
+}
+
+/**
+ * Renames a module (US-41, FR21.4, V2.6, V2.25).
+ * Callable only by the module owner. Preserves module_id, writers, runnable, entry, and saved versions.
+ */
+export async function renameModule(
+  ctx: WorkspaceApiContext,
+  moduleId: string,
+  name: string,
+): Promise<WorkspaceApiResult<WorkspaceModule>> {
+  return requestModuleManage<WorkspaceModule>(
+    ctx,
+    `/${encodeURIComponent(moduleId)}`,
+    'PATCH',
+    { name },
+    'Failed to rename module',
+  )
+}
+
+/**
+ * Deletes a module (US-41, FR21.4, V2.6, V2.25).
+ * Callable only by the module owner.
+ */
+export async function deleteModule(
+  ctx: WorkspaceApiContext,
+  moduleId: string,
+): Promise<WorkspaceApiResult<void>> {
+  return requestModuleManage<void>(
+    ctx,
+    `/${encodeURIComponent(moduleId)}`,
+    'DELETE',
+    undefined,
+    'Failed to delete module',
+    true,
+  )
+}
+
+/**
+ * Transfers module ownership to another non-Observer member (US-41, FR21.4, V2.6, V2.25).
+ * Callable only by the module owner.
+ */
+export async function transferModule(
+  ctx: WorkspaceApiContext,
+  moduleId: string,
+  toMemberId: string,
+): Promise<WorkspaceApiResult<WorkspaceModule>> {
+  return requestModuleManage<WorkspaceModule>(
+    ctx,
+    `/${encodeURIComponent(moduleId)}/transfer`,
+    'POST',
+    { to_member_id: toMemberId },
+    'Failed to transfer module ownership',
+  )
+}

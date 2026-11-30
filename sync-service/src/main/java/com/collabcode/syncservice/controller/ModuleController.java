@@ -507,10 +507,10 @@ public class ModuleController {
     }
 
     /**
-     * Update module attributes: runnable or is_entry (V2.6, decision 7, FR20.2, FR20.3, US-46).
+     * Update module attributes: name, runnable, or is_entry (V2.6, V2.25, decision 7, FR20.2, FR20.3, FR21.4, US-41, US-46).
      *
-     * A PATCH carries exactly one of runnable or is_entry. Sending zero or more than one is INVALID_REQUEST.
-     * Setting runnable is owner-only (refused with NOT_MODULE_OWNER).
+     * A PATCH carries exactly one of name, runnable, or is_entry. Sending zero or more than one is INVALID_REQUEST.
+     * Renaming or setting runnable is owner-only (refused with NOT_MODULE_OWNER).
      * Setting is_entry is Host-only (refused with NOT_OWNER).
      */
     @PatchMapping("/rooms/{roomId}/modules/{moduleId}")
@@ -521,20 +521,11 @@ public class ModuleController {
             @RequestHeader(value = "X-Owner-Token", required = false) String ownerToken,
             HttpEntity<String> httpEntity) {
 
-        Room room = store.get(roomId);
-        if (room == null) {
-            return moduleError(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND", "Room not found.");
+        CallerContext ctx = resolveOpenRoomCaller(roomId, sessionId);
+        if (ctx.error() != null) {
+            return ctx.error();
         }
-        if (room.getMode() != RoomMode.OPEN) {
-            return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Pair mode rooms do not have modules.");
-        }
-        if (sessionId == null || sessionId.isBlank()) {
-            return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Header 'X-Session-Id' is required.");
-        }
-        Member member = roomService.findMemberBySession(roomId, sessionId);
-        if (member == null) {
-            return moduleError(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Session has not joined the room.");
-        }
+        Member member = ctx.caller();
 
         JsonNode json;
         try {
@@ -553,7 +544,7 @@ public class ModuleController {
         int fieldCount = (hasRunnable ? 1 : 0) + (hasEntry ? 1 : 0) + (hasName ? 1 : 0);
         if (fieldCount != 1) {
             return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST",
-                    "A PATCH must carry exactly one field (runnable or is_entry).");
+                    "A PATCH must carry exactly one field (name, runnable, or is_entry).");
         }
 
         try {
@@ -577,34 +568,149 @@ public class ModuleController {
                 controlHandler.broadcastModuleUpdated(roomId, RoomMessages.moduleUpdated(result.updated(), false));
                 return ResponseEntity.ok(moduleBody(result.updated()));
             } else {
-                return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Field 'name' rename is not supported in this version.");
+                if (!json.get("name").isTextual()) {
+                    return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Field 'name' must be a string.");
+                }
+                String newName = json.get("name").asText();
+                ModuleRecord updated = moduleService.renameModule(roomId, moduleId, member, newName);
+                controlHandler.broadcastModuleUpdated(roomId, RoomMessages.moduleUpdated(updated, false));
+                return ResponseEntity.ok(moduleBody(updated));
             }
-        } catch (SecurityException e) {
+        } catch (RuntimeException e) {
+            return mapModuleManageException(e);
+        }
+    }
+
+    /**
+     * Delete an approved module (US-41, FR21.4, V2.6, V2.25).
+     * Callable only by the module owner (refused with NOT_MODULE_OWNER).
+     */
+    @DeleteMapping("/rooms/{roomId}/modules/{moduleId}")
+    public ResponseEntity<?> deleteModule(
+            @PathVariable String roomId,
+            @PathVariable String moduleId,
+            @RequestHeader(value = "X-Session-Id", required = false) String sessionId) {
+
+        CallerContext ctx = resolveOpenRoomCaller(roomId, sessionId);
+        if (ctx.error() != null) {
+            return ctx.error();
+        }
+
+        try {
+            ModuleRecord deleted = moduleService.deleteModule(roomId, moduleId, ctx.caller());
+            controlHandler.closeModuleDocSockets(roomId, moduleId);
+            controlHandler.broadcastModuleUpdated(roomId, RoomMessages.moduleUpdated(deleted, true));
+            return ResponseEntity.noContent().build();
+        } catch (RuntimeException e) {
+            return mapModuleManageException(e);
+        }
+    }
+
+    /**
+     * Transfer ownership of an approved module to another non-Observer member (US-41, FR21.4, V2.6, V2.25).
+     * Callable only by the module owner (refused with NOT_MODULE_OWNER).
+     */
+    @PostMapping("/rooms/{roomId}/modules/{moduleId}/transfer")
+    public ResponseEntity<?> transferModule(
+            @PathVariable String roomId,
+            @PathVariable String moduleId,
+            @RequestHeader(value = "X-Session-Id", required = false) String sessionId,
+            HttpEntity<String> httpEntity) {
+
+        CallerContext ctx = resolveOpenRoomCaller(roomId, sessionId);
+        if (ctx.error() != null) {
+            return ctx.error();
+        }
+
+        JsonNode json;
+        try {
+            if (httpEntity == null || httpEntity.getBody() == null || httpEntity.getBody().isBlank()) {
+                return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Request body is required.");
+            }
+            json = objectMapper.readTree(httpEntity.getBody());
+        } catch (Exception e) {
+            return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Malformed JSON body.");
+        }
+
+        if (!json.has("to_member_id") || !json.get("to_member_id").isTextual()
+                || json.get("to_member_id").asText().isBlank()) {
+            return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Field 'to_member_id' is required.");
+        }
+        String toMemberId = json.get("to_member_id").asText();
+
+        try {
+            ModuleRecord transferred = moduleService.transferModule(roomId, moduleId, ctx.caller(), toMemberId);
+            controlHandler.broadcastModuleUpdated(roomId, RoomMessages.moduleUpdated(transferred, false));
+            return ResponseEntity.ok(moduleBody(transferred));
+        } catch (RuntimeException e) {
+            return mapModuleManageException(e);
+        }
+    }
+
+    private record CallerContext(Member caller, ResponseEntity<?> error) {}
+
+    private CallerContext resolveOpenRoomCaller(String roomId, String sessionId) {
+        Room room = store.get(roomId);
+        if (room == null || room.isClosed()) {
+            return new CallerContext(null, moduleError(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND", "Room not found."));
+        }
+        if (room.getMode() != RoomMode.OPEN) {
+            return new CallerContext(null, moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Pair mode rooms do not have modules."));
+        }
+        if (sessionId == null || sessionId.isBlank()) {
+            return new CallerContext(null, moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Header 'X-Session-Id' is required."));
+        }
+        Member member = roomService.findMemberBySession(roomId, sessionId);
+        if (member == null) {
+            return new CallerContext(null, moduleError(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Session has not joined the room."));
+        }
+        return new CallerContext(member, null);
+    }
+
+    private ResponseEntity<?> mapModuleManageException(RuntimeException ex) {
+        if (ex instanceof SecurityException e) {
             String code = e.getMessage();
             if ("NOT_MODULE_OWNER".equals(code)) {
-                return moduleError(HttpStatus.FORBIDDEN, "NOT_MODULE_OWNER", "Only the module owner can change its runnable status.");
+                return moduleError(HttpStatus.FORBIDDEN, "NOT_MODULE_OWNER", "Only the module owner can perform this action.");
             }
             if ("NOT_OWNER".equals(code)) {
                 return moduleError(HttpStatus.FORBIDDEN, "NOT_OWNER", "Only the Host can set the workspace entry file.");
             }
             return moduleError(HttpStatus.FORBIDDEN, code, e.getMessage());
-        } catch (IllegalStateException e) {
-            if ("MODULE_NOT_FOUND".equals(e.getMessage())) {
+        }
+        if (ex instanceof IllegalStateException e) {
+            String code = e.getMessage();
+            if ("MODULE_NOT_FOUND".equals(code)) {
                 return moduleError(HttpStatus.NOT_FOUND, "MODULE_NOT_FOUND", "Module not found.");
             }
-            if ("MODULE_PENDING".equals(e.getMessage())) {
+            if ("MODULE_PENDING".equals(code)) {
                 return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Pending modules cannot be modified.");
             }
-            return moduleError(HttpStatus.CONFLICT, e.getMessage(), e.getMessage());
-        } catch (IllegalArgumentException e) {
+            if ("NAME_TAKEN".equals(code)) {
+                return moduleError(HttpStatus.CONFLICT, "NAME_TAKEN", "Module name is already taken in this workspace.");
+            }
+            return moduleError(HttpStatus.CONFLICT, code, code);
+        }
+        if (ex instanceof IllegalArgumentException e) {
             String msg = e.getMessage();
+            if ("PAIR_MODE_NO_MODULES".equals(msg)) {
+                return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Pair mode rooms do not have modules.");
+            }
             if ("MODULE_PENDING".equals(msg)) {
                 return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Pending modules cannot be modified.");
             }
-            HttpStatus status = ("SESSION_NOT_FOUND".equals(msg) || "ROOM_NOT_FOUND".equals(msg))
-                    ? HttpStatus.NOT_FOUND : HttpStatus.UNPROCESSABLE_ENTITY;
-            return moduleError(status, msg, msg);
+            if ("MEMBER_NOT_FOUND".equals(msg)) {
+                return moduleError(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND", "Target member not found in this room.");
+            }
+            if ("OBSERVER_CANNOT_OWN".equals(msg)) {
+                return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "Observers cannot own modules.");
+            }
+            if ("SESSION_NOT_FOUND".equals(msg) || "ROOM_NOT_FOUND".equals(msg)) {
+                return moduleError(HttpStatus.NOT_FOUND, msg, msg);
+            }
+            return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", msg != null ? msg : "Invalid request.");
         }
+        throw ex;
     }
 
     /** Manually saves a module's current editor text as a new version (US-45, V2.24). */

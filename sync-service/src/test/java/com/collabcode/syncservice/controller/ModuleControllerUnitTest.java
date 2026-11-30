@@ -795,4 +795,142 @@ class ModuleControllerUnitTest {
         assertThat(mod.savedText()).isEqualTo("12345678");
         assertThat(broadcasts).isEmpty();
     }
+
+    @Test
+    @DisplayName("US-41: owner renames module (200 OK), preserves module_id, and broadcasts module-updated; non-owner/Host get 403 NOT_MODULE_OWNER")
+    void patch_renameModule_enforcesOwnerAndRules() throws Exception {
+        ModuleRecord mod = moduleService.createApprovedModule(OPEN_ROOM_ID, guest, "alpha.py");
+        moduleService.createApprovedModule(OPEN_ROOM_ID, host, "taken.py");
+
+        // Host (non-owner) is refused with 403 NOT_MODULE_OWNER
+        mvc.perform(patch("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", HOST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"beta.py\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("NOT_MODULE_OWNER"));
+
+        // Taken name is refused with 409 NAME_TAKEN
+        mvc.perform(patch("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"taken.py\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("NAME_TAKEN"));
+
+        // Wrong extension is refused with 422 INVALID_REQUEST
+        mvc.perform(patch("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"bad.js\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+
+        // Owner renames successfully
+        mvc.perform(patch("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"beta.py\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.module_id").value(mod.moduleId()))
+                .andExpect(jsonPath("$.name").value("beta.py"));
+
+        assertThat(broadcasts).hasSize(1);
+        assertThat(broadcasts.get(0)).containsEntry("type", "module-updated");
+        assertThat(broadcasts.get(0)).containsEntry("name", "beta.py");
+        assertThat(broadcasts.get(0)).containsEntry("deleted", false);
+    }
+
+    @Test
+    @DisplayName("US-41: owner deletes entry module (204 No Content), broadcasts deleted=true, and clears entry file")
+    void deleteModule_enforcesOwnerAndBroadcastsDeleted() throws Exception {
+        ModuleRecord mod = moduleService.createApprovedModule(OPEN_ROOM_ID, guest, "entry.py");
+        moduleService.setEntry(OPEN_ROOM_ID, mod.moduleId(), host, OWNER_TOKEN, true);
+
+        // Host (non-owner) is refused with 403 NOT_MODULE_OWNER
+        mvc.perform(delete("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", HOST_SESSION))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("NOT_MODULE_OWNER"));
+
+        // Owner deletes successfully
+        mvc.perform(delete("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId())
+                        .header("X-Session-Id", GUEST_SESSION))
+                .andExpect(status().isNoContent());
+
+        assertThat(moduleService.find(OPEN_ROOM_ID, mod.moduleId())).isNull();
+        assertThat(moduleService.findEntryModule(OPEN_ROOM_ID)).isNull();
+        assertThat(broadcasts).hasSize(1);
+        assertThat(broadcasts.get(0)).containsEntry("type", "module-updated");
+        assertThat(broadcasts.get(0)).containsEntry("module_id", mod.moduleId());
+        assertThat(broadcasts.get(0)).containsEntry("deleted", true);
+    }
+
+    @Test
+    @DisplayName("US-41: owner transfers module (200 OK), enforces single owner, rejects Observer/unknown/non-owner")
+    void transferModule_enforcesOwnerAndTargetRules() throws Exception {
+        ModuleRecord mod = moduleService.createApprovedModule(OPEN_ROOM_ID, guest, "owned.py");
+        Member obs = roomService.findMemberBySession(OPEN_ROOM_ID, OBSERVER_SESSION);
+
+        // Host (non-owner) cannot transfer
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/transfer")
+                        .header("X-Session-Id", HOST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to_member_id\":\"" + guest.getMemberId() + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("NOT_MODULE_OWNER"));
+
+        // Unknown target -> 404 MEMBER_NOT_FOUND
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/transfer")
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to_member_id\":\"m_unknown\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error.code").value("MEMBER_NOT_FOUND"));
+
+        // Observer target -> 422 INVALID_REQUEST
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/transfer")
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to_member_id\":\"" + obs.getMemberId() + "\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+
+        // Valid transfer from guest to host
+        mvc.perform(post("/v1/rooms/" + OPEN_ROOM_ID + "/modules/" + mod.moduleId() + "/transfer")
+                        .header("X-Session-Id", GUEST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to_member_id\":\"" + host.getMemberId() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.owner_member_id").value(host.getMemberId()));
+
+        assertThat(mod.ownerMemberId()).isEqualTo(host.getMemberId());
+        assertThat(mod.canEdit(guest.getMemberId())).isFalse();
+        assertThat(broadcasts).hasSize(1);
+        assertThat(broadcasts.get(0)).containsEntry("type", "module-updated");
+        assertThat(broadcasts.get(0)).containsEntry("owner_member_id", host.getMemberId());
+    }
+
+    @Test
+    @DisplayName("US-41: Pair mode refuses rename, delete, and transfer with 422 INVALID_REQUEST")
+    void pairMode_refusesManageEndpoints() throws Exception {
+        mvc.perform(patch("/v1/rooms/" + PAIR_ROOM_ID + "/modules/main")
+                        .header("X-Session-Id", HOST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"other.py\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+
+        mvc.perform(delete("/v1/rooms/" + PAIR_ROOM_ID + "/modules/main")
+                        .header("X-Session-Id", HOST_SESSION))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+
+        mvc.perform(post("/v1/rooms/" + PAIR_ROOM_ID + "/modules/main/transfer")
+                        .header("X-Session-Id", HOST_SESSION)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"to_member_id\":\"" + host.getMemberId() + "\"}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
 }

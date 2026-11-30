@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { WorkspaceModule } from './workspaceApi'
-import { defaultLanguageExtension } from './workspaceApi'
+import { defaultLanguageExtension, validateModuleName } from './workspaceApi'
 
 export interface WorkspacePanelProps {
   roomId: string
@@ -21,6 +21,9 @@ export interface WorkspacePanelProps {
   onSetEntry?: (moduleId: string) => Promise<void> | void
   onGrantWriteAccess?: (moduleId: string, memberId: string) => Promise<void> | void
   onRevokeWriteAccess?: (moduleId: string, memberId: string) => Promise<void> | void
+  onRenameModule?: (moduleId: string, newName: string) => Promise<boolean | void> | boolean | void
+  onDeleteModule?: (moduleId: string) => Promise<boolean | void> | boolean | void
+  onTransferModule?: (moduleId: string, toMemberId: string) => Promise<boolean | void> | boolean | void
   creationError?: string | null
   actionError?: string | null
   isCreating?: boolean
@@ -44,6 +47,9 @@ export default function WorkspacePanel({
   onSetEntry,
   onGrantWriteAccess,
   onRevokeWriteAccess,
+  onRenameModule,
+  onDeleteModule,
+  onTransferModule,
   creationError,
   actionError,
   isCreating = false,
@@ -56,6 +62,14 @@ export default function WorkspacePanel({
   const [requestModuleName, setRequestModuleName] = useState('')
   const [selectedOwners, setSelectedOwners] = useState<Record<string, string>>({})
   const [expandedWriters, setExpandedWriters] = useState<Record<string, boolean>>({})
+  const [ownerAction, setOwnerAction] = useState<{
+    moduleId: string
+    mode: 'rename' | 'transfer' | 'delete'
+  } | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameValidationError, setRenameValidationError] = useState<string | null>(null)
+  const [transferTargetId, setTransferTargetId] = useState('')
+  const [isOwnerActionSubmitting, setIsOwnerActionSubmitting] = useState(false)
 
   const handleCreateSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -223,6 +237,240 @@ export default function WorkspacePanel({
                       >
                         Set as entry
                       </button>
+                    )}
+                    {isOwner && onRenameModule && (
+                      <button
+                        type="button"
+                        className="module-rename-btn"
+                        data-testid={`rename-module-${m.module_id}`}
+                        onClick={() => {
+                          setRenameValidationError(null)
+                          if (ownerAction?.moduleId === m.module_id && ownerAction.mode === 'rename') {
+                            setOwnerAction(null)
+                          } else {
+                            setRenameValue(m.name)
+                            setOwnerAction({ moduleId: m.module_id, mode: 'rename' })
+                          }
+                        }}
+                      >
+                        Rename
+                      </button>
+                    )}
+                    {isOwner && onTransferModule && (
+                      <button
+                        type="button"
+                        className="module-transfer-btn"
+                        data-testid={`transfer-module-${m.module_id}`}
+                        onClick={() => {
+                          if (ownerAction?.moduleId === m.module_id && ownerAction.mode === 'transfer') {
+                            setOwnerAction(null)
+                          } else {
+                            const eligible = roster.filter(
+                              (p) => p.role.toLowerCase() !== 'observer' && p.member_id !== m.owner_member_id,
+                            )
+                            setTransferTargetId(eligible[0]?.member_id ?? '')
+                            setOwnerAction({ moduleId: m.module_id, mode: 'transfer' })
+                          }
+                        }}
+                      >
+                        Transfer
+                      </button>
+                    )}
+                    {isOwner && onDeleteModule && (
+                      <button
+                        type="button"
+                        className="module-delete-btn"
+                        data-testid={`delete-module-${m.module_id}`}
+                        onClick={() => {
+                          if (ownerAction?.moduleId === m.module_id && ownerAction.mode === 'delete') {
+                            setOwnerAction(null)
+                          } else {
+                            setOwnerAction({ moduleId: m.module_id, mode: 'delete' })
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!m.pending && isOwner && ownerAction?.moduleId === m.module_id && (
+                  <div className="module-owner-action-panel" data-testid={`owner-action-panel-${m.module_id}`}>
+                    {ownerAction.mode === 'rename' && onRenameModule && (
+                      <form
+                        className="module-rename-form"
+                        data-testid={`rename-form-${m.module_id}`}
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          const trimmed = renameValue.trim()
+                          const check = validateModuleName(trimmed, language)
+                          if (!check.valid) {
+                            setRenameValidationError(check.error ?? 'Invalid file name.')
+                            return
+                          }
+                          setRenameValidationError(null)
+                          setIsOwnerActionSubmitting(true)
+                          void Promise.resolve(onRenameModule(m.module_id, trimmed))
+                            .then((ok) => {
+                              if (ok !== false) setOwnerAction(null)
+                            })
+                            .finally(() => setIsOwnerActionSubmitting(false))
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="module-rename-input"
+                          data-testid={`rename-input-${m.module_id}`}
+                          aria-label={`New name for ${m.name}`}
+                          value={renameValue}
+                          onChange={(e) => {
+                            setRenameValue(e.target.value)
+                            setRenameValidationError(null)
+                          }}
+                          disabled={isOwnerActionSubmitting}
+                        />
+                        <div className="module-owner-action-buttons">
+                          <button
+                            type="submit"
+                            className="module-confirm-btn"
+                            data-testid={`confirm-rename-${m.module_id}`}
+                            disabled={isOwnerActionSubmitting}
+                          >
+                            {isOwnerActionSubmitting ? 'Saving...' : 'Save name'}
+                          </button>
+                          <button
+                            type="button"
+                            className="module-cancel-btn"
+                            data-testid={`cancel-rename-${m.module_id}`}
+                            onClick={() => {
+                              setOwnerAction(null)
+                              setRenameValidationError(null)
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {renameValidationError && (
+                          <p
+                            role="alert"
+                            className="workspace-error-message"
+                            data-testid={`rename-error-${m.module_id}`}
+                          >
+                            {renameValidationError}
+                          </p>
+                        )}
+                      </form>
+                    )}
+
+                    {ownerAction.mode === 'transfer' && onTransferModule && (
+                      <div className="module-transfer-panel" data-testid={`transfer-panel-${m.module_id}`}>
+                        {(() => {
+                          const eligibleTargets = roster.filter(
+                            (p) => p.role.toLowerCase() !== 'observer' && p.member_id !== m.owner_member_id,
+                          )
+                          if (eligibleTargets.length === 0) {
+                            return (
+                              <div className="module-transfer-empty">
+                                <span data-testid={`transfer-empty-${m.module_id}`}>
+                                  No eligible participants to transfer to.
+                                </span>
+                                <button
+                                  type="button"
+                                  className="module-cancel-btn"
+                                  data-testid={`cancel-transfer-${m.module_id}`}
+                                  onClick={() => setOwnerAction(null)}
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            )
+                          }
+                          const effectiveTarget = eligibleTargets.some((p) => p.member_id === transferTargetId)
+                            ? transferTargetId
+                            : eligibleTargets[0].member_id
+                          return (
+                            <>
+                              <label className="module-transfer-label">
+                                Transfer ownership to:
+                                <select
+                                  className="module-transfer-select"
+                                  data-testid={`transfer-select-${m.module_id}`}
+                                  value={effectiveTarget}
+                                  onChange={(e) => setTransferTargetId(e.target.value)}
+                                  disabled={isOwnerActionSubmitting}
+                                >
+                                  {eligibleTargets.map((p) => (
+                                    <option key={p.member_id} value={p.member_id}>
+                                      {p.display_name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <div className="module-owner-action-buttons">
+                                <button
+                                  type="button"
+                                  className="module-confirm-btn"
+                                  data-testid={`confirm-transfer-${m.module_id}`}
+                                  disabled={isOwnerActionSubmitting}
+                                  onClick={() => {
+                                    setIsOwnerActionSubmitting(true)
+                                    void Promise.resolve(onTransferModule(m.module_id, effectiveTarget))
+                                      .then((ok) => {
+                                        if (ok !== false) setOwnerAction(null)
+                                      })
+                                      .finally(() => setIsOwnerActionSubmitting(false))
+                                  }}
+                                >
+                                  {isOwnerActionSubmitting ? 'Transferring...' : 'Confirm transfer'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="module-cancel-btn"
+                                  data-testid={`cancel-transfer-${m.module_id}`}
+                                  onClick={() => setOwnerAction(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </>
+                          )
+                        })()}
+                      </div>
+                    )}
+
+                    {ownerAction.mode === 'delete' && onDeleteModule && (
+                      <div className="module-delete-confirm" data-testid={`delete-confirm-${m.module_id}`}>
+                        <p className="module-delete-prompt">
+                          Delete <strong>{m.name}</strong>? This cannot be undone.
+                        </p>
+                        <div className="module-owner-action-buttons">
+                          <button
+                            type="button"
+                            className="module-delete-confirm-btn"
+                            data-testid={`confirm-delete-${m.module_id}`}
+                            disabled={isOwnerActionSubmitting}
+                            onClick={() => {
+                              setIsOwnerActionSubmitting(true)
+                              void Promise.resolve(onDeleteModule(m.module_id))
+                                .then((ok) => {
+                                  if (ok !== false) setOwnerAction(null)
+                                })
+                                .finally(() => setIsOwnerActionSubmitting(false))
+                            }}
+                          >
+                            {isOwnerActionSubmitting ? 'Deleting...' : 'Confirm delete'}
+                          </button>
+                          <button
+                            type="button"
+                            className="module-cancel-btn"
+                            data-testid={`cancel-delete-${m.module_id}`}
+                            onClick={() => setOwnerAction(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}
