@@ -1,0 +1,8 @@
+{
+  "request_id": null,
+  "error": {
+    "code": "REPOSITORY_NOT_FOUND",
+    "message": "Repository or file not found on GitHub. Note: private repositories are not supported.",
+    "retry_after_seconds": null
+  }
+}
