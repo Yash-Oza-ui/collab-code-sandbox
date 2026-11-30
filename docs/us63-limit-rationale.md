@@ -56,7 +56,7 @@ The WebSocket relay forwards Yjs document updates without parsing document conte
 
 Between saves the live document can therefore become larger than the limit through many small edits; each single frame is still capped at 1 MiB. Such a module cannot be saved until it is made smaller, and the last saved version stays the one that runs. Closing this gap would require the relay to parse documents, which CR13 forbids.
 
-T-21 (keeping deleted content in Yjs documents) has no recorded result yet. Retained history makes the document on the wire larger than its visible text, but the limit is checked on the saved text, so T-21 does not change where or how the limit is enforced. Review it when T-21 records its result.
+T-21 (keeping deleted content in Yjs documents) recorded its measurements in `docs/decisions/t21-yjs-gc.md` (status: Proposed). In 5-module sessions of 500 to 10,000 edit cycles, the encoded document state was 1.32x to 6.49x the visible text with the current `gc: true`, and up to 38% larger with `gc: false`; T1-O p95 stayed below 5 ms with both settings. The note recommends keeping `gc: true`. This does not change where or how the limit is enforced, because the limit is checked on the saved text, not on the document state. It does mean that the document a joiner receives can be several times larger than its saved text, so after a long editing session a module whose text is close to the limit can have a document state above the 1 MiB frame cap. The 1 MiB default therefore stays provisional until the Sprint 6 T-21 decision and the US-31 final-host run.
 
 ## Final-Host Verification
 
@@ -67,5 +67,5 @@ US-31 is responsible for repeating the load tests on the final deployment host a
 ## Follow-ups (not blocking US-63)
 
 - A T1-O run at ten modules, to confirm the provisional module-count default of 10.
-- T-21: review document growth caused by retained Yjs history once T-21 records its result.
+- T-21: when the Sprint 6 `gc` decision is made (`docs/decisions/t21-yjs-gc.md`), check the 1 MiB size default against the document-state growth T-21 measured.
 - US-31: repeat these runs on the final deployment host.
