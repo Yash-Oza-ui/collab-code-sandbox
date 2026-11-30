@@ -163,5 +163,5 @@ open_resp="$(curl -s -X POST "$endpoint" \
   -d "$open_payload")"
 
 # Successful runs in Open mode have failure: null
-pass "us51-name-failing-module"
+pass "execution-service" "US-51 failing module attribution in Open mode and Pair mode failure null verified"
 exit 0

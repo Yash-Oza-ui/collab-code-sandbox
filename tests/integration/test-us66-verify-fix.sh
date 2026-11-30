@@ -104,7 +104,7 @@ payload_noise='{
   "language": "python",
   "consent": true,
   "ai_enabled": true,
-  "code": "import sys, time\nn = int(sys.stdin.read().strip() or \"100\")\ntime.sleep(0.05)\nprint(f\"res:{n}\")",
+  "code": "import sys\nn = int(sys.stdin.read().strip() or \"100\")\nprint(f\"res:{n}\")",
   "suggested_patch": "import sys, time\nn = int(sys.stdin.read().strip() or \"100\")\ntime.sleep(0.05)\nprint(f\"res:{n}\")"
 }'
 
