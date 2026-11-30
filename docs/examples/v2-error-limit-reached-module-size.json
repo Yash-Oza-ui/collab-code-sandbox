@@ -1,0 +1,8 @@
+{
+  "request_id": null,
+  "error": {
+    "code": "LIMIT_REACHED",
+    "message": "This module is too large to save. The module size limit is 1048576 bytes. Make it smaller and save again.",
+    "retry_after_seconds": null
+  }
+}
