@@ -660,7 +660,12 @@ body {
 }
 
 .module-toggle-runnable-btn,
-.module-set-entry-btn {
+.module-set-entry-btn,
+.module-rename-btn,
+.module-transfer-btn,
+.module-delete-btn,
+.module-confirm-btn,
+.module-cancel-btn {
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 0.72rem;
@@ -672,9 +677,76 @@ body {
 }
 
 .module-toggle-runnable-btn:hover,
-.module-set-entry-btn:hover {
+.module-set-entry-btn:hover,
+.module-rename-btn:hover,
+.module-transfer-btn:hover,
+.module-confirm-btn:hover,
+.module-cancel-btn:hover {
   background: #f8fafc;
   border-color: #94a3b8;
+}
+
+.module-delete-btn {
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.module-delete-btn:hover {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+
+.module-owner-action-panel {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.module-rename-form,
+.module-transfer-panel,
+.module-delete-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.module-rename-input,
+.module-transfer-select {
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+
+.module-owner-action-buttons {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.module-delete-prompt {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #991b1b;
+}
+
+.module-delete-confirm-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  border: 1px solid #dc2626;
+  background: #dc2626;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.module-delete-confirm-btn:hover:not(:disabled) {
+  background: #b91c1c;
 }
 
 .workspace-create-form {

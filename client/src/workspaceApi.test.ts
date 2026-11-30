@@ -3,14 +3,17 @@ import {
   approveModule,
   createModule,
   declineModule,
+  deleteModule,
   friendlyWorkspaceErrorMessage,
   grantWriteAccess,
   listModules,
   listPendingModules,
+  renameModule,
   requestModule,
   revokeWriteAccess,
   setModuleEntry,
   setModuleRunnable,
+  transferModule,
   validateModuleName,
 } from './workspaceApi'
 
@@ -662,6 +665,140 @@ describe('setModuleEntry', () => {
       expect(res.status).toBe(404)
       expect(res.code).toBe('MODULE_NOT_FOUND')
       expect(res.error).toBe('Module not found in this workspace.')
+    }
+  })
+
+  it('renames a module via PATCH and handles NAME_TAKEN / NOT_MODULE_OWNER (US-41)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        module_id: 'mod_1',
+        name: 'renamed.py',
+        owner_member_id: 'm_owner',
+      }),
+    })
+
+    const ctx = {
+      roomId: 'room-123',
+      sessionId: 'sess-owner',
+      fetchFn: fetchMock as unknown as typeof fetch,
+      baseUrl: 'http://localhost:8081',
+    }
+
+    const okRes = await renameModule(ctx, 'mod_1', 'renamed.py')
+    expect(okRes.ok).toBe(true)
+    if (okRes.ok) {
+      expect(okRes.data.name).toBe('renamed.py')
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8081/v1/rooms/room-123/modules/mod_1',
+      expect.objectContaining({
+        method: 'PATCH',
+        headers: {
+          'X-Session-Id': 'sess-owner',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ name: 'renamed.py' }),
+      }),
+    )
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: { code: 'NAME_TAKEN', message: 'Taken' } }),
+    })
+    const takenRes = await renameModule(ctx, 'mod_1', 'dup.py')
+    expect(takenRes.ok).toBe(false)
+    if (!takenRes.ok) {
+      expect(takenRes.code).toBe('NAME_TAKEN')
+      expect(takenRes.error).toBe('A module with this name already exists in this workspace.')
+    }
+  })
+
+  it('deletes a module via DELETE 204 and maps NOT_MODULE_OWNER (US-41)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 204,
+    })
+
+    const ctx = {
+      roomId: 'room-123',
+      sessionId: 'sess-owner',
+      fetchFn: fetchMock as unknown as typeof fetch,
+      baseUrl: 'http://localhost:8081',
+    }
+
+    const okRes = await deleteModule(ctx, 'mod_1')
+    expect(okRes.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8081/v1/rooms/room-123/modules/mod_1',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: { 'X-Session-Id': 'sess-owner' },
+      }),
+    )
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: { code: 'NOT_MODULE_OWNER', message: 'Not owner' } }),
+    })
+    const refused = await deleteModule(ctx, 'mod_1')
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.status).toBe(403)
+      expect(refused.code).toBe('NOT_MODULE_OWNER')
+      expect(refused.error).toBe('Only the module owner can perform this action.')
+    }
+  })
+
+  it('transfers module ownership via POST .../transfer and maps MEMBER_NOT_FOUND (US-41)', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        module_id: 'mod_1',
+        name: 'main.py',
+        owner_member_id: 'm_target',
+      }),
+    })
+
+    const ctx = {
+      roomId: 'room-123',
+      sessionId: 'sess-owner',
+      fetchFn: fetchMock as unknown as typeof fetch,
+      baseUrl: 'http://localhost:8081',
+    }
+
+    const okRes = await transferModule(ctx, 'mod_1', 'm_target')
+    expect(okRes.ok).toBe(true)
+    if (okRes.ok) {
+      expect(okRes.data.owner_member_id).toBe('m_target')
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8081/v1/rooms/room-123/modules/mod_1/transfer',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          'X-Session-Id': 'sess-owner',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ to_member_id: 'm_target' }),
+      }),
+    )
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 404,
+      json: async () => ({ error: { code: 'MEMBER_NOT_FOUND', message: 'Not found' } }),
+    })
+    const missing = await transferModule(ctx, 'mod_1', 'm_missing')
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) {
+      expect(missing.status).toBe(404)
+      expect(missing.code).toBe('MEMBER_NOT_FOUND')
+      expect(missing.error).toBe('Selected member is not in this room.')
     }
   })
 })
