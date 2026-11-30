@@ -564,6 +564,58 @@ public class InternalMessageController {
     }
 
     /**
+     * Internal workspace modules lookup for execution-service failure attribution (FR28, US-51, US-48).
+     *
+     * <pre>
+     * GET /internal/rooms/{roomId}/modules
+     * X-Internal-Token: &lt;INTERNAL_API_TOKEN&gt;
+     * </pre>
+     */
+    @GetMapping(value = "/rooms/{roomId}/modules",
+                produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, Object>> getModules(
+            @PathVariable String roomId,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+
+        if (internalApiToken == null || internalApiToken.isBlank() || !internalApiToken.equals(token)) {
+            log.warn("Internal endpoint: unauthorized modules lookup for room={}", roomId);
+            return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    "Missing or invalid internal token.", null);
+        }
+
+        Room room = roomStore.get(roomId);
+        if (room == null) {
+            return error(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND",
+                    "Room not found: " + roomId, null);
+        }
+
+        List<Map<String, Object>> moduleList = new ArrayList<>();
+        if (moduleService != null && room.getMode() == RoomMode.OPEN) {
+            List<ModuleRecord> records = moduleService.listApproved(roomId);
+            for (ModuleRecord rec : records) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("module_id", rec.moduleId());
+                m.put("name", rec.name());
+                m.put("version", rec.version());
+
+                Member owner = room.getMembers().get(rec.ownerMemberId());
+                Map<String, String> ownerMap = new LinkedHashMap<>();
+                ownerMap.put("member_id", rec.ownerMemberId());
+                ownerMap.put("display_name", owner != null ? owner.getDisplayName() : rec.ownerMemberId());
+                m.put("owner", ownerMap);
+
+                m.put("last_saved_by", null);
+                moduleList.add(m);
+            }
+        }
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("room_id", roomId);
+        resp.put("modules", moduleList);
+        return ResponseEntity.ok(resp);
+    }
+
+    /**
      * Extracts a privacy-safe {@link RunRecord} from a delivered {@code run-result} JSON payload.
      * Persists only FR29 / V2.9 fields; never persists {@code owner_token}, {@code session_id},
      * raw {@code stdin}, or source code text.
