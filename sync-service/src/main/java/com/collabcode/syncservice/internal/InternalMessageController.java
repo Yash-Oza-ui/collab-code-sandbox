@@ -1,7 +1,10 @@
 package com.collabcode.syncservice.internal;
 
+import com.collabcode.syncservice.module.ModuleRecord;
+import com.collabcode.syncservice.module.ModuleService;
 import com.collabcode.syncservice.room.Member;
 import com.collabcode.syncservice.room.Room;
+import com.collabcode.syncservice.room.RoomMode;
 import com.collabcode.syncservice.room.RoomRegistry;
 import com.collabcode.syncservice.room.RoomService;
 import com.collabcode.syncservice.room.RoomStore;
@@ -76,13 +79,23 @@ public class InternalMessageController {
     private final RoomStore roomStore;
     private final RoomService roomService;
     private final RunRecordStore runRecordStore;
+    private final ModuleService moduleService;
 
     public InternalMessageController(
             RoomRegistry registry,
             ObjectMapper objectMapper,
             RoomStore roomStore,
             RoomService roomService) {
-        this(registry, objectMapper, roomStore, roomService, null);
+        this(registry, objectMapper, roomStore, roomService, null, null);
+    }
+
+    public InternalMessageController(
+            RoomRegistry registry,
+            ObjectMapper objectMapper,
+            RoomStore roomStore,
+            RoomService roomService,
+            RunRecordStore runRecordStore) {
+        this(registry, objectMapper, roomStore, roomService, runRecordStore, null);
     }
 
     @Autowired
@@ -91,12 +104,14 @@ public class InternalMessageController {
             ObjectMapper objectMapper,
             RoomStore roomStore,
             RoomService roomService,
-            @Autowired(required = false) RunRecordStore runRecordStore) {
+            @Autowired(required = false) RunRecordStore runRecordStore,
+            @Autowired(required = false) ModuleService moduleService) {
         this.registry = registry;
         this.objectMapper = objectMapper;
         this.roomStore = roomStore;
         this.roomService = roomService;
         this.runRecordStore = runRecordStore;
+        this.moduleService = moduleService;
     }
 
     /**
@@ -435,6 +450,58 @@ public class InternalMessageController {
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("room_id", roomId);
         resp.put("deleted", deleted);
+        return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * Internal workspace modules lookup for execution-service failure attribution (FR28, US-51, US-48).
+     *
+     * <pre>
+     * GET /internal/rooms/{roomId}/modules
+     * X-Internal-Token: &lt;INTERNAL_API_TOKEN&gt;
+     * </pre>
+     */
+    @GetMapping(value = "/rooms/{roomId}/modules",
+                produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, Object>> getModules(
+            @PathVariable String roomId,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+
+        if (internalApiToken == null || internalApiToken.isBlank() || !internalApiToken.equals(token)) {
+            log.warn("Internal endpoint: unauthorized modules lookup for room={}", roomId);
+            return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    "Missing or invalid internal token.", null);
+        }
+
+        Room room = roomStore.get(roomId);
+        if (room == null) {
+            return error(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND",
+                    "Room not found: " + roomId, null);
+        }
+
+        List<Map<String, Object>> moduleList = new ArrayList<>();
+        if (moduleService != null && room.getMode() == RoomMode.OPEN) {
+            List<ModuleRecord> records = moduleService.listApproved(roomId);
+            for (ModuleRecord rec : records) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("module_id", rec.moduleId());
+                m.put("name", rec.name());
+                m.put("version", rec.version());
+
+                Member owner = room.getMembers().get(rec.ownerMemberId());
+                Map<String, String> ownerMap = new LinkedHashMap<>();
+                ownerMap.put("member_id", rec.ownerMemberId());
+                ownerMap.put("display_name", owner != null ? owner.getDisplayName() : rec.ownerMemberId());
+                m.put("owner", ownerMap);
+
+                m.put("last_saved_by", null);
+                moduleList.add(m);
+            }
+        }
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("room_id", roomId);
+        resp.put("modules", moduleList);
         return ResponseEntity.ok(resp);
     }
 

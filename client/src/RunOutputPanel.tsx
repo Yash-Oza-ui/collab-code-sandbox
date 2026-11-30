@@ -83,6 +83,25 @@ export default function RunOutputPanel({ result }: RunOutputPanelProps) {
         </div>
       )}
 
+      {result.failure && (
+        <div className="run-output-failure" data-testid="run-output-failure">
+          <span className="run-failure-label">Failing module: </span>
+          <span className="run-failure-module-name" data-testid="run-failure-module-name">
+            {result.failure.name}
+          </span>
+          {result.failure.owner?.display_name && (
+            <span className="run-failure-owner" data-testid="run-failure-owner">
+              {' '}(Owner: {result.failure.owner.display_name})
+            </span>
+          )}
+          {result.failure.last_saved_by?.display_name && (
+            <span className="run-failure-saver" data-testid="run-failure-saver">
+              {', '}last saved by {result.failure.last_saved_by.display_name}
+            </span>
+          )}
+        </div>
+      )}
+
       {result.output_truncated && (
         <div className="run-output-notice" data-testid="run-output-truncated" role="status">
           Output was cut because it exceeded the size limit.

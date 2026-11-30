@@ -120,12 +120,9 @@ public class ModuleService {
         return module;
     }
 
-    /** Returns a stable snapshot of approved modules for a joined room member. */
-    public synchronized List<ModuleRecord> listApproved(String roomId, Member requester) {
+    /** Returns a stable snapshot of approved modules (for internal callers). */
+    public synchronized List<ModuleRecord> listApproved(String roomId) {
         requireOpenRoom(roomId);
-        if (requester == null) {
-            throw new IllegalArgumentException("SESSION_NOT_FOUND");
-        }
         Map<String, ModuleRecord> modules = byRoom.get(roomId);
         if (modules == null) {
             return List.of();
@@ -134,6 +131,15 @@ public class ModuleService {
                 .filter(module -> !module.pending())
                 .sorted(Comparator.comparing(ModuleRecord::moduleId))
                 .toList();
+    }
+
+    /** Returns a stable snapshot of approved modules for a joined room member. */
+    public synchronized List<ModuleRecord> listApproved(String roomId, Member requester) {
+        requireOpenRoom(roomId);
+        if (requester == null) {
+            throw new IllegalArgumentException("SESSION_NOT_FOUND");
+        }
+        return listApproved(roomId);
     }
 
     /** A socket may address only an approved module. */
