@@ -1,0 +1,8 @@
+{
+  "request_id": null,
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "GitHub API rate limit exceeded. Please sign in with GitHub for higher rate limits or try again later.",
+    "retry_after_seconds": 60
+  }
+}
