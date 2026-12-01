@@ -26,9 +26,10 @@ public class RoomCorsConfig {
             @Override
             public void addCorsMappings(CorsRegistry registry) {
                 registry.addMapping("/v1/**")
-                        .allowedOrigins(clientOrigin)
+                        .allowedOriginPatterns(clientOrigin)
                         .allowedMethods("GET", "POST", "PATCH", "DELETE", "OPTIONS")
                         .allowedHeaders("Content-Type", "X-Session-Id", "X-Owner-Token")
+                        .allowCredentials(true)
                         .maxAge(3600);
             }
         };

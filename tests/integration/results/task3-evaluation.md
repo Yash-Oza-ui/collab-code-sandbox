@@ -1,0 +1,17 @@
+# T-24b measured Task 3 results
+
+Real Docker-backed test_batch; commit c37a8793228a05479c1a249b7578206ae51370f0
+
+| Scenario | Expected | Observed | Result | Candidate tests | Total runs / cap | Batch requests | Min. batches | Sizes | SHA | Reproduce |
+|---|---|---|---|---:|---:|---:|---:|---|---|---|
+| wrong_output_reference | wrong_output | wrong_output / budget_exhausted | PASS | 4 | 8/8 | 2 | 0 | 3 to 3 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case wrong_output_reference --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| wrong_output_unreferenced | None | None / not_applicable | PASS | 5 | 5/8 | 1 | 0 | None to None | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case wrong_output_unreferenced --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| crash_empty_unref | crash | crash / completed | PASS | 2 | 2/8 | 1 | 0 | 0 to 0 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case crash_empty_unref --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| crash_empty_ref | crash | crash / completed | PASS | 2 | 4/8 | 2 | 0 | 0 to 0 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case crash_empty_ref --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| crash_negative | crash | crash / budget_exhausted | PASS | 8 | 8/8 | 2 | 1 | 8 to 5 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case crash_negative --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| crash_negative_repeat | crash | crash / budget_exhausted | PASS | 8 | 8/8 | 2 | 1 | 8 to 5 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case crash_negative_repeat --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| timeout_single | timeout | timeout / completed | PASS | 5 | 5/8 | 1 | 0 | 1 to 1 | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case timeout_single --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| correct_unreferenced | None | None / not_applicable | PASS | 5 | 5/8 | 1 | 0 | None to None | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case correct_unreferenced --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| correct_reference | None | None / not_applicable | PASS | 4 | 8/8 | 2 | 0 | None to None | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case correct_reference --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| host_ai_disabled_correct | None | None / not_applicable | PASS | 5 | 5/8 | 1 | 0 | None to None | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case host_ai_disabled_correct --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
+| consent_disabled_correct | None | None / not_applicable | PASS | 5 | 5/8 | 1 | 0 | None to None | c37a879322 | python3 ai-ml-service/tests/task3_evaluation.py --case consent_disabled_correct --sha c37a8793228a05479c1a249b7578206ae51370f0 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON> |
