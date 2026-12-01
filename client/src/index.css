@@ -982,3 +982,202 @@ body {
   font-size: 0.75rem;
   line-height: 1;
 }
+
+/* US-29: Optional GitHub OAuth & Public Repository Import */
+.github-auth-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.github-user-badge {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 0.825rem;
+  color: #1e293b;
+}
+
+.github-auth-button,
+.github-import-open-button {
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 0.825rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.github-import-open-button {
+  background: #24292f;
+  border-color: #24292f;
+  color: #ffffff;
+}
+
+.github-auth-button:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.github-import-open-button:hover:not(:disabled) {
+  background: #1b1f23;
+}
+
+.github-auth-error {
+  color: #dc2626;
+  font-size: 0.825rem;
+}
+
+.github-import-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 16px;
+}
+
+.github-import-dialog {
+  width: min(100%, 480px);
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
+}
+
+.github-import-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.github-import-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.github-import-close {
+  border: none;
+  background: transparent;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #64748b;
+}
+
+.github-import-subtitle {
+  margin: 0 0 12px;
+  font-size: 0.85rem;
+  color: #475569;
+}
+
+.github-import-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.github-import-tab {
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.github-import-tab.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.github-import-form {
+  display: grid;
+  gap: 12px;
+}
+
+.github-import-coords-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.github-import-field {
+  display: grid;
+  gap: 4px;
+}
+
+.github-import-field label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.github-import-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.github-import-confirm {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.875rem;
+}
+
+.github-import-confirm p {
+  margin: 0;
+}
+
+.github-import-error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 0.875rem;
+}
+
+.github-import-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.github-import-cancel,
+.github-import-submit {
+  padding: 7px 14px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.github-import-cancel {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+.github-import-submit {
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.github-import-submit:disabled,
+.github-import-cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

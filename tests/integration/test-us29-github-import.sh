@@ -78,6 +78,7 @@ import base64
 import http.cookiejar
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -367,9 +368,48 @@ assert st == 200 and state["last_auth"] is None
 ws_guest.close()
 ws_host.close()
 print("US-29 mocked-GitHub container integration checks passed")
+
+node_bin = (
+    os.environ.get("NODE_BIN")
+    or shutil.which("node")
+    or shutil.which("node.exe")
+    or (r"C:\Program Files\nodejs\node.exe" if os.path.isfile(r"C:\Program Files\nodejs\node.exe") else None)
+    or ("/c/Program Files/nodejs/node.exe" if os.path.isfile("/c/Program Files/nodejs/node.exe") else None)
+)
+repo_root = os.environ.get("REPO_ROOT") or os.getcwd()
+if not os.path.isfile(os.path.join(repo_root, "client", "tests", "integration", "us29-github-import-sync.mjs")):
+    repo_root = os.getcwd()
+sync_rel = "client/tests/integration/us29-github-import-sync.mjs"
+sync_script = os.path.join(repo_root, "client", "tests", "integration", "us29-github-import-sync.mjs")
+ws_mod = os.path.join(repo_root, "client", "node_modules", "ws")
+if node_bin and os.path.isdir(ws_mod) and os.path.isfile(sync_script):
+    wsl_env = os.environ.get("WSLENV", "")
+    wsl_add = "SYNC_SERVICE_URL:US29_TEST_IMPORT_URL"
+    sync_env = dict(
+        os.environ,
+        SYNC_SERVICE_URL=base,
+        US29_TEST_IMPORT_URL="https://github.com/octocat/Hello-World/blob/main/main.py",
+        WSLENV=f"{wsl_env}:{wsl_add}".strip(":"),
+    )
+    subprocess.check_call([node_bin, sync_rel], cwd=repo_root, env=sync_env)
+else:
+    print(f"SKIP  client             (node={node_bin!r}, ws_dir={os.path.isdir(ws_mod)}, script={os.path.isfile(sync_script)})")
 PYEOF
 
-export SYNC_IMAGE MOCK_NAME
+REPO_ROOT="$(cd "$dir/../.." && pwd -W 2>/dev/null || cd "$dir/../.." && pwd)"
+NODE_BIN=""
+if command -v node >/dev/null 2>&1; then
+  NODE_BIN="$(command -v node)"
+elif command -v node.exe >/dev/null 2>&1; then
+  NODE_BIN="$(command -v node.exe)"
+elif [ -x "/c/Program Files/nodejs/node.exe" ]; then
+  if command -v cygpath >/dev/null 2>&1; then
+    NODE_BIN="$(cygpath -m "/c/Program Files/nodejs/node.exe")"
+  else
+    NODE_BIN="/c/Program Files/nodejs/node.exe"
+  fi
+fi
+export SYNC_IMAGE MOCK_NAME REPO_ROOT NODE_BIN
 if "$PYTHON" "$MOCK_DIR/run_test.py"; then
   pass "sync-service" "US-29 OAuth / SSRF / public import / errors / permissions with mocked GitHub"
 else

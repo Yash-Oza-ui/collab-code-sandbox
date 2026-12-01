@@ -87,6 +87,15 @@ import {
 } from './exportZip'
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
+import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
+import {
+  fetchGitHubSession,
+  GITHUB_OAUTH_RETURN_KEY,
+  importGitHubFile,
+  logoutGitHub,
+  startGitHubLogin,
+  type GitHubSessionState,
+} from './githubApi'
 
 export interface RoomPageProps {
   /**
@@ -122,6 +131,8 @@ export interface RoomPageProps {
     joinTimeoutMs?: number
     executionApiUrl?: string
     fetchFn?: typeof fetch
+    githubFetchFn?: typeof fetch
+    navigateExternal?: (url: string) => void
   }
   /**
    * Opens another page (default: a full page load). Used after the Host regenerates the link
@@ -1736,6 +1747,140 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
   const [isExporting, setIsExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  const [githubSession, setGithubSession] = useState<GitHubSessionState>({
+    authenticated: false,
+    github_username: null,
+    avatar_url: null,
+  })
+  const [githubAuthBusy, setGithubAuthBusy] = useState(false)
+  const [githubAuthError, setGithubAuthError] = useState<string | null>(null)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importModalKey, setImportModalKey] = useState(0)
+  const [importHasExistingText, setImportHasExistingText] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
+
+  const canImportCode = !isObserver && !isEditorReadOnly
+
+  useEffect(() => {
+    if (joinStatus !== 'joined') return
+    let cancelled = false
+    const sessionFetch = wsOptions?.githubFetchFn ?? fetch
+    void fetchGitHubSession({
+      syncWsUrl: wsOptions?.syncWsUrl,
+      fetchFn: sessionFetch,
+    }).then((res) => {
+      if (!cancelled && res.ok) {
+        setGithubSession(res.data)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [joinStatus, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
+
+  const handleGitHubSignIn = useCallback(async () => {
+    setGithubAuthError(null)
+    setGithubAuthBusy(true)
+    try {
+      const res = await startGitHubLogin({
+        syncWsUrl: wsOptions?.syncWsUrl,
+        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+      })
+      if (!res.ok) {
+        setGithubAuthError(res.error)
+        return
+      }
+      try {
+        sessionStorage.setItem(
+          GITHUB_OAUTH_RETURN_KEY,
+          `${window.location.pathname}${window.location.search}`,
+        )
+      } catch {
+        // Storage may be disabled
+      }
+      const goExternal = wsOptions?.navigateExternal ?? ((url: string) => window.location.assign(url))
+      goExternal(res.data.authorization_url)
+    } finally {
+      setGithubAuthBusy(false)
+    }
+  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.navigateExternal, wsOptions?.syncWsUrl])
+
+  const handleGitHubSignOut = useCallback(async () => {
+    setGithubAuthError(null)
+    setGithubAuthBusy(true)
+    try {
+      const res = await logoutGitHub({
+        syncWsUrl: wsOptions?.syncWsUrl,
+        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+      })
+      if (!res.ok) {
+        setGithubAuthError(res.error)
+        return
+      }
+      setGithubSession(res.data)
+    } finally {
+      setGithubAuthBusy(false)
+    }
+  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
+
+  const handleOpenImportModal = useCallback(() => {
+    const targetDoc = getActiveDoc() ?? docRef.current
+    setImportHasExistingText((targetDoc?.getText('monaco').toString() ?? '').trim().length > 0)
+    setImportError(null)
+    setImportModalKey((k) => k + 1)
+    setImportModalOpen(true)
+  }, [docRef, getActiveDoc])
+
+  const handleSubmitGitHubImport = useCallback(
+    async (payload: GitHubImportSubmitPayload) => {
+      const sessionId = sessionIdRef.current
+      if (!roomId || !sessionId || !canImportCode) {
+        setImportError('You do not have permission to import into this editor.')
+        return
+      }
+      setImportError(null)
+      setImportBusy(true)
+      try {
+        const res = await importGitHubFile(
+          {
+            roomId,
+            sessionId,
+            url: payload.url,
+            owner: payload.owner,
+            repo: payload.repo,
+            path: payload.path,
+            ref: payload.ref,
+            moduleId: roomMode?.mode === 'open' ? activeModuleIdRef.current ?? undefined : undefined,
+          },
+          {
+            syncWsUrl: wsOptions?.syncWsUrl,
+            fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+          },
+        )
+        if (!res.ok) {
+          setImportError(res.error)
+          return
+        }
+        const targetDoc = getActiveDoc() ?? docRef.current
+        if (targetDoc) {
+          targetDoc.transact(() => {
+            const ytext = targetDoc.getText('monaco')
+            if (ytext.length > 0) {
+              ytext.delete(0, ytext.length)
+            }
+            if (res.data.content.length > 0) {
+              ytext.insert(0, res.data.content)
+            }
+          })
+        }
+        setImportModalOpen(false)
+      } finally {
+        setImportBusy(false)
+      }
+    },
+    [canImportCode, docRef, getActiveDoc, roomId, roomMode?.mode, wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl],
+  )
 
   const approvedWorkspaceModules = workspaceModules.filter((m) => !m.pending)
   const isOpenModeEmpty = roomMode?.mode === 'open' && approvedWorkspaceModules.length === 0
@@ -1938,6 +2083,55 @@ export default function RoomPage(props: RoomPageProps = {}) {
           </div>
         )}
         {joinStatus === 'joined' && (
+          <div className="github-auth-controls" data-testid="github-auth-controls">
+            {githubSession.authenticated && githubSession.github_username ? (
+              <>
+                <span className="github-user-badge" data-testid="github-user-badge">
+                  GitHub: @{githubSession.github_username}
+                </span>
+                <button
+                  type="button"
+                  className="github-auth-button"
+                  data-testid="github-logout-button"
+                  onClick={() => void handleGitHubSignOut()}
+                  disabled={githubAuthBusy}
+                >
+                  {githubAuthBusy ? 'Signing out...' : 'Sign out'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="github-auth-button"
+                data-testid="github-login-button"
+                onClick={() => void handleGitHubSignIn()}
+                disabled={githubAuthBusy}
+              >
+                {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
+              </button>
+            )}
+            {githubAuthError && (
+              <span
+                className="github-auth-error"
+                data-testid="github-auth-error"
+                role="alert"
+              >
+                {githubAuthError}
+              </span>
+            )}
+            {canImportCode && (
+              <button
+                type="button"
+                className="github-import-open-button"
+                data-testid="github-import-button"
+                onClick={handleOpenImportModal}
+              >
+                Import from GitHub
+              </button>
+            )}
+          </div>
+        )}
+        {joinStatus === 'joined' && (
           <button
             type="button"
             className="audit-log-toggle-button"
@@ -1948,6 +2142,23 @@ export default function RoomPage(props: RoomPageProps = {}) {
           </button>
         )}
       </header>
+      <GitHubImportModal
+        key={importModalKey}
+        open={importModalOpen}
+        hasExistingText={importHasExistingText}
+        targetLabel={
+          roomMode?.mode === 'open'
+            ? activeModule?.name ?? 'Active module'
+            : getEntryFileName(currentLanguage)
+        }
+        busy={importBusy}
+        error={importError}
+        onClose={() => {
+          setImportModalOpen(false)
+          setImportError(null)
+        }}
+        onSubmit={handleSubmitGitHubImport}
+      />
       {auditLogOpen && (
         <section className="audit-log-panel" data-testid="audit-log-panel" aria-label="Audit Log">
           <div className="audit-log-header">
