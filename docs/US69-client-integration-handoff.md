@@ -54,7 +54,7 @@ The client receives slowdown analysis results through the existing WebSocket `an
 - `removed_lines_count` (number): Count of deleted lines. Cannot be highlighted in the current editor because they no longer exist.
 - `comparison_available` (boolean): `true` when a previous normal run was found and compared; `false` when no previous normal run exists or run was unflagged.
 - `comparison_note` (string | null): Short explanation, e.g., `"No earlier normal run to compare."` or `"1 line removed."`.
-- `message` (string): Summary regression message.
+- `message` (string): Summary regression message when `status === "ok"`. Note: when `ai_step.status === "skipped"`, `execution-service` emits `status: "fallback"` and replaces top-level `message` with the AI fallback notice (e.g., `"AI analysis skipped: user consent required."`). Therefore, **always read `result.comparison_note`** (not top-level `message`) for comparison/deleted-line notes.
 
 ---
 

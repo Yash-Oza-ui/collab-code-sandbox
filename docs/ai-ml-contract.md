@@ -76,6 +76,7 @@
       - [Response 200 OK Example (Task 2 — Normal Performance)](#response-200-ok-example-task-2--normal-performance)
       - [Response 200 OK Example (Task 2 — Baseline Establishing, Sample Count \< 3)](#response-200-ok-example-task-2--baseline-establishing-sample-count--3)
       - [Response 200 OK Example (Task 2 — Regression Detected, AI Step Skipped / AI Disabled)](#response-200-ok-example-task-2--regression-detected-ai-step-skipped--ai-disabled)
+      - [Response 200 OK Example (Task 2 — Open Mode Multi-Module Regression with Deleted Lines)](#response-200-ok-example-task-2--open-mode-multi-module-regression-with-deleted-lines)
     - [16.3 Chandan's Section: Task 3 — Failing Inputs \& Delta Minimization (`POST /v1/analyses/failing-input`)](#163-chandans-section-task-3--failing-inputs--delta-minimization-post-v1analysesfailing-input)
       - [Purpose \& Behaviour](#purpose--behaviour-2)
       - [Request Fields](#request-fields)
@@ -1097,21 +1098,26 @@ Data minimization rule: Every call sends only the relevant code section or funct
    - The factor threshold is configurable via `settings.SLOWDOWN_FACTOR_THRESHOLD` (default 8.0, per FR37.2 and DR3).
 
 4. **Code Diff Highlighting (FR37.3, US-69):**
-   - When a regression is detected, the service compares the current code against the line hashes of the **last normal (non-slowdown) run** for the same `input_hash`.
-   - Changed lines are identified using deterministic line hash comparison (LCS) and returned in `changed_lines` with 1-based line numbers and optional `module_id` for Open mode:
+   - When a regression is detected (`is_slowdown: true`), the service compares the current code against the per-line SHA-256 hashes of the **last normal (non-slowdown) run** for the same `(room_id, input_hash)`.
+   - **Line-Ending Normalization:** Before hashing, line endings are normalized across `\r\n` (CRLF), `\r` (CR), and `\n` (LF) (stripping line terminators per line prior to UTF-8 encoding and SHA-256 hashing) so cross-OS line-ending differences do not mark every line as changed.
+   - Changed lines (added or modified in the current code) are identified using deterministic LCS diffing over line hashes and returned in `changed_lines` with 1-based line numbers and optional `module_id` for Open mode (omitted or `null` in Pair mode; clients treat absent and `null` identically):
      `[ { "line": 2 } ]`.
    - Raw source code or line contents are **never** returned or persisted in room-scoped measurement memory (NFR8.2, AC2).
-   - Removed lines cannot be highlighted in the current editor; their count is returned via `removed_lines_count`.
-   - When an earlier normal run exists and diff comparison succeeds, `comparison_available` is `true`. When no earlier normal run exists, `changed_lines` is empty, `comparison_available` is `false`, and `comparison_note` contains `"No earlier normal run to compare."`.
+   - **Open-Mode Request Support (`slowdown-request.json`):** `current_run` defines optional `module_id` (`string | null`) and optional `modules` (`[{ "module_id": string, "code": string }]`) fields while keeping `execution_time_ms`, `peak_memory_mb`, and `code` required. When Open-mode module data is supplied, `SlowdownStore` keys a `module_id -> list[str]` line-hash map under `(room_id, input_hash)` and diffs each module strictly against its own prior normal-run hashes. (*Upstream status:* `execution-service` `RunController.triggerAsyncAnalysis` currently forwards only `runSpec.getFiles().get(0).getContent()` as `current_run.code`, so multi-module dispatch from `execution-service` is deferred as a coordinated follow-up.)
+   - **Removed Lines & `comparison_note` Rules:** Deleted lines cannot be highlighted in the current editor; their count is returned via `removed_lines_count`.
+     - If `is_slowdown == false`: `changed_lines: []`, `removed_lines_count: 0`, `comparison_available: false`, `comparison_note: null`.
+     - If `is_slowdown == true` and no earlier normal run exists (or comparison is skipped due to size/complexity bounds): `changed_lines: []`, `removed_lines_count: 0`, `comparison_available: false`, `comparison_note: "No earlier normal run to compare."` (or size-limit note).
+     - If `is_slowdown == true` and comparison succeeds (`comparison_available: true`): when `removed_lines_count > 0` (including when `changed_lines` is also non-empty), `comparison_note` is `"1 line removed."` or `"<N> lines removed."`; when `removed_lines_count == 0` (including identical-code slow runs where `changed_lines: []`), `comparison_note` is `null`.
+   - **Schema Transition Note:** In `docs/schemas/slowdown-response.json`, `removed_lines_count`, `comparison_available`, and `comparison_note` are temporarily omitted from `"required"` so legacy US-68 responses continue passing validation during phased rollout; US-69 `ai-ml-service` always emits all three fields, and they will move into `"required"` once US-69 implementation is merged.
 
 5. **Room-Scoped Memory Lifecycle (FR37.4, FR32, US-56, CR11):**
-   - Measurements, baselines, and code snapshots for Task 2 are held in room-scoped in-memory storage (`room_histories[room_id][input_hash]`).
+   - Measurements, baselines, and per-line cryptographic hashes (SHA-256) of the latest normal run for Task 2 are held in room-scoped in-memory storage (keyed by `(room_id, input_hash)`). Raw source code and code snapshots are never retained.
    - Run history persists throughout the active session and is completely freed when the room is deleted or closed via `DELETE /v1/rooms/{room_id}/state` (FR32, US-56).
 
 6. **AI Explanation & Gating (FR13.1, FR40.2, FR12, FR35):**
-   - If `consent == true` and `ai_enabled == true`, the service passes only the diff and runtime metrics to the AI provider to generate a short, focused explanation of the regression.
+   - If `consent == true` and `ai_enabled == true`, the service passes only the relevant section of `current_run.code`, detected changed line numbers (when available), and runtime metrics to the AI provider to generate a short, focused explanation of the regression. Because prior normal runs retain only per-line SHA-256 hashes, historical line text is never stored or sent to the AI provider.
    - The explanation is constrained to plain prose and strictly capped at **3 sentences** (FR13.1).
-   - If consent is missing, AI is disabled, or budget caps are reached, `ai_step` is marked `status: "skipped"` with the corresponding `error_code`, while the statistical regression results (`is_slowdown`, `slowdown_factor`, `baseline`, and `changed_lines`) **are returned in full**.
+   - If consent is missing, AI is disabled, or budget caps are reached, `ai_step` is marked `status: "skipped"` with the corresponding `error_code`, while the statistical regression results (`is_slowdown`, `slowdown_factor`, `baseline`, `changed_lines`, `removed_lines_count`, `comparison_available`, and `comparison_note`) **are returned in full**.
 
 #### Request Example (Task 2)
 ```json
@@ -1244,6 +1250,38 @@ Data minimization rule: Every call sends only the relevant code section or funct
     "status": "skipped",
     "error_code": "AI_DISABLED",
     "explanation": null
+  }
+}
+```
+
+#### Response 200 OK Example (Task 2 — Open Mode Multi-Module Regression with Deleted Lines)
+```json
+{
+  "request_id": "1c2d3e4f-5a6b-7c8d-9e0f-1a2b3c4d5e6f",
+  "analysis_id": "2d3e4f5a-6b7c-8d9e-0f1a-2b3c4d5e6f7a",
+  "task": "slowdown",
+  "input_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "is_slowdown": true,
+  "slowdown_factor": 11.5,
+  "baseline": {
+    "median_ms": 100.0,
+    "mad_ms": 5.0,
+    "sample_count": 6
+  },
+  "changed_lines": [
+    {
+      "line": 4,
+      "module_id": "mod_5Lm8Np2Qr4St"
+    }
+  ],
+  "removed_lines_count": 1,
+  "comparison_available": true,
+  "comparison_note": "1 line removed.",
+  "message": "Execution runtime was 11.5x slower than normal baseline.",
+  "ai_step": {
+    "status": "ok",
+    "error_code": null,
+    "explanation": "Runtime regression caused by the nested loop added on line 4."
   }
 }
 ```
@@ -1725,6 +1763,7 @@ The request contains all common fields from §16 plus:
   "message": "Execution runtime was 14.2x slower than normal baseline."
 }
 ```
+> **Client Delivery Note (`result.comparison_note` vs. top-level `message`):** When `ai_step.status == "skipped"`, `execution-service` (`AnalysisService`) emits `status: "fallback"` and replaces top-level `message` with the AI fallback notice (e.g., `"AI analysis skipped: user consent required."`). Clients **MUST** read `result.comparison_note` (plus `result.comparison_available`, `result.removed_lines_count`, and `result.changed_lines`) rather than top-level `message`. In Pair mode, `changed_lines` items may omit `module_id` or set `"module_id": null`; clients treat both identically.
 
 ### 17.4 WebSocket Message Payload Example (Task 3 — Failing Input)
 ```json
@@ -2004,9 +2043,9 @@ Used only when the analysis request itself fails before any deterministic task r
 **Traceability:** FR15, FR29, FR32, FR37.4, US-52, US-56, CR11  
 
 1. **Storage of Canonical Run Records (FR29, US-52):** The persistent run history record is owned and held by `sync-service`. It is written atomically when execution results are delivered to participants.
-2. **Room-Scoped In-Memory State in `ai-ml-service` (FR37.4, CR11):** `ai-ml-service` stores **no** permanent run records, source code, or user text. It maintains only compact, hash-keyed execution measurements (`execution_time_ms`, `peak_memory_mb`, and `input_hash`) in room-scoped memory (`room_histories[room_id][input_hash]`) solely to calculate Task 2 Median and MAD baselines.
+2. **Room-Scoped In-Memory State in `ai-ml-service` (FR37.4, CR11, NFR8.2):** `ai-ml-service` stores **no** permanent run records, source code, line text, or code snapshots. It maintains only compact, hash-keyed execution measurements (`execution_time_ms`, `peak_memory_mb`, and `input_hash`) and per-line SHA-256 cryptographic hashes of the latest normal run (`normal_line_hashes[room_id][input_hash]`, keyed by `module_id` in Open mode) in room-scoped memory solely to calculate Task 2 Median/MAD baselines and US-69 changed-line highlights.
    **US-30 retention boundary:** The age-based sweep removes only canonical `sync-service` run records; it does not prune `ai-ml-service` slowdown measurements or change the at-least-three-prior-matching-runs baseline threshold (§16.2).
-3. **Room Destruction Lifecycle (FR32, US-56):** When a room is closed or deleted, `execution-service` calls `DELETE /v1/rooms/{room_id}/state` on `ai-ml-service`. This completely purges and frees all room-scoped measurement arrays and per-room rate-limit buckets from memory.
+3. **Room Destruction Lifecycle (FR32, US-56):** When a room is closed or deleted, `execution-service` calls `DELETE /v1/rooms/{room_id}/state` on `ai-ml-service`. This completely purges and frees all room-scoped measurement arrays, stored normal-run line hashes, and per-room rate-limit buckets from memory.
 
 ---
 
@@ -2114,6 +2153,7 @@ Cross-role confirmations for the Version 2 AI/ML contract:
 | v2 (T-18, Tasks 1 & 2) | 1 Nov 2026 | Added Version 2 specification for Tasks 1 and 2 (Prince, PR #81): `/v1/analyses/complexity` (log-log regression, Big-O mapping, sandbox patch verification, rules first US-67) and `/v1/analyses/slowdown` (input hash grouping, Median/MAD baseline, configurable fold threshold, diff highlighting, room memory lifecycle). Fully aligned with T-17 platform contract (`docs/api-contracts.md`): 22-char base64url room id format, `X-Session-Id` REST caller identity, `analysis-result` message format, and complete valid JSON examples for all endpoints and blocked-step error codes. |
 | v2 (T-18, Task 3 & Consent) | 8 Nov 2026 | Added Version 2 specification for Task 3 failing-input and delta minimization (Chandan, PR #96): `/v1/analyses/failing-input` with deterministic edge cases, sandbox test-batch coordination, trusted reference solution boundary, and consent / Host-switch gating fields. |
 | v2 (T-18, Full Assembly) | 9 Nov 2026 | Completed Version 2 contract assembly (Digvijay, closes #69): formalized retirement decisions (1–3), execution entry point `POST /v1/analyses` (Decision 4), Task 4 C/C++ crash explanation `POST /v1/analyses/crash-explanation` (FR39, DR5), Task 5 usage counters `GET /v1/usage` and room lifecycle `DELETE /v1/rooms/{room_id}/state` (FR32, FR40.1, NFR7), full client-facing `analysis-result` message schemas for all tasks (Decision 6), internal runs for repeated, test-batch, and sanitizer executions (Decision 7), run history separation (Decision 9), complete error envelopes and blocked-step error codes (Decision 10), normalized SHA-256 code caching (Decision 11), and privacy-compliant telemetry logging (Decision 12). |
+| v2 (US-69, Changed Lines) | 23 Nov 2026 | Updated Task 2 (`/v1/analyses/slowdown`) for privacy-compliant changed-line highlighting (Prince, #220): removed `content` from `changed_lines` in `slowdown-response.json` and examples; added `removed_lines_count`, `comparison_available`, `comparison_note` (temporarily optional in `slowdown-response.json` `required` until US-69 implementation lands), and optional `module_id` / `modules` on `slowdown-request.json` and `changed_lines`; documented SHA-256 per-line hash storage with CRLF/LF normalization, `comparison_note` rules, `result.comparison_note` vs. fallback `message` client semantics, and Open-mode `execution-service` follow-up scope. |
 
 
 ## US-59 — Proposed room AI switch forwarding and in-flight semantics

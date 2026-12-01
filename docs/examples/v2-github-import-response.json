@@ -1,0 +1,8 @@
+{
+  "owner": "octocat",
+  "repo": "Hello-World",
+  "path": "src/main.py",
+  "ref": "main",
+  "byte_size": 105,
+  "content": "import sys\n\ndef main():\n    print(\"Hello, world!\")\n\nif __name__ == \"__main__\":\n    main()\n"
+}

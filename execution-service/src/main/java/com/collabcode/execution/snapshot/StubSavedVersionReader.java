@@ -1,7 +1,12 @@
 package com.collabcode.execution.snapshot;
 
+import com.collabcode.execution.exception.ModuleNotFoundException;
+import com.collabcode.execution.exception.ModuleNotRunnableException;
+import com.collabcode.execution.exception.ModuleNotSavedException;
+import com.collabcode.execution.exception.NoEntryFileException;
 import com.collabcode.execution.exception.RoomServiceUnavailableException;
 import com.collabcode.execution.model.SavedSource;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -14,6 +19,7 @@ import java.util.List;
  * Returns ROOM_SERVICE_UNAVAILABLE (503) when simulated failure is active.
  */
 @Component
+@Profile("stub-permissions | stub-snapshot")
 public class StubSavedVersionReader implements SavedVersionReader {
 
     private volatile boolean available = true;
@@ -47,6 +53,15 @@ public class StubSavedVersionReader implements SavedVersionReader {
 
         if ("module".equalsIgnoreCase(source.getTarget())) {
             String modId = source.getModule_id() != null ? source.getModule_id() : "mod_default";
+            if (modId.contains("not_runnable")) {
+                throw new ModuleNotRunnableException(null, "Module '" + modId + "' is not marked runnable.");
+            }
+            if (modId.contains("not_saved") || modId.contains("never_saved")) {
+                throw new ModuleNotSavedException(null, "Module '" + modId + "' has never been saved. Save it first.");
+            }
+            if (modId.contains("not_found")) {
+                throw new ModuleNotFoundException(null, "Module '" + modId + "' not found.");
+            }
             SnapshotModule mod = new SnapshotModule(
                     modId,
                     "main.py",
@@ -60,6 +75,10 @@ public class StubSavedVersionReader implements SavedVersionReader {
         }
 
         // target: "entry"
+        if (roomId != null && roomId.contains("no-entry")) {
+            throw new NoEntryFileException(null, "No entry file is set.");
+        }
+
         List<SnapshotModule> modules = new ArrayList<>();
         SnapshotModule mainMod = new SnapshotModule(
                 "mod_9Qx7mBvA2nR0",
@@ -85,15 +104,22 @@ public class StubSavedVersionReader implements SavedVersionReader {
             modules.add(helperMod);
         } else if (source.getModule_ids() instanceof List<?> list) {
             for (Object id : list) {
+                String idStr = String.valueOf(id);
+                if (idStr.contains("not_found")) {
+                    throw new ModuleNotFoundException(null, "Module not found: " + idStr);
+                }
+                if (idStr.contains("not_saved") || idStr.contains("never_saved")) {
+                    throw new ModuleNotSavedException(null, "Module '" + idStr + "' has never been saved. Save it first.");
+                }
                 if ("mod_5Lm8Np2Qr4St".equals(id)) {
                     modules.add(helperMod);
                 } else if ("mod_9Qx7mBvA2nR0".equals(id)) {
                     modules.add(mainMod);
                 } else {
                     modules.add(new SnapshotModule(
-                            String.valueOf(id),
-                            "module_" + id + ".py",
-                            "print(\"hello from \" + '" + id + "')\n",
+                            idStr,
+                            "module_" + idStr + ".py",
+                            "print(\"hello from \" + '" + idStr + "')\n",
                             1,
                             ada,
                             ada,

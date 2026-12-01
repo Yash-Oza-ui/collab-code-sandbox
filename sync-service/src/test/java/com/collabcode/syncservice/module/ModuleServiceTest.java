@@ -530,4 +530,133 @@ class ModuleServiceTest {
         assertThat(moduleService.createApprovedModule(OPEN_ROOM_ID, host, "two.py"))
                 .isNotNull();
     }
+
+    @Test
+    @DisplayName("US-41: transferOwnership removes new owner from writers while keeping other writers")
+    void transferOwnership_removesNewOwnerFromWriters() {
+        Member otherParticipant = new Member("m_part2", "s_part2", "Participant2", Role.PARTICIPANT, false, true);
+        roomStore.get(OPEN_ROOM_ID).getMembers().put(otherParticipant.getMemberId(), otherParticipant);
+
+        ModuleRecord module = moduleService.createApprovedModule(OPEN_ROOM_ID, host, "shared.py");
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, module.moduleId(), host, OWNER_TOKEN, participant.getMemberId());
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, module.moduleId(), host, OWNER_TOKEN, otherParticipant.getMemberId());
+
+        assertThat(module.writers()).containsExactlyInAnyOrder(participant.getMemberId(), otherParticipant.getMemberId());
+
+        module.transferOwnership(participant.getMemberId());
+
+        assertThat(module.ownerMemberId()).isEqualTo(participant.getMemberId());
+        assertThat(module.writers()).containsExactly(otherParticipant.getMemberId());
+        assertThat(module.writers()).doesNotContain(participant.getMemberId());
+        assertThat(module.canEdit(participant.getMemberId())).isTrue();
+    }
+
+    @Test
+    @DisplayName("US-41: owner can rename module while keeping moduleId, writers, runnable, entry, and saved versions")
+    void renameModule_ownerRenamesPreservingState() {
+        ModuleRecord module = moduleService.createApprovedModule(OPEN_ROOM_ID, participant, "old.py");
+        String originalId = module.moduleId();
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, originalId, participant, null, host.getMemberId());
+        moduleService.setRunnable(OPEN_ROOM_ID, originalId, participant, false);
+        moduleService.setEntry(OPEN_ROOM_ID, originalId, host, OWNER_TOKEN, true);
+        moduleService.saveModule(OPEN_ROOM_ID, originalId, participant, "print(1)");
+
+        ModuleRecord renamed = moduleService.renameModule(OPEN_ROOM_ID, originalId, participant, "new_name.py");
+
+        assertThat(renamed.moduleId()).isEqualTo(originalId);
+        assertThat(renamed.name()).isEqualTo("new_name.py");
+        assertThat(renamed.writers()).containsExactly(host.getMemberId());
+        assertThat(renamed.runnable()).isFalse();
+        assertThat(renamed.isEntry()).isTrue();
+        assertThat(renamed.version()).isEqualTo(1);
+        assertThat(renamed.savedVersions()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("US-41: rename refuses non-owner (including Host), wrong extension, and taken name")
+    void renameModule_enforcesOwnerAndNamingRules() {
+        ModuleRecord modA = moduleService.createApprovedModule(OPEN_ROOM_ID, participant, "a.py");
+        moduleService.createApprovedModule(OPEN_ROOM_ID, host, "taken.py");
+
+        assertThatThrownBy(() -> moduleService.renameModule(OPEN_ROOM_ID, modA.moduleId(), host, "b.py"))
+                .isInstanceOf(SecurityException.class)
+                .hasMessage("NOT_MODULE_OWNER");
+
+        assertThatThrownBy(() -> moduleService.renameModule(OPEN_ROOM_ID, modA.moduleId(), participant, "bad.js"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("language 'python'");
+
+        assertThatThrownBy(() -> moduleService.renameModule(OPEN_ROOM_ID, modA.moduleId(), participant, "taken.py"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("NAME_TAKEN");
+    }
+
+    @Test
+    @DisplayName("US-41: deleting entry module removes it, clears entry file, and cleans up versions/writers")
+    void deleteModule_clearsEntryFileAndState() {
+        ModuleRecord mod = moduleService.createApprovedModule(OPEN_ROOM_ID, participant, "entry.py");
+        String modId = mod.moduleId();
+        moduleService.grantWriteAccess(OPEN_ROOM_ID, modId, participant, null, host.getMemberId());
+        moduleService.setEntry(OPEN_ROOM_ID, modId, host, OWNER_TOKEN, true);
+        moduleService.saveModule(OPEN_ROOM_ID, modId, participant, "print('entry')");
+
+        assertThatThrownBy(() -> moduleService.deleteModule(OPEN_ROOM_ID, modId, host))
+                .isInstanceOf(SecurityException.class)
+                .hasMessage("NOT_MODULE_OWNER");
+
+        moduleService.deleteModule(OPEN_ROOM_ID, modId, participant);
+
+        assertThat(moduleService.isActive(OPEN_ROOM_ID, modId)).isFalse();
+        assertThat(moduleService.find(OPEN_ROOM_ID, modId)).isNull();
+        assertThat(moduleService.findEntryModule(OPEN_ROOM_ID)).isNull();
+        assertThat(mod.writers()).isEmpty();
+        assertThat(mod.savedVersions()).isEmpty();
+        assertThatThrownBy(() -> moduleService.readEntrySnapshot(OPEN_ROOM_ID, "all"))
+                .isInstanceOf(ModuleService.SnapshotException.class)
+                .hasMessageContaining("No entry file");
+    }
+
+    @Test
+    @DisplayName("US-41: transfer makes chosen member single owner, revokes previous owner implicit write, and blocks Observer/unknown")
+    void transferModule_enforcesSingleOwnerAndTargetRules() {
+        Member otherParticipant = new Member("m_part2", "s_part2", "Participant2", Role.PARTICIPANT, false, true);
+        Member observer = new Member("m_obs_tr", "s_obs_tr", "Obs", Role.OBSERVER, false, false);
+        Room room = roomStore.get(OPEN_ROOM_ID);
+        room.getMembers().put(otherParticipant.getMemberId(), otherParticipant);
+        room.getMembers().put(observer.getMemberId(), observer);
+
+        ModuleRecord mod = moduleService.createApprovedModule(OPEN_ROOM_ID, participant, "owned.py");
+
+        assertThatThrownBy(() -> moduleService.transferModule(OPEN_ROOM_ID, mod.moduleId(), host, otherParticipant.getMemberId()))
+                .isInstanceOf(SecurityException.class)
+                .hasMessage("NOT_MODULE_OWNER");
+
+        assertThatThrownBy(() -> moduleService.transferModule(OPEN_ROOM_ID, mod.moduleId(), participant, "m_unknown"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("MEMBER_NOT_FOUND");
+
+        assertThatThrownBy(() -> moduleService.transferModule(OPEN_ROOM_ID, mod.moduleId(), participant, observer.getMemberId()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("OBSERVER_CANNOT_OWN");
+
+        ModuleRecord transferred = moduleService.transferModule(OPEN_ROOM_ID, mod.moduleId(), participant, otherParticipant.getMemberId());
+        assertThat(transferred.ownerMemberId()).isEqualTo(otherParticipant.getMemberId());
+        assertThat(transferred.canEdit(otherParticipant.getMemberId())).isTrue();
+        assertThat(transferred.canEdit(participant.getMemberId())).isFalse();
+        assertThat(transferred.writers()).doesNotContain(otherParticipant.getMemberId());
+    }
+
+    @Test
+    @DisplayName("US-41: Pair mode refuses rename, delete, and transfer")
+    void pairMode_refusesRenameDeleteTransfer() {
+        assertThatThrownBy(() -> moduleService.renameModule(PAIR_ROOM_ID, "main", host, "other.py"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("PAIR_MODE_NO_MODULES");
+        assertThatThrownBy(() -> moduleService.deleteModule(PAIR_ROOM_ID, "main", host))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("PAIR_MODE_NO_MODULES");
+        assertThatThrownBy(() -> moduleService.transferModule(PAIR_ROOM_ID, "main", host, participant.getMemberId()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("PAIR_MODE_NO_MODULES");
+    }
 }
