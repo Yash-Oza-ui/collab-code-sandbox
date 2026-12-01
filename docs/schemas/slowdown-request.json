@@ -16,7 +16,20 @@
       "properties": {
         "execution_time_ms": { "type": "number" },
         "peak_memory_mb": { "type": "number" },
-        "code": { "type": "string" }
+        "code": { "type": "string" },
+        "module_id": { "type": ["string", "null"] },
+        "modules": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "properties": {
+              "module_id": { "type": "string", "minLength": 1 },
+              "code": { "type": "string" }
+            },
+            "required": ["module_id", "code"],
+            "additionalProperties": false
+          }
+        }
       },
       "required": ["execution_time_ms", "peak_memory_mb", "code"],
       "additionalProperties": false
