@@ -1,0 +1,8 @@
+{
+  "request_id": null,
+  "error": {
+    "code": "FILE_TOO_LARGE",
+    "message": "File size (1500000 bytes) exceeds the maximum allowed import size (1048576 bytes).",
+    "retry_after_seconds": null
+  }
+}
