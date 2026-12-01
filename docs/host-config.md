@@ -42,15 +42,20 @@ Or set them in `ai-ml-service/.env` (git-ignored, copied from `.env.example`).
 | NFR14    | Aggregate repeated-run time budget (ms)  | execution-service  | `APP_EXECUTION_LIMITS_AGGREGATE_TIME_BUDGET_MS`   | `20000`     | US-64 ✅         |
 | NFR14    | Max runs per repeated-run request        | execution-service  | `APP_EXECUTION_LIMITS_MAX_RUNS_PER_REQUEST`       | `10`        | US-64 ✅         |
 | NFR14    | Retry-After on RUN_BUDGET_EXCEEDED (s)   | execution-service  | `APP_EXECUTION_LIMITS_BUDGET_RETRY_AFTER_SECONDS` | `30`        | US-64 ✅         |
-| NFR15    | Max members per room                     | sync-service       | `APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM`            | `10`        | US-16 🟡 (US-xx) |
-| NFR15 | Max modules per Open room (provisional) | sync-service | `APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM` | `10` | US-63 (partial) |
-| NFR15 | Max saved-module size in bytes (provisional; US-45 pending) | sync-service | `APP_ROOM_LIMITS_MAX_MODULE_SIZE_BYTES` | `1048576` | US-63 (pending US-45) |
+| NFR15    | Max members per room                     | sync-service       | `APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM`            | `10`        | US-63 ✅         |
+| NFR15 | Max modules per Open room (provisional) | sync-service | `APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM` | `10` | US-63 ✅ |
+| NFR15 | Max saved-module size in UTF-8 bytes, checked at save (provisional; `0` = no cap) | sync-service | `APP_ROOM_LIMITS_MAX_MODULE_SIZE_BYTES` | `1048576` | US-63 ✅ |
 | FR31.2   | Host-leaves timeout (ms)                 | sync-service       | `APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS`          | `30000`     | US-16 🟡 (US-xx) |
 | NFR14    | Aggregate run time budget per session    | sync-service       | `APP_ROOM_LIMITS_AGGREGATE_RUN_BUDGET_MS`         | `0` (none)  | US-63 🔲         |
 | NFR14    | Max runs per session                     | sync-service       | `APP_ROOM_LIMITS_MAX_RUNS_PER_SESSION`            | `0` (none)  | US-63 🔲         |
 | FR15     | Run record retention (seconds, provisional) | sync-service | `APP_RUN_HISTORY_RETENTION_SECONDS` | `86400` (24h, not final) | US-30 🟡 |
 | FR15     | Run record sweep interval (ms) | sync-service | `APP_RUN_HISTORY_SWEEP_INTERVAL_MS` | `60000` | US-30 ✅ |
 | FR34     | Audit log max entries per room           | sync-service       | `APP_AUDIT_LOG_MAX_ENTRIES`                       | `100`       | US-58 ✅ |
+| FR10.1   | GitHub OAuth Client ID                   | sync-service       | `GITHUB_CLIENT_ID`                                | (none, set locally)| US-29 🔲         |
+| FR10.1   | GitHub OAuth Client Secret               | sync-service       | `GITHUB_CLIENT_SECRET`                            | (none, set locally)| US-29 🔲         |
+| FR10.2   | Max file import size (bytes)             | sync-service       | `APP_GITHUB_IMPORT_MAX_FILE_BYTES`                | `1048576`   | US-29 🔲         |
+| FR10.2   | GitHub API request timeout (ms)          | sync-service       | `APP_GITHUB_IMPORT_TIMEOUT_MS`                    | `5000`      | US-29 🔲         |
+| FR10.2   | Max imports per room per minute          | sync-service       | `APP_GITHUB_IMPORT_RATE_LIMIT_PER_MINUTE`         | `10`        | US-29 🔲         |
 | FR37.2   | AI slowdown factor                       | ai-ml-service      | `AI_SLOWDOWN_FACTOR`                              | `1.0`       | US-77 🔲         |
 | FR40.4   | LLM request timeout (seconds)            | ai-ml-service      | `LLM_TIMEOUT_SECONDS`                             | `10.0`      | US-16 ✅         |
 | FR40.4   | Max tokens per AI request                | ai-ml-service      | `AI_MAX_TOKENS_PER_REQUEST`                       | `4096`      | US-24 ✅         |
@@ -100,3 +105,15 @@ sets how long the Host may be disconnected before automatic closure. The
 The central `HostDepartureManager.closeRoom` retains the closed-room tombstone
 for `4410` responses; US-56 will extend it to remove related data and document
 the final tombstone retention policy in both PRs.
+
+### US-29 GitHub OAuth and Public Repository Import
+
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`: GitHub OAuth application credentials
+  configured with scopes `read:user` and `user:email` only. Kept strictly as environment
+  variables and never committed (NFR10). If left unset, GitHub login is disabled while all
+  other room features remain fully functional (FR10.1, FR14).
+- `APP_GITHUB_IMPORT_MAX_FILE_BYTES`: Maximum size for an imported file (default **1,048,576 bytes** / 1 MiB).
+  Files larger than this limit are rejected with `413 FILE_TOO_LARGE`.
+- `APP_GITHUB_IMPORT_TIMEOUT_MS`: HTTP connection/read timeout for calls to `api.github.com` (default **5,000 ms**).
+- `APP_GITHUB_IMPORT_RATE_LIMIT_PER_MINUTE`: Sliding window rate limit per room for import requests
+  (default **10** requests per minute) to protect against abusive traffic.

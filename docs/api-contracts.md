@@ -2287,3 +2287,243 @@ Response `200 OK` (`docs/examples/v2-module-transfer-response.json`) — also pu
 - **Pair mode:** Refuses rename, delete, and transfer with `422 INVALID_REQUEST` (`PAIR_MODE_NO_MODULES`).
 - **Missing/unknown caller or module:** Missing/blank `X-Session-Id` -> `422 INVALID_REQUEST`; unknown `X-Session-Id` -> `404 SESSION_NOT_FOUND`; unknown `module_id` -> `404 MODULE_NOT_FOUND`.
 
+
+## V2.26 Optional GitHub Login and Public Repository Import (US-29) — Proposed
+
+**Traceability:** FR10.1, FR10.2, FR9.5 (optional) · CR05, NFR10, NFR13, NFR8.2, NFR3.1 · US-29 · EPIC 6 · Sprint 6
+**Reviewers:** Yash Oza (Category D, contract confirmation), Jay Limbasiya (sync-service review), Niranjan Panchal (client contract review).
+
+This section defines the contract for optional GitHub login and public repository import.
+
+### 1. Architectural principles & security invariants
+
+1. **Strictly optional (FR10.1, FR14):** Nothing requires login. An unauthenticated visitor has access to every feature; nothing is blocked, degraded, or delayed.
+2. **Minimal OAuth scopes (FR10.1):** Requests exclusively `read:user` and `user:email`. No repository, organization, or write scopes are ever requested.
+3. **Public repositories only (FR10.2):** Only public repositories hosted on `github.com` may be imported. Private repositories are out of scope.
+4. **Platform location outside sandbox (CR05, NFR3.1):** Login and import endpoints execute exclusively inside `sync-service` in a dedicated platform package (`com.collabcode.sync.platform.github`), outside the execution sandbox. They never run in `execution-service` or within Docker containers.
+5. **SSRF protection (CR05):** The server accepts repository coordinates (`owner`, `repo`, `path`, optional `ref`) or a `github.com` URL. The server strictly validates the hostname is `github.com` (or `raw.githubusercontent.com`), parses the coordinates, and constructs its own HTTP request to `https://api.github.com/repos/{owner}/{repo}/contents/{path}`. It never fetches arbitrary URLs provided by clients.
+6. **Credential & token hygiene (NFR8.2, NFR10):**
+   - OAuth client ID and client secret are read exclusively from environment variables (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`). They are never committed.
+   - User access tokens obtained via OAuth are stored in server-side session state in memory only.
+   - User tokens are **never** returned to the browser, **never** logged, and **never** retained longer than the user's active session (cleared on logout or 24-hour expiration).
+   - No repository name, file contents, token, or GitHub username is written to logs or the browser console.
+7. **Safe import data-flow (NFR13, FR41.4):**
+   - Imported code is delivered to the client as text data only.
+   - The server does not store imported code and does not execute it.
+   - The client applies the imported code through the standard editing channel (`applyChanges` / Yjs transaction) so server-side write permission is verified (Pair mode: edit access; Open mode: write permission on the target module).
+   - An Observer never sees or executes Import controls.
+   - Imported code never triggers an automatic run.
+
+---
+
+### 2. OAuth Authentication Endpoints
+
+#### 2.1 Initiate GitHub login
+
+```http
+GET /v1/auth/github/login HTTP/1.1
+Host: sync-service:8081
+```
+
+Initiates the GitHub OAuth web authorization flow. Generates a cryptographically random `state` parameter associated with the caller's session (expires in 10 minutes) for CSRF protection.
+
+Response: `200 OK` (or `302 Found` redirect to GitHub authorization endpoint):
+
+```json
+{
+  "authorization_url": "https://github.com/login/oauth/authorize?client_id=Iv1.example&scope=read%3Auser%20user%3Aemail&state=c3f1a8e29d4b0671"
+}
+```
+
+#### 2.2 GitHub OAuth callback
+
+```http
+GET /v1/auth/github/callback?code=7a6b5c4d3e2f1a0b&state=c3f1a8e29d4b0671 HTTP/1.1
+Host: sync-service:8081
+```
+
+Exchanges the temporary authorization `code` with GitHub for an access token, fetches the user's public profile (`login`, `avatar_url`), verifies the `state` matches the anti-CSRF token, and creates an authenticated server session.
+
+Response: `200 OK` (with `Set-Cookie: SESSION=...; HttpOnly; SameSite=Lax; Path=/`):
+
+```json
+{
+  "authenticated": true,
+  "github_username": "octocat",
+  "avatar_url": "https://avatars.githubusercontent.com/u/583231"
+}
+```
+
+- If `state` is missing or does not match the active session: `400 INVALID_STATE`.
+- If `code` is invalid or exchange fails: `401 AUTHENTICATION_FAILED`.
+
+#### 2.3 Query session status
+
+```http
+GET /v1/auth/github/session HTTP/1.1
+Host: sync-service:8081
+Cookie: SESSION=<session-cookie>
+```
+
+Returns the caller's current authentication status (`docs/examples/v2-github-session-response.json`).
+
+Response `200 OK` (when authenticated):
+
+```json
+{
+  "authenticated": true,
+  "github_username": "octocat",
+  "avatar_url": "https://avatars.githubusercontent.com/u/583231"
+}
+```
+
+Response `200 OK` (when unauthenticated):
+
+```json
+{
+  "authenticated": false,
+  "github_username": null,
+  "avatar_url": null
+}
+```
+
+#### 2.4 Logout
+
+```http
+POST /v1/auth/github/logout HTTP/1.1
+Host: sync-service:8081
+Cookie: SESSION=<session-cookie>
+```
+
+Clears the session, invalidates the stored GitHub user token, and clears the session cookie.
+
+Response: `200 OK`:
+
+```json
+{
+  "authenticated": false,
+  "github_username": null,
+  "avatar_url": null
+}
+```
+
+---
+
+### 3. Public Repository Import Endpoint
+
+```http
+POST /v1/rooms/{room_id}/import HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+Cookie: SESSION=<optional-session-cookie>
+```
+
+Imports the raw text of a file from a public GitHub repository.
+
+#### Request payload (`docs/examples/v2-github-import-request.json`)
+
+Supports either a full `url` or explicit coordinates (`owner`, `repo`, `path`, optional `ref`):
+
+```json
+{
+  "url": "https://github.com/octocat/Hello-World/blob/main/src/main.py",
+  "module_id": "mod_9Qx7mBvA2nR0"
+}
+```
+
+Alternatively:
+
+```json
+{
+  "owner": "octocat",
+  "repo": "Hello-World",
+  "path": "src/main.py",
+  "ref": "main",
+  "module_id": "mod_9Qx7mBvA2nR0"
+}
+```
+
+- In Pair mode, `module_id` is omitted.
+- In Open mode, `module_id` identifies the module to receive the imported content (defaults to the caller's currently active module).
+
+#### Response `200 OK` (`docs/examples/v2-github-import-response.json`)
+
+```json
+{
+  "owner": "octocat",
+  "repo": "Hello-World",
+  "path": "src/main.py",
+  "ref": "main",
+  "byte_size": 105,
+  "content": "import sys\n\ndef main():\n    print(\"Hello, world!\")\n\nif __name__ == \"__main__\":\n    main()\n"
+}
+```
+
+---
+
+### 4. Import Error Responses and Refusals
+
+All errors conform to the standard error shape (section 7):
+
+| HTTP | Code | Reason | Example |
+|---|---|---|---|
+| **400** | `INVALID_STATE` | State mismatch or expired OAuth session | — |
+| **403** | `NOT_MODULE_WRITER` | Caller lacks write access to the target module or room (or is an Observer) | — |
+| **404** | `REPOSITORY_NOT_FOUND` | Public repository or path does not exist (or repository is private) | `docs/examples/v2-github-import-error-not-found.json` |
+| **413** | `FILE_TOO_LARGE` | File exceeds `APP_GITHUB_IMPORT_MAX_FILE_BYTES` (default 1 MiB) | `docs/examples/v2-github-import-error-size.json` |
+| **422** | `INVALID_REQUEST` | Malformed URL, missing fields, or non-github host (SSRF prevention) | — |
+| **429** | `RATE_LIMITED` | GitHub API rate limit reached (or room import rate limit exceeded) | `docs/examples/v2-github-import-error-rate-limit.json` |
+| **504** | `GATEWAY_TIMEOUT` | GitHub API request timed out (`APP_GITHUB_IMPORT_TIMEOUT_MS`) | — |
+
+#### Example: `REPOSITORY_NOT_FOUND` (`docs/examples/v2-github-import-error-not-found.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "REPOSITORY_NOT_FOUND",
+    "message": "Repository or file not found on GitHub. Note: private repositories are not supported.",
+    "retry_after_seconds": null
+  }
+}
+```
+
+#### Example: `FILE_TOO_LARGE` (`docs/examples/v2-github-import-error-size.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "FILE_TOO_LARGE",
+    "message": "File size (1500000 bytes) exceeds the maximum allowed import size (1048576 bytes).",
+    "retry_after_seconds": null
+  }
+}
+```
+
+#### Example: `RATE_LIMITED` (`docs/examples/v2-github-import-error-rate-limit.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "GitHub API rate limit exceeded. Please sign in with GitHub for higher rate limits or try again later.",
+    "retry_after_seconds": 60
+  }
+}
+```
+
+---
+
+### 5. Client Integration & UX Workflow
+
+1. **Sign in / Sign out control:** Displayed in the top navigation bar. When signed in, displays the GitHub username with a dropdown/button to sign out. When signed out, shows "Sign in with GitHub".
+2. **Import button:** Displayed in the toolbar for users with edit permissions. Hidden completely for Observers.
+3. **Import modal dialog:**
+   - Prompts for GitHub file URL or Repository/File path.
+   - If the current editor or active module contains non-whitespace text, shows a confirmation prompt: *"Importing will replace the contents of this file. Do you want to continue?"*.
+4. **Applying content:** Upon successful HTTP 200 response, the client replaces the editor content via standard document edits (relayed across the room via Yjs).
+5. **Errors:** Displays a brief error alert with the server's error message; the editor content remains completely untouched.
+6. **Execution:** Code is never automatically executed upon import.
