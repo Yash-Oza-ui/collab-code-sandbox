@@ -1,0 +1,11 @@
+{
+  "case": "US-71 ten-test Docker batch",
+  "request_id": "0e805a85-3d12-414d-ac6b-3ef7142b66d2",
+  "container_creates": 1,
+  "containers_before": 0,
+  "containers_after": 0,
+  "no_leftover": true,
+  "status": "PASS",
+  "commit": "local-unverified",
+  "command": "bash tests/integration/test-us71-test-batch.sh"
+}
