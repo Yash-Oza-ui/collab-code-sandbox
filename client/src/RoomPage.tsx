@@ -13,13 +13,17 @@ import {
   approveModule,
   createModule,
   declineModule,
+  deleteModule,
+  saveModule,
   grantWriteAccess,
   listModules,
   listPendingModules,
+  renameModule,
   requestModule,
   revokeWriteAccess,
   setModuleEntry,
   setModuleRunnable,
+  transferModule,
   validateModuleName,
   type WorkspaceModule,
 } from './workspaceApi'
@@ -73,7 +77,7 @@ import {
 } from './auditLogApi'
 import { getRoomIdFromPath } from './roomId'
 import { useRoomDoc } from './roomDoc'
-import { getEntryFileName, parseRunResultFrame, runNotAllowedMessage } from './runCode'
+import { getEntryFileName, parseRunResultFrame, runNotAllowedMessage, shareRun } from './runCode'
 import type { RunResponseData, SupportedLanguage } from './runCode'
 import {
   createZipBlob,
@@ -194,6 +198,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const activeModuleIdRef = useRef<string | null>(propDocId ?? null)
   const [workspaceError, setWorkspaceError] = useState<string | null>(null)
   const [isCreatingModule, setIsCreatingModule] = useState(false)
+  const [savingModuleId, setSavingModuleId] = useState<string | null>(null)
   const [workspaceLanguage, setWorkspaceLanguage] = useState<string | undefined>(undefined)
   const [role, setRole] = useState<string | null>(null)
   const [myMemberId, setMyMemberId] = useState<string | null>(null)
@@ -437,11 +442,20 @@ export default function RoomPage(props: RoomPageProps = {}) {
   )
 
   const showRunResult = useCallback((data: RunResponseData) => {
+    setRunOutput((prev) => {
+      if (prev && prev.request_id === data.request_id) {
+        if (prev.visibility !== data.visibility && data.visibility === 'room') {
+          return { ...prev, visibility: 'room' }
+        }
+        return prev
+      }
+      return data
+    })
     const shown = shownRunIdsRef.current
-    if (shown.includes(data.request_id)) return
-    shown.push(data.request_id)
-    if (shown.length > 50) shown.shift()
-    setRunOutput(data)
+    if (!shown.includes(data.request_id)) {
+      shown.push(data.request_id)
+      if (shown.length > 50) shown.shift()
+    }
   }, [])
 
   useEffect(() => {
@@ -1341,6 +1355,39 @@ export default function RoomPage(props: RoomPageProps = {}) {
     [roomId, workspaceLanguage, wsOptions?.fetchFn, wsOptions?.syncWsUrl, getModuleDoc, bindEditorToDoc],
   )
 
+  const handleSaveModule = useCallback(
+    async (moduleId: string) => {
+      if (!roomId) return
+      setWorkspaceError(null)
+      setSavingModuleId(moduleId)
+      const currentSessionId =
+        sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
+      const syncBase = wsOptions?.syncWsUrl
+        ? wsOptions.syncWsUrl.replace(/^ws/, 'http').replace(/\/ws\/rooms.*$/, '')
+        : undefined
+      const text = getModuleDoc(moduleId).getText('monaco').toString()
+      const res = await saveModule(
+        {
+          roomId,
+          sessionId: currentSessionId,
+          baseUrl: syncBase,
+          fetchFn: wsOptions?.fetchFn,
+        },
+        moduleId,
+        text,
+      )
+      setSavingModuleId(null)
+      if (res.ok) {
+        setWorkspaceModules((prev) =>
+          prev.map((m) => (m.module_id === moduleId ? { ...m, ...res.data } : m)),
+        )
+      } else {
+        setWorkspaceError(res.error)
+      }
+    },
+    [roomId, wsOptions, getModuleDoc],
+  )
+
   const handleRequestModule = useCallback(
     async (name: string) => {
       if (!roomId) return
@@ -1588,6 +1635,89 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
     },
     [roomId, wsOptions?.fetchFn, wsOptions?.syncWsUrl],
+  )
+
+  const getModuleManageContext = useCallback(() => {
+    const currentSessionId = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
+    const syncBase = wsOptions?.syncWsUrl
+      ? wsOptions.syncWsUrl.replace(/^ws/, 'http').replace(/\/ws\/rooms.*$/, '')
+      : undefined
+    return {
+      roomId: roomId || '',
+      sessionId: currentSessionId,
+      baseUrl: syncBase,
+      fetchFn: wsOptions?.fetchFn,
+    }
+  }, [roomId, wsOptions])
+
+  const upsertWorkspaceModule = useCallback((updated: WorkspaceModule) => {
+    setWorkspaceModules((prev) => {
+      const idx = prev.findIndex((m) => m.module_id === updated.module_id)
+      if (idx >= 0) {
+        const copy = [...prev]
+        copy[idx] = updated
+        return copy
+      }
+      return [...prev, updated]
+    })
+  }, [])
+
+  const handleRenameModule = useCallback(
+    async (moduleId: string, newName: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await renameModule(getModuleManageContext(), moduleId, newName)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      upsertWorkspaceModule(res.data)
+      return true
+    },
+    [getModuleManageContext, roomId, upsertWorkspaceModule],
+  )
+
+  const handleDeleteModule = useCallback(
+    async (moduleId: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await deleteModule(getModuleManageContext(), moduleId)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      setWorkspaceModules((prev) => {
+        const remaining = prev.filter((m) => m.module_id !== moduleId)
+        if (activeModuleIdRef.current === moduleId) {
+          const next = remaining.find((m) => !m.pending)?.module_id ?? null
+          setActiveModuleId(next)
+          activeModuleIdRef.current = next
+          if (next) {
+            const targetDoc = getModuleDoc(next)
+            bindEditorToDoc(targetDoc)
+            connRef.current?.switchDoc?.(next, targetDoc)
+          }
+        }
+        return remaining
+      })
+      return true
+    },
+    [bindEditorToDoc, getModuleDoc, getModuleManageContext, roomId],
+  )
+
+  const handleTransferModule = useCallback(
+    async (moduleId: string, toMemberId: string): Promise<boolean> => {
+      if (!roomId) return false
+      setWorkspaceError(null)
+      const res = await transferModule(getModuleManageContext(), moduleId, toMemberId)
+      if (!res.ok) {
+        setWorkspaceError(res.error)
+        return false
+      }
+      upsertWorkspaceModule(res.data)
+      return true
+    },
+    [getModuleManageContext, roomId, upsertWorkspaceModule],
   )
 
   // A run-result frame can carry a stale or untrusted display_name. Only the
@@ -1877,10 +2007,15 @@ export default function RoomPage(props: RoomPageProps = {}) {
           onSetEntry={handleSetEntry}
           onGrantWriteAccess={handleGrantWriteAccess}
           onRevokeWriteAccess={handleRevokeWriteAccess}
+          onRenameModule={handleRenameModule}
+          onDeleteModule={handleDeleteModule}
+          onTransferModule={handleTransferModule}
           creationError={workspaceError}
           isCreating={isCreatingModule}
           roster={roster}
           myMemberId={myMemberId}
+          onSaveModule={handleSaveModule}
+          savingModuleId={savingModuleId}
         />
       )}
       <section className="room-participants" aria-label="Room participants">
@@ -2182,6 +2317,20 @@ export default function RoomPage(props: RoomPageProps = {}) {
             result={displayRunOutput}
             analysisResult={analysisResults[displayRunOutput.request_id] ?? null}
             currentViewerMemberId={myMemberId ?? undefined}
+            onShareRun={async () => {
+              const sessionId = sessionIdRef.current
+              if (!sessionId || !displayRunOutput) return
+              const res = await shareRun({
+                executionApiUrl: wsOptions?.executionApiUrl,
+                requestId: displayRunOutput.request_id,
+                sessionId,
+                fetchFn: wsOptions?.fetchFn,
+              })
+              if (!res.ok) {
+                throw new Error(res.error || 'Could not share run result')
+              }
+              setRunOutput((prev) => (prev && prev.request_id === displayRunOutput.request_id ? { ...prev, visibility: 'room' } : prev))
+            }}
             onSaveTestCase={async (testCase) => {
               const sessionId = sessionIdRef.current
               if (!roomId || !sessionId) throw new Error('Not joined to a room')

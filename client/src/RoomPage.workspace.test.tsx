@@ -569,4 +569,181 @@ describe('RoomPage Workspace integration (US-39)', () => {
       root.unmount()
     })
   })
+
+  it('handles rename, transfer, and delete (clearing entry file) with live module-updated push (US-41)', async () => {
+    MockWs.mode = 'open'
+    MockWs.language = 'python'
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/modules/mod_alpha/transfer') && init?.method === 'POST') {
+        const body = JSON.parse((init?.body as string) || '{}')
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            module_id: 'mod_alpha',
+            name: 'alpha_renamed.py',
+            owner_member_id: body.to_member_id,
+            writers: [],
+            runnable: true,
+            is_entry: true,
+            pending: false,
+          }),
+        }
+      }
+
+      if (url.includes('/modules/mod_alpha') && init?.method === 'PATCH') {
+        const body = JSON.parse((init?.body as string) || '{}')
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            module_id: 'mod_alpha',
+            name: body.name,
+            owner_member_id: 'm_host',
+            writers: [],
+            runnable: true,
+            is_entry: true,
+            pending: false,
+          }),
+        }
+      }
+
+      if (url.includes('/modules/mod_alpha') && init?.method === 'DELETE') {
+        return { ok: true, status: 204 }
+      }
+
+      if (url.includes('/modules')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              module_id: 'mod_alpha',
+              name: 'alpha.py',
+              owner_member_id: 'm_host',
+              runnable: true,
+              is_entry: true,
+              pending: false,
+            },
+            {
+              module_id: 'mod_beta',
+              name: 'beta.py',
+              owner_member_id: 'm_host',
+              runnable: true,
+              is_entry: false,
+              pending: false,
+            },
+          ],
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    const root = createRoot(container)
+    act(() => {
+      root.render(
+        <RoomPage
+          wsOptions={{
+            WebSocketClass: MockWs as unknown as typeof WebSocket,
+            fetchFn: fetchMock as unknown as typeof fetch,
+          }}
+        />,
+      )
+    })
+
+    const nameInput = container.querySelector('input') as HTMLInputElement
+    const joinBtn = container.querySelector('button') as HTMLButtonElement
+    act(() => {
+      nameInput.value = 'Host User'
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      joinBtn.click()
+    })
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="module-mod_alpha"]')).not.toBeNull()
+    })
+
+    const controlWs = MockWs.instances[0]
+    act(() => {
+      controlWs.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'roster',
+            members: [
+              { member_id: 'm_host', display_name: 'Host User', role: 'host' },
+              { member_id: 'm_guest', display_name: 'Guest User', role: 'participant' },
+            ],
+          }),
+        }),
+      )
+    })
+
+    // 1. Rename mod_alpha -> alpha_renamed.py
+    const renameBtn = container.querySelector('[data-testid="rename-module-mod_alpha"]') as HTMLButtonElement
+    act(() => {
+      renameBtn.click()
+    })
+    const renameInput = container.querySelector('[data-testid="rename-input-mod_alpha"]') as HTMLInputElement
+    const renameForm = container.querySelector('[data-testid="rename-form-mod_alpha"]') as HTMLFormElement
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setValue.call(renameInput, 'alpha_renamed.py')
+      renameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      renameForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="select-module-mod_alpha"]')?.textContent).toContain('alpha_renamed.py')
+    })
+
+    // 2. Delete mod_alpha (which is entry file) -> clears entry file and shows No entry file set
+    const deleteBtn = container.querySelector('[data-testid="delete-module-mod_alpha"]') as HTMLButtonElement
+    act(() => {
+      deleteBtn.click()
+    })
+    const confirmDeleteBtn = container.querySelector('[data-testid="confirm-delete-mod_alpha"]') as HTMLButtonElement
+    await act(async () => {
+      confirmDeleteBtn.click()
+    })
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="module-mod_alpha"]')).toBeNull()
+      expect(container.querySelector('[data-testid="no-entry-file-message"]')?.textContent).toContain('No entry file set')
+      expect(container.querySelector('[data-testid="set-entry-mod_beta"]')).not.toBeNull()
+    })
+
+    // 3. Transfer mod_beta to m_guest -> owner label updates and owner controls hide for Host
+    const transferBtn = container.querySelector('[data-testid="transfer-module-mod_beta"]') as HTMLButtonElement
+    act(() => {
+      transferBtn.click()
+    })
+    // Simulate incoming live module-updated from transfer
+    act(() => {
+      controlWs.onmessage?.(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'module-updated',
+            module_id: 'mod_beta',
+            name: 'beta.py',
+            owner_member_id: 'm_guest',
+            writers: [],
+            runnable: true,
+            is_entry: false,
+            version: 1,
+            pending: false,
+            deleted: false,
+          }),
+        }),
+      )
+    })
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="owner-label-mod_beta"]')?.textContent).toContain('Guest User')
+      expect(container.querySelector('[data-testid="rename-module-mod_beta"]')).toBeNull()
+    })
+
+    act(() => {
+      root.unmount()
+    })
+  })
 })

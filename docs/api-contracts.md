@@ -772,9 +772,17 @@ The shape returned by the module endpoints and carried by `module-updated`:
   "runnable": true,
   "is_entry": false,
   "version": 4,
-  "pending": false
+  "pending": false,
+  "dirty": false,
+  "saved_by": {
+    "member_id": "m_4b19d2",
+    "display_name": "Ada"
+  },
+  "saved_at": "2026-11-24T01:20:00Z"
 }
 ```
+
+Before the first save, a module has `version: 0`, `saved_by: null`, `saved_at: null`, `dirty: false`.
 
 `owner_member_id` and `writers` are **public `member_id`s** (V2.3), never `session_id`s. `writers` is the list of members granted write access besides the owner. `pending` is `true` while a create request awaits Host approval. While it is pending, `owner_member_id` is the requester; the approval confirms it or sets another member (FR21.2).
 
@@ -799,7 +807,7 @@ All paths are under `/v1/rooms/{room_id}/modules`. "Who" is who may call it. Eac
 | Transfer owner | `POST /v1/rooms/{room_id}/modules/{module_id}/transfer` | **owner** (FR21.4) | `{ "to_member_id": "m_4b19d2" }` | `200` module object |
 | Grant write | `POST /v1/rooms/{room_id}/modules/{module_id}/writers` | **owner or Host** (FR22.1) | `{ "member_id": "m_4b19d2" }` | `200` module object |
 | Revoke write | `DELETE /v1/rooms/{room_id}/modules/{module_id}/writers/{member_id}` | **owner or Host** (FR22.1) | — | `200` module object |
-| Save version | `POST /v1/rooms/{room_id}/modules/{module_id}/save` | owner or writer | — | `200` `{ "module_id": "…", "version": 5 }` |
+| Save version | `POST /v1/rooms/{room_id}/modules/{module_id}/save` | owner or writer | `{ "text": "…" }` (see V2.24) | `200` module object with `version`, `saved_by`, `saved_at`, `dirty: false` (see V2.24) |
 
 A `PATCH` carries **exactly one** of `name`, `runnable` or `is_entry`; the caller allowed depends on the field (owner for `name` and `runnable`, Host for `is_entry`, as the rows show). Sending zero or more than one of these fields is `INVALID_REQUEST`. Module **targets** (`owner_member_id`, `to_member_id`, `member_id`, the `writers` path segment) are always public `member_id`s, never `session_id`s.
 
@@ -828,6 +836,12 @@ Every module change is pushed to the room as a `module-updated` control message 
   "is_entry": false,
   "version": 4,
   "pending": false,
+  "dirty": false,
+  "saved_by": {
+    "member_id": "m_4b19d2",
+    "display_name": "Ada"
+  },
+  "saved_at": "2026-11-24T01:20:00Z",
   "deleted": false
 }
 ```
@@ -1010,7 +1024,7 @@ Response `200`. `entry` is the file the run starts from (for `target: "module"` 
 }
 ```
 
-Errors (the envelope of section 7, `request_id` `null`): `401 UNAUTHORIZED`, `404 ROOM_NOT_FOUND`, `404 MODULE_NOT_FOUND`, `422 MODULE_NOT_RUNNABLE`, `422 NO_ENTRY_FILE`. execution-service returns the same code and HTTP status to the client, with the run's `request_id`. If sync-service cannot be reached, the run is not started and the client gets `503 ROOM_SERVICE_UNAVAILABLE` (V2.11). A module that has never been saved is not decided here (V2.15).
+Errors (the envelope of section 7, `request_id` `null`): `401 UNAUTHORIZED`, `404 ROOM_NOT_FOUND`, `404 MODULE_NOT_FOUND`, `422 MODULE_NOT_RUNNABLE`, `422 MODULE_NOT_SAVED`, `422 NO_ENTRY_FILE`. execution-service returns the same code and HTTP status to the client, with the run's `request_id`. If sync-service cannot be reached, the run is not started and the client gets `503 ROOM_SERVICE_UNAVAILABLE` (V2.11). A module that has never been saved is refused with `422 MODULE_NOT_SAVED` (US-47, FR25.1, FR25.2), telling the person to save first.
 
 ## V2.9 Run result (decision 9) — Proposed
 
@@ -1193,7 +1207,7 @@ Response `200`:
 ```
 
 - execution-service compares the `session_id` with the session that ran it. A different session, or a session that is no longer in the room, gets `403 NOT_RUNNER`. A `request_id` it does not know, or no longer holds, gets `404 RUN_NOT_FOUND`.
-- If the result is already `room`, the answer is `200` and nothing is sent again.
+- If the result is already `room` (e.g. In Pair mode where every result has `visibility: "room"` by default under FR4.5, or a run that was already shared), the answer is `200` with `{"request_id": "<request_id>", "visibility": "room"}` and nothing is sent again. Sharing twice is harmless: the second call changes nothing and does not send the result twice.
 - Otherwise `visibility` becomes `room`, and execution-service sends to the whole room, in this order, the `run-result` (with `visibility: "room"`) and every `analysis-result` already produced for that run (NFR9). Nobody else has to approve (FR27). Sharing does not run the code again.
 - Analysis messages produced after the share go to the room, because they follow the run's current audience (CR08).
 - execution-service keeps each run's result and analysis messages while the run record exists (FR29, FR32; retention is FR15, still Provisional) so that a share can be sent.
@@ -1262,10 +1276,12 @@ All use the error envelope of section 7. For module calls on sync-service, `requ
 | `RUN_NOT_ALLOWED` | 403 | execution-service | The caller may not run (FR41.4). `error.reason` says why (below). |
 | `NOT_OWNER` | 403 | sync-service | An action only the Host may do, without a valid owner token. Same envelope as the owner check (section 8). |
 | `NOT_MODULE_OWNER` | 403 | sync-service | The caller is not the module's owner (rename, delete, transfer, set runnable; FR21.4), or neither its owner nor the Host (grant or revoke write access; FR22.1). |
+| `NOT_MODULE_WRITER` | 403 | sync-service | The caller is neither the module's owner nor in its `writers` list when saving (FR24.1, US-45). |
 | `NOT_RUNNER` | 403 | execution-service | Share by a session that did not run it (V2.10). |
 | `MODULE_NOT_FOUND` | 404 | sync-service, execution-service | The module id does not exist in this room. |
 | `ROOM_NOT_FOUND` | 404 | sync-service, execution-service | The room does not exist. Also the answer of the owner check for an unknown room; this replaces the v1 rule (section 8) that treated an unknown room like a wrong token (difference 5). |
 | `MODULE_NOT_RUNNABLE` | 422 | execution-service | `target: "module"` on a module that is not marked runnable (FR20.2, FR25.2). |
+| `MODULE_NOT_SAVED` | 422 | sync-service, execution-service | `target: "module"` or entry on a module that has never been saved (FR24.1, FR25.1). The refusal tells the person to save first. |
 | `NO_ENTRY_FILE` | 422 | execution-service | `target: "entry"` while no entry file is set (FR25.3). |
 | `NAME_TAKEN` | 409 | sync-service | A module name that is already used in the workspace (V2.6, DR4). Not the display-name case of `join-refused` (V2.3), which is a socket message and not an HTTP error. |
 | `LIMIT_REACHED` | 409 | sync-service | A limit on the number of modules or the size of a module (NFR15). The message names the limit and the value comes from configuration (DR3). The limit on people is `join-refused` with `ROOM_FULL`. |
@@ -1303,6 +1319,17 @@ The envelope gets one optional field, `error.reason`. It is present only on `RUN
   "error": {
     "code": "MODULE_NOT_RUNNABLE",
     "message": "Module 'main.py' is not marked runnable.",
+    "retry_after_seconds": null
+  }
+}
+```
+
+```json
+{
+  "request_id": "c41e7b09-5d62-4a83-8f17-2b9a6e0d3c54",
+  "error": {
+    "code": "MODULE_NOT_SAVED",
+    "message": "Module 'solver.py' has never been saved. Save it first.",
     "retry_after_seconds": null
   }
 }
@@ -1381,11 +1408,13 @@ The relay decides from the **first two bytes** of a binary frame and never parse
 | `RUN_NOT_FOUND` | 404 | execution-service | V2.10 |
 | `ROOM_SERVICE_UNAVAILABLE` | 503 | execution-service | V2.11 |
 | `MODULE_NOT_RUNNABLE` | 422 | execution-service | V2.8 |
+| `MODULE_NOT_SAVED` | 422 | sync-service, execution-service | V2.8, V2.12 |
 | `NO_ENTRY_FILE` | 422 | execution-service | V2.8 |
 | `MODULE_NOT_FOUND` | 404 | both | V2.6, V2.8 |
 | `ROOM_NOT_FOUND` | 404 | both | V2.12 |
 | `NOT_OWNER` | 403 | sync-service | §8, V2.6 |
 | `NOT_MODULE_OWNER` | 403 | sync-service | V2.6 |
+| `NOT_MODULE_WRITER` | 403 | sync-service | V2.24 |
 | `NAME_TAKEN` | 409 | sync-service | V2.6 |
 | `LIMIT_REACHED` | 409 | sync-service | V2.6 |
 | `SESSION_NOT_FOUND` | 404 | sync-service | V2.6, V2.11 |
@@ -1441,8 +1470,7 @@ A malformed `audience` (V2.10) is also `INVALID_MESSAGE`. The new internal calls
 **Not decided in version 2.** These are listed so that nobody assumes they are covered:
 
 - Host controls other than modules, the Observer role (V2.17), remove / re-admit / regenerate link (V2.18), Run control (V2.20) and Pair edit access (V2.21) have no message or endpoint yet: join approval (FR9.3), the AI switch (FR35.1), transferring the Host role (FR31.1), export (FR33) and deleting a room (FR32). They need a contract entry before the stories that build them.
-- Reassigning the modules a removed member owned, and pruning a retired `member_id` from `writers` (V2.6, V2.18). Deferred to US-42.
-- What a run does with a module that has never been saved (FR24.1, FR25.1).
+- What a run does with a module that has never been saved (FR24.1, FR25.1): closed by US-47 — refused with 422 MODULE_NOT_SAVED, telling the person to save first.
 - A joiner syncs from a connected writer: a read-only peer's sync step 2 is dropped (V2.12). If no writer is connected, a late joiner receives nothing. To be checked when the relay is built.
 - More than one file in a Pair mode `inline` source. Version 2 allows exactly one (FR18).
 
@@ -1541,8 +1569,9 @@ Rules:
 1. The Host cannot remove themselves and cannot remove another Host — either is `422 INVALID_REQUEST`.
 2. An unknown `member_id` is `404 MEMBER_NOT_FOUND`.
 3. The block holds until the Host re-admits that member (below) or regenerates the link.
-
-4. **Ownership and access cleanup on removal (US-42, FR21.5).** As part of the same atomic removal step, every module owned by the removed member is reassigned to the current Host by setting `owner_member_id` to the Host's `member_id`. The Host keeps ownership until an explicit transfer (US-41); ownership never returns automatically to the removed member. The removed member's `member_id` is removed from the `writers` list of every module, and their pending module requests are deleted. Send `module-updated` for every changed module. No request or run may observe a module without exactly one owner. A voluntary leave or temporary disconnect does not transfer ownership; only Host removal does. Pair mode has no modules, so nothing changes there.
+4. **Ownership and access cleanup on removal (US-42, FR21.5).** As part of the same atomic removal step, every module owned by the removed member is reassigned to the current Host by setting `owner_member_id` to the Host's `member_id`. The Host keeps ownership until an explicit transfer (US-41); ownership never returns automatically to the removed member. The removed member's `member_id` is removed from the `writers` list of every module, and their pending module requests are deleted. Send `module-updated` for every changed module (`docs/examples/v2-module-updated-owner-transfer.json`). Pair mode has no modules, so nothing changes there.
+5. **One step.** Steps 1–3 above and the cleanup in rule 4 run as a single step under the server's module lock. A module request that races the removal — a Host approval (US-40), an ownership transfer (US-41), a write-access grant or revoke (US-43), or a module list — runs either completely before it or completely after it, so no request or run can see the member gone from the room while still owning or writing a module, or a module with zero or two owners (FR21.3).
+6. **Leaving is not removal.** FR21.5 names removal only. A member who leaves on their own, closes the tab, or is disconnected keeps their modules and write access, so they find them again when they come back; only a Host removal moves ownership.
 
 ### List removed members
 
@@ -2007,6 +2036,57 @@ Whenever any of the 6 permission/role changes succeeds, the server broadcasts an
 5. **Lifecycle (FR32, US-56):** The log is in-memory room state held in `sync-service` (`Room.java`). It is carried over if the room link is regenerated (US-28) and purged when the room ends or is deleted (`Room.clearSensitiveState()`).
 6. **Scope:** Module ownership changes (US-40, US-41, US-42) are not recorded in this story.
 
+## V2.24 Save a module manually (US-45) — Proposed
+
+**Traceability:** FR24.1, FR24.2 · US-45 · EPIC 7 · Sprint 5 (new in v2)
+
+In Open mode, a module's owner or a member in `writers` (US-43) manually saves the module's current editor text as a new immutable version on `sync-service`. Nothing is autosaved (no timer, disconnect, or run-start save). Runs (US-47, US-48) read saved versions only.
+
+### 1. Save endpoint
+
+```text
+POST http://localhost:8081/v1/rooms/{room_id}/modules/{module_id}/save
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+```
+
+Request body (`docs/examples/v2-module-save-request.json`):
+
+```json
+{
+  "text": "def solve(x):\n    return x * 2\n"
+}
+```
+
+Response `200 OK` (`docs/examples/v2-module-save-response.json`) — also pushed to all joined control sessions as `module-updated` (`deleted: false`):
+
+```json
+{
+  "module_id": "mod_9Qx7mBvA2nR0",
+  "name": "solver.py",
+  "owner_member_id": "m_7a3c9f",
+  "writers": ["m_4b19d2"],
+  "runnable": true,
+  "is_entry": false,
+  "version": 5,
+  "pending": false,
+  "dirty": false,
+  "saved_by": {
+    "member_id": "m_4b19d2",
+    "display_name": "Ada"
+  },
+  "saved_at": "2026-11-24T01:20:00Z"
+}
+```
+
+### 2. Rules, dirty flag, and errors
+
+1. **Permission:** Only `owner_member_id` or a member in `writers` (on a non-pending module) may save. Anyone else — including the Host without write access and an Observer — is refused with `403 NOT_MODULE_WRITER`.
+2. **Refusals:** Missing or malformed `X-Session-Id` returns `422 INVALID_REQUEST`; an unknown `X-Session-Id` returns `404 SESSION_NOT_FOUND` (V2.6, V2.11). Unknown `module_id` returns `404 MODULE_NOT_FOUND`; Pair mode, pending module, or missing/non-string `text` returns `422 INVALID_REQUEST`; oversized `text` (UTF-8 byte length checked against `app.room.limits.max-module-size-bytes`) returns `409 LIMIT_REACHED` (US-63, V2.12). The size is checked only after the permission check. The message names the limit in bytes (`docs/examples/v2-error-limit-reached-module-size.json`); `0` turns the check off. A refused save stores nothing: the previous saved version, `version`, `saved_by`, `saved_at` and `dirty` stay unchanged, and no `module-updated` is sent.
+3. **Monotonic versions:** Each save increments `version` (`1, 2, 3, …`, never reused), stores the exact `text`, and records `saved_by` (`{ member_id, display_name }`) and `saved_at` (RFC 3339 UTC). Saving twice in a row with no edits is harmless and creates a new version.
+4. **Dirty indicator (`dirty`):** Starts `false`. Everyone who can see the module list sees the dot. When `sync-service` forwards an accepted update frame (first two bytes `0 2`) for the module's document (CR13 — without parsing CRDT content, and excluding `0 1` sync step 2), it sets `dirty: true` and broadcasts `module-updated` if `dirty` changed from `false` to `true`. Saving clears `dirty` to `false` and broadcasts `module-updated`. Because the relay does not inspect CRDT text, undoing back to the saved text may keep `dirty: true` until the next save; also, an edit that arrives after the client read the text but before the save is processed is cleared by the save, so the dot can disappear while the live text is newer than the saved one.
+5. **Privacy & lifecycle:** Saved text is never logged (NFR8.2) and is deleted with the room (`Room.clearSensitiveState()`, FR32 / US-56).
+
 ## US-56: Internal room-ended notification (Proposed — awaiting execution-service and AI-ML owners)
 
 **Traceability:** FR32, US-56, T-18 Decision 9; internal service-to-service only. This proposal does **not** add a public Host delete/close endpoint. The existing US-55 automatic Host-departure closure is the trigger once that branch is merged. Bhavya Vekariya (execution-service) and Prince Gadara (ai-ml-service) must confirm this new contract before implementation is merged.
@@ -2076,6 +2156,10 @@ Success returns `200 OK` and `{"room_id":"Zq8-Lw2Ef6Th0Yx4Rn7JbA","status":"clea
 | v2 (edit access) | Nov 2026 | V2.21 added (US-36): `PATCH /v1/rooms/{room_id}/members/{member_id}/edit-access` gives or takes back edit access in Pair mode (FR19.1). Edit access controls apply only in Pair mode (Open mode refuses with `422 INVALID_REQUEST`). Host access cannot be changed (`422`) and Observers cannot have edit access (`422`). Broadcasts updated roster on change. |
 | v2 (edit request) | 20 Nov 2026 | V2.22 added (US-38): control-socket `request-edit-access` / `edit-access-requested` / `edit-access-responded` / `edit-access-request-cleared` and Host-only `POST /v1/rooms/{room_id}/edit-requests/{member_id}/approve` and `/decline` in Pair mode (FR19.3). Reuses `RoomService.setEditAccess` (V2.21). Edit requests removed from V2.15 undecided list. |
 | v2 (audit log) | 22 Nov 2026 | V2.23 added (US-58): `GET /v1/rooms/{room_id}/audit-log` and control-socket `audit-entry` push for role, edit access, module write access, and run permission changes (FR34). Bounded in-memory store; deleted with room; server-written only. Audit log removed from V2.15 undecided list. |
+| v2 (module owner on removal) | 23 Nov 2026 | V2.18 rules 4–6 (US-42, FR21.5): Host removal moves the removed member's modules to the current Host, revokes their write access and deletes their pending requests in the same single step as the removal; a racing approval, transfer, grant or list sees either all or none of it. Leaving or disconnecting keeps ownership. Example `v2-module-updated-owner-transfer.json`. Module reassignment removed from the V2.15 undecided list. |
+| v2 (save module) | 24 Nov 2026 | V2.24 added (US-45): `POST /v1/rooms/{room_id}/modules/{module_id}/save` body `{ "text" }`, `saved_by` / `saved_at` / `dirty` fields on module objects and `module-updated`, and `NOT_MODULE_WRITER` in V2.12 (FR24.1, FR24.2). |
+| v2 (saved module run) | 24 Nov 2026 | Added MODULE_NOT_SAVED (422) for never-saved modules (US-47, FR25.1, FR25.2). |
+| v2 (module size limit) | 25 Nov 2026 | V2.24 rule 2 (US-63, NFR15): the size refusal `409 LIMIT_REACHED` is checked after permission, names the limit in bytes, and leaves the previous saved version, `version`, `saved_by`, `saved_at` and `dirty` unchanged with no `module-updated`. Example `v2-error-limit-reached-module-size.json`. The US-42 row above, lost in a later edit, is restored. |
 
 ### Runner infrastructure error (v1 proposal addition)
 
@@ -2120,3 +2204,326 @@ to every joined room control socket (including the Host):
 rooms it starts `false`; in Debug Together and Open rooms it starts `true`.
 Switching does not change Run or editing permissions. On room deletion the flag
 is cleared with the room, and regeneration preserves its current value.
+
+## V2.25 Module management: rename, delete and transfer (US-41, FR21.4) — Proposed
+
+**Traceability:** FR21.4, FR21.3, US-41, V2.6 (decision 7).  
+**Reviewers:** Yash Oza (US-40 / `sync-service` ownership) and Het Kapadiya (client).
+
+This section confirms the exact request/response payloads, error conditions, and ownership rules for the three V2.6 module-management endpoints.
+
+### 1. Rename a module
+
+```http
+PATCH /v1/rooms/{room_id}/modules/{module_id} HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+```
+
+Request body (`docs/examples/v2-module-rename-request.json`):
+
+```json
+{
+  "name": "solver2.py"
+}
+```
+
+Response `200 OK` (`docs/examples/v2-module-rename-response.json`) — also pushed to all joined control sockets as `module-updated` (`deleted: false`):
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Validation:** Pending modules cannot be renamed (`422 INVALID_REQUEST`). The new `name` must satisfy the DR4 naming rules for the room's language (`422 INVALID_REQUEST` if blank, missing extension, wrong extension, or contains path/traversal characters) and must be unique in the workspace (`409 NAME_TAKEN` if already taken by another module).
+- **Preserved state:** `module_id`, `owner_member_id`, `writers`, `runnable`, `is_entry`, `version`, `dirty`, `saved_by`, and `saved_at` all stay intact.
+
+### 2. Delete a module
+
+```http
+DELETE /v1/rooms/{room_id}/modules/{module_id} HTTP/1.1
+Host: sync-service:8081
+X-Session-Id: <caller-session-id>
+```
+
+Response: `204 No Content` (empty body).
+
+Broadcast pushed to all joined control sockets (`docs/examples/v2-module-deleted-ws.json`):
+
+```json
+{
+  "type": "module-updated",
+  "module_id": "mod_9Qx7mBvA2nR0",
+  "deleted": true
+}
+```
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Cleanup & Lifecycle:** Removes the module record, its saved versions, and its `writers` list. The deleted `module_id` is never reused. Subsequent document socket connections or runs targeting the deleted `module_id` are refused (`4405` on WebSocket / `404 MODULE_NOT_FOUND` on REST). Any run already in progress has already read its snapshot and is unaffected (T-17 decision 8).
+- **Entry file:** If the deleted module had `is_entry: true`, the workspace has no entry file afterwards (subsequent entry-file runs fail with `NO_ENTRY_FILE` per US-48, and the Host sees the control to set a new one).
+
+### 3. Transfer module ownership
+
+```http
+POST /v1/rooms/{room_id}/modules/{module_id}/transfer HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+```
+
+Request body (`docs/examples/v2-module-transfer-request.json`):
+
+```json
+{
+  "to_member_id": "m_4b19d2"
+}
+```
+
+Response `200 OK` (`docs/examples/v2-module-transfer-response.json`) — also pushed to all joined control sockets as `module-updated` (`deleted: false`):
+
+- **Caller:** Module owner (`owner_member_id`) only. Anyone else — including the Host — is refused with `403 NOT_MODULE_OWNER`.
+- **Target validation:** Pending modules cannot be transferred (`422 INVALID_REQUEST`). `to_member_id` must identify a current member of the room (`404 MEMBER_NOT_FOUND` if missing/removed) and must not be an Observer (`422 INVALID_REQUEST`, since Observers cannot edit or own modules per FR9.4).
+- **Single-owner invariant & write access:** Uses the single ownership-change function (`ModuleRecord.transferOwnership` under `ModuleService` synchronization) so the module has **exactly one owner** at every moment (FR21.3). The previous owner keeps no special write access after transfer (they are not added to `writers` automatically, and can only edit if explicitly granted write access by the new owner or Host). If `to_member_id` was previously in `writers`, they are removed from `writers` upon becoming owner.
+
+### 4. Common refusals
+
+- **Pair mode:** Refuses rename, delete, and transfer with `422 INVALID_REQUEST` (`PAIR_MODE_NO_MODULES`).
+- **Missing/unknown caller or module:** Missing/blank `X-Session-Id` -> `422 INVALID_REQUEST`; unknown `X-Session-Id` -> `404 SESSION_NOT_FOUND`; unknown `module_id` -> `404 MODULE_NOT_FOUND`.
+
+
+## V2.26 Optional GitHub Login and Public Repository Import (US-29) — Proposed
+
+**Traceability:** FR10.1, FR10.2, FR9.5 (optional) · CR05, NFR10, NFR13, NFR8.2, NFR3.1 · US-29 · EPIC 6 · Sprint 6
+**Reviewers:** Yash Oza (Category D, contract confirmation), Jay Limbasiya (sync-service review), Niranjan Panchal (client contract review).
+
+This section defines the contract for optional GitHub login and public repository import.
+
+### 1. Architectural principles & security invariants
+
+1. **Strictly optional (FR10.1, FR14):** Nothing requires login. An unauthenticated visitor has access to every feature; nothing is blocked, degraded, or delayed.
+2. **Minimal OAuth scopes (FR10.1):** Requests exclusively `read:user` and `user:email`. No repository, organization, or write scopes are ever requested.
+3. **Public repositories only (FR10.2):** Only public repositories hosted on `github.com` may be imported. Private repositories are out of scope.
+4. **Platform location outside sandbox (CR05, NFR3.1):** Login and import endpoints execute exclusively inside `sync-service` in a dedicated platform package (`com.collabcode.sync.platform.github`), outside the execution sandbox. They never run in `execution-service` or within Docker containers.
+5. **SSRF protection (CR05):** The server accepts repository coordinates (`owner`, `repo`, `path`, optional `ref`) or a `github.com` URL. The server strictly validates the hostname is `github.com` (or `raw.githubusercontent.com`), parses the coordinates, and constructs its own HTTP request to `https://api.github.com/repos/{owner}/{repo}/contents/{path}`. It never fetches arbitrary URLs provided by clients.
+6. **Credential & token hygiene (NFR8.2, NFR10):**
+   - OAuth client ID and client secret are read exclusively from environment variables (`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`). They are never committed.
+   - User access tokens obtained via OAuth are stored in server-side session state in memory only.
+   - User tokens are **never** returned to the browser, **never** logged, and **never** retained longer than the user's active session (cleared on logout or 24-hour expiration).
+   - No repository name, file contents, token, or GitHub username is written to logs or the browser console.
+7. **Safe import data-flow (NFR13, FR41.4):**
+   - Imported code is delivered to the client as text data only.
+   - The server does not store imported code and does not execute it.
+   - The client applies the imported code through the standard editing channel (`applyChanges` / Yjs transaction) so server-side write permission is verified (Pair mode: edit access; Open mode: write permission on the target module).
+   - An Observer never sees or executes Import controls.
+   - Imported code never triggers an automatic run.
+
+---
+
+### 2. OAuth Authentication Endpoints
+
+#### 2.1 Initiate GitHub login
+
+```http
+GET /v1/auth/github/login HTTP/1.1
+Host: sync-service:8081
+```
+
+Initiates the GitHub OAuth web authorization flow. Generates a cryptographically random `state` parameter associated with the caller's session (expires in 10 minutes) for CSRF protection.
+
+Response: `200 OK` (or `302 Found` redirect to GitHub authorization endpoint):
+
+```json
+{
+  "authorization_url": "https://github.com/login/oauth/authorize?client_id=Iv1.example&scope=read%3Auser%20user%3Aemail&state=c3f1a8e29d4b0671"
+}
+```
+
+#### 2.2 GitHub OAuth callback
+
+```http
+GET /v1/auth/github/callback?code=7a6b5c4d3e2f1a0b&state=c3f1a8e29d4b0671 HTTP/1.1
+Host: sync-service:8081
+```
+
+Exchanges the temporary authorization `code` with GitHub for an access token, fetches the user's public profile (`login`, `avatar_url`), verifies the `state` matches the anti-CSRF token, and creates an authenticated server session.
+
+Response: `200 OK` (with `Set-Cookie: SESSION=...; HttpOnly; SameSite=Lax; Path=/`):
+
+```json
+{
+  "authenticated": true,
+  "github_username": "octocat",
+  "avatar_url": "https://avatars.githubusercontent.com/u/583231"
+}
+```
+
+- If `state` is missing or does not match the active session: `400 INVALID_STATE`.
+- If `code` is invalid or exchange fails: `401 AUTHENTICATION_FAILED`.
+
+#### 2.3 Query session status
+
+```http
+GET /v1/auth/github/session HTTP/1.1
+Host: sync-service:8081
+Cookie: SESSION=<session-cookie>
+```
+
+Returns the caller's current authentication status (`docs/examples/v2-github-session-response.json`).
+
+Response `200 OK` (when authenticated):
+
+```json
+{
+  "authenticated": true,
+  "github_username": "octocat",
+  "avatar_url": "https://avatars.githubusercontent.com/u/583231"
+}
+```
+
+Response `200 OK` (when unauthenticated):
+
+```json
+{
+  "authenticated": false,
+  "github_username": null,
+  "avatar_url": null
+}
+```
+
+#### 2.4 Logout
+
+```http
+POST /v1/auth/github/logout HTTP/1.1
+Host: sync-service:8081
+Cookie: SESSION=<session-cookie>
+```
+
+Clears the session, invalidates the stored GitHub user token, and clears the session cookie.
+
+Response: `200 OK`:
+
+```json
+{
+  "authenticated": false,
+  "github_username": null,
+  "avatar_url": null
+}
+```
+
+---
+
+### 3. Public Repository Import Endpoint
+
+```http
+POST /v1/rooms/{room_id}/import HTTP/1.1
+Host: sync-service:8081
+Content-Type: application/json
+X-Session-Id: <caller-session-id>
+Cookie: SESSION=<optional-session-cookie>
+```
+
+Imports the raw text of a file from a public GitHub repository.
+
+#### Request payload (`docs/examples/v2-github-import-request.json`)
+
+Supports either a full `url` or explicit coordinates (`owner`, `repo`, `path`, optional `ref`):
+
+```json
+{
+  "url": "https://github.com/octocat/Hello-World/blob/main/src/main.py",
+  "module_id": "mod_9Qx7mBvA2nR0"
+}
+```
+
+Alternatively:
+
+```json
+{
+  "owner": "octocat",
+  "repo": "Hello-World",
+  "path": "src/main.py",
+  "ref": "main",
+  "module_id": "mod_9Qx7mBvA2nR0"
+}
+```
+
+- In Pair mode, `module_id` is omitted.
+- In Open mode, `module_id` identifies the module to receive the imported content (defaults to the caller's currently active module).
+
+#### Response `200 OK` (`docs/examples/v2-github-import-response.json`)
+
+```json
+{
+  "owner": "octocat",
+  "repo": "Hello-World",
+  "path": "src/main.py",
+  "ref": "main",
+  "byte_size": 105,
+  "content": "import sys\n\ndef main():\n    print(\"Hello, world!\")\n\nif __name__ == \"__main__\":\n    main()\n"
+}
+```
+
+---
+
+### 4. Import Error Responses and Refusals
+
+All errors conform to the standard error shape (section 7):
+
+| HTTP | Code | Reason | Example |
+|---|---|---|---|
+| **400** | `INVALID_STATE` | State mismatch or expired OAuth session | — |
+| **403** | `NOT_MODULE_WRITER` | Caller lacks write access to the target module or room (or is an Observer) | — |
+| **404** | `REPOSITORY_NOT_FOUND` | Public repository or path does not exist (or repository is private) | `docs/examples/v2-github-import-error-not-found.json` |
+| **413** | `FILE_TOO_LARGE` | File exceeds `APP_GITHUB_IMPORT_MAX_FILE_BYTES` (default 1 MiB) | `docs/examples/v2-github-import-error-size.json` |
+| **422** | `INVALID_REQUEST` | Malformed URL, missing fields, or non-github host (SSRF prevention) | — |
+| **429** | `RATE_LIMITED` | GitHub API rate limit reached (or room import rate limit exceeded) | `docs/examples/v2-github-import-error-rate-limit.json` |
+| **504** | `GATEWAY_TIMEOUT` | GitHub API request timed out (`APP_GITHUB_IMPORT_TIMEOUT_MS`) | — |
+
+#### Example: `REPOSITORY_NOT_FOUND` (`docs/examples/v2-github-import-error-not-found.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "REPOSITORY_NOT_FOUND",
+    "message": "Repository or file not found on GitHub. Note: private repositories are not supported.",
+    "retry_after_seconds": null
+  }
+}
+```
+
+#### Example: `FILE_TOO_LARGE` (`docs/examples/v2-github-import-error-size.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "FILE_TOO_LARGE",
+    "message": "File size (1500000 bytes) exceeds the maximum allowed import size (1048576 bytes).",
+    "retry_after_seconds": null
+  }
+}
+```
+
+#### Example: `RATE_LIMITED` (`docs/examples/v2-github-import-error-rate-limit.json`)
+
+```json
+{
+  "request_id": null,
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "GitHub API rate limit exceeded. Please sign in with GitHub for higher rate limits or try again later.",
+    "retry_after_seconds": 60
+  }
+}
+```
+
+---
+
+### 5. Client Integration & UX Workflow
+
+1. **Sign in / Sign out control:** Displayed in the top navigation bar. When signed in, displays the GitHub username with a dropdown/button to sign out. When signed out, shows "Sign in with GitHub".
+2. **Import button:** Displayed in the toolbar for users with edit permissions. Hidden completely for Observers.
+3. **Import modal dialog:**
+   - Prompts for GitHub file URL or Repository/File path.
+   - If the current editor or active module contains non-whitespace text, shows a confirmation prompt: *"Importing will replace the contents of this file. Do you want to continue?"*.
+4. **Applying content:** Upon successful HTTP 200 response, the client replaces the editor content via standard document edits (relayed across the room via Yjs).
+5. **Errors:** Displays a brief error alert with the server's error message; the editor content remains completely untouched.
+6. **Execution:** Code is never automatically executed upon import.
