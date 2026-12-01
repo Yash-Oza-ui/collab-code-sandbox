@@ -8,6 +8,7 @@ import com.collabcode.syncservice.room.RoomMode;
 import com.collabcode.syncservice.room.RoomStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -28,6 +29,11 @@ public class ModuleService {
     // Provisional NFR15 default; Spring overrides from application.properties.
     @Value("${app.room.limits.max-modules-per-room:10}")
     private int maxModulesPerRoom = 10;
+
+    // Provisional NFR15 default (US-63): largest saved module text, in UTF-8 bytes.
+    // Spring overrides from application.properties; 0 turns the check off.
+    @Value("${app.room.limits.max-module-size-bytes:1048576}")
+    private long maxModuleSizeBytes = 1_048_576L;
 
     private final RoomStore rooms;
     private final SecureRandom random = new SecureRandom();
@@ -512,8 +518,21 @@ public class ModuleService {
         if (text == null) {
             throw new IllegalArgumentException("INVALID_REQUEST");
         }
+        // US-63 (NFR15): the save is the one place the server sees the whole text
+        // (the relay never parses documents, CR13), so the size limit is checked here,
+        // before anything is stored. A refused save leaves the previous saved version,
+        // its version number and the dirty flag exactly as they were.
+        if (maxModuleSizeBytes > 0
+                && text.getBytes(StandardCharsets.UTF_8).length > maxModuleSizeBytes) {
+            throw new IllegalStateException("LIMIT_REACHED");
+        }
         module.save(caller, text, Instant.now());
         return module;
+    }
+
+    /** Largest saved module text in UTF-8 bytes (US-63, NFR15); 0 means no limit. */
+    public long maxModuleSizeBytes() {
+        return maxModuleSizeBytes;
     }
 
     /** Marks an approved module dirty after an accepted edit frame (US-45, FR24.2). */

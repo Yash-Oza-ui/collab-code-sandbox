@@ -663,6 +663,9 @@ function saveErrorText(code: string | undefined, serverMessage: string | undefin
       return 'This room no longer exists.'
     case 'SESSION_NOT_FOUND':
       return 'You are not in this room. Please rejoin.'
+    case 'LIMIT_REACHED':
+      // US-63 (NFR15): the server's message names the configured size limit.
+      return serverMessage || 'This module is too large to save. Make it smaller and save again.'
     default:
       return serverMessage || code || `Could not save module (HTTP ${status}).`
   }
