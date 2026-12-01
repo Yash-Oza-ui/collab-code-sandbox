@@ -100,6 +100,25 @@ When `ai_step.status == "skipped"`, `execution-service` (`AnalysisService`) wrap
 
 ---
 
+## Diffing Complexity & Memory Safety (Hirschberg Algorithm)
+
+- **Prefix/Suffix Trimming:** Unchanged leading and trailing lines are trimmed in $O(N)$ time and $O(1)$ memory prior to diffing.
+- **Hirschberg's Algorithm:** The trimmed core uses Hirschberg's divide-and-conquer LCS algorithm to compute the shortest edit script in $O(\min(m, n))$ space (linear memory), preventing unbounded dynamic programming matrix allocation.
+- **Safety Caps:**
+  - `MAX_INPUT_LINES = 10,000` (max raw lines in input files)
+  - `MAX_DIFF_MATRIX_CELLS = 1,000,000` (max trimmed search space)
+  - Files exceeding these bounds gracefully return `comparison_available: false` with an explanatory `comparison_note` and empty highlights, ensuring the service never crashes or exhausts memory.
+
+---
+
+## Upstream Integration & Open Mode Status
+
+- **Pair Mode:** Full AI/ML backend support. Line highlights apply to the shared editor with `module_id: null` (or omitted).
+- **Open Mode (Upstream Dependency):** `execution-service` (`RunController.triggerAsyncAnalysis`) currently passes only `runSpec.getFiles().get(0).getContent()` as `current_run.code`. To avoid inventing synthetic module identifiers, the AI/ML service emits `module_id: null` for primary module runs. The pure `diff_modules_changed_lines()` engine in `app/diff.py` is ready to consume multi-module inputs once `execution-service` adds multi-file dispatch in a future sprint.
+- **Contract Approval:** Merged in PR #238 (`docs/US-69-changed-lines-contract`); AI/ML implementation tracked in PR #239.
+
+---
+
 ## Response Examples
 
 ### 1. Slowdown Flagged with Changed Line (200 OK)
