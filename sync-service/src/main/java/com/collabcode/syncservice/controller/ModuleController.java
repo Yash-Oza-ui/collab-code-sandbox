@@ -761,6 +761,13 @@ public class ModuleController {
                 return moduleError(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST",
                         "Pending modules cannot be saved.");
             }
+            if ("LIMIT_REACHED".equals(e.getMessage())) {
+                // US-63 (NFR15): name the limit and its configured value (V2.12, DR3).
+                return moduleError(HttpStatus.CONFLICT, "LIMIT_REACHED",
+                        "This module is too large to save. The module size limit is "
+                                + moduleService.maxModuleSizeBytes()
+                                + " bytes. Make it smaller and save again.");
+            }
             return moduleError(HttpStatus.CONFLICT, e.getMessage(), e.getMessage());
         } catch (IllegalArgumentException e) {
             String msg = e.getMessage();
