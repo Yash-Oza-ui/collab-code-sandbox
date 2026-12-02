@@ -1159,3 +1159,237 @@ async def test_regression_10_output_equivalence_cases():
     assert res.verified is False
     assert res.error_code == "OUTPUT_MISMATCH"
 
+
+@pytest.mark.anyio
+async def test_bug_264_http_runner_propagates_compile_runtime_oom_and_timeout(monkeypatch):
+    """Bug #264: HttpInternalRunClient propagates exit_code/failure_kind/failed and distinguishes timeout."""
+    import json
+    from pathlib import Path
+    import httpx
+    import jsonschema
+    from app.internal_runner import HttpInternalRunClient
+
+    schema_path = Path(__file__).resolve().parents[2] / "docs" / "schemas" / "internal-run-response.json"
+    response_schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    def make_transport(handler):
+        orig_async_client = httpx.AsyncClient
+        transport = httpx.MockTransport(handler)
+        return lambda **kwargs: orig_async_client(transport=transport)
+
+    client_runner = HttpInternalRunClient(base_url="http://fake-exec:8082", token="test-token")
+
+    # 1. Silent original code + SyntaxError fix via HttpInternalRunClient -> must NEVER falsely verify!
+    def compile_err_handler(request: httpx.Request):
+        req_body = json.loads(request.content.decode())
+        code = req_body["code"]
+        if "def broken(" in code:
+            payload = {
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [34.1],
+                        "output": "",
+                        "exit_code": 1,
+                        "failure_kind": "compile_error",
+                        "timed_out": False,
+                        "oom_killed": False,
+                        "failed": True,
+                        "failure_reason": "Compilation or syntax error reported.",
+                    }
+                ],
+            }
+        else:
+            payload = {
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [
+                    {
+                        "input": inp,
+                        "runtimes_ms": [116.0, 116.5, 117.0],
+                        "output": "",
+                        "exit_code": 0,
+                        "failure_kind": None,
+                        "timed_out": False,
+                        "oom_killed": False,
+                        "failed": False,
+                        "failure_reason": None,
+                    }
+                    for inp in req_body["inputs"]
+                ],
+            }
+        jsonschema.validate(payload, response_schema)
+        return httpx.Response(200, json=payload)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", make_transport(compile_err_handler))
+        res_silent_compile = await verify_suggested_fix(
+            runner=client_runner,
+            request_id="bug264-silent-compile",
+            room_id="room-264",
+            language="python",
+            original_code="import time; time.sleep(0.1)",
+            suggested_fix="def broken(:\n    pass",
+            inputs=["100"],
+            repeats=3,
+        )
+    assert res_silent_compile.verified is False
+    assert res_silent_compile.verified_speedup_pct is None
+    assert res_silent_compile.patch_runtime_ms is None
+    assert res_silent_compile.error_code == "EXECUTION_FAILED"
+    assert "compile" in (res_silent_compile.reason or "").lower()
+
+    # 2. Runtime crash (non_zero_exit without explicit failure_reason) & OOM kill
+    for crash_item, expected_substr in [
+        (
+            {
+                "input": "100",
+                "runtimes_ms": [28.0],
+                "output": "",
+                "exit_code": 2,
+                "failure_kind": "non_zero_exit",
+                "oom_killed": False,
+                "timed_out": False,
+                "failed": True,
+            },
+            "exit code 2",
+        ),
+        (
+            {
+                "input": "100",
+                "runtimes_ms": [95.0],
+                "output": "",
+                "exit_code": 137,
+                "failure_kind": "non_zero_exit",
+                "oom_killed": True,
+                "timed_out": False,
+                "failed": True,
+            },
+            "memory limit exceeded",
+        ),
+    ]:
+        def crash_handler(request: httpx.Request, item=crash_item):
+            req_body = json.loads(request.content.decode())
+            payload = {
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [item],
+            }
+            jsonschema.validate(payload, response_schema)
+            return httpx.Response(200, json=payload)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(httpx, "AsyncClient", make_transport(crash_handler))
+            meas_crash = await client_runner.run_measurement(
+                request_id="bug264-crash",
+                room_id="room-264",
+                language="python",
+                code="raise RuntimeError('boom')",
+                inputs=["100", "200", "400"],
+                repeats=3,
+            )
+        assert meas_crash.failed is True
+        assert meas_crash.timed_out is False
+        assert meas_crash.incomplete is False
+        assert meas_crash.can_estimate is False
+        assert expected_substr in (meas_crash.failure_reason or "").lower()
+
+    # 3. Timeout must map to timed_out=True and failed=False (so TIMEOUT is preserved for US-65 & US-66)
+    def timeout_handler(request: httpx.Request):
+        req_body = json.loads(request.content.decode())
+        payload = {
+            "request_id": req_body["request_id"],
+            "purpose": "measurement",
+            "completed_runs": [
+                {
+                    "input": "400",
+                    "runtimes_ms": [5000.0, 5000.0, 5000.0],
+                    "output": "",
+                    "exit_code": 124,
+                    "failure_kind": "timeout",
+                    "timed_out": True,
+                    "oom_killed": False,
+                    "failed": True,
+                    "failure_reason": "Time limit exceeded",
+                }
+            ],
+        }
+        jsonschema.validate(payload, response_schema)
+        return httpx.Response(200, json=payload)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", make_transport(timeout_handler))
+        meas_timeout = await client_runner.run_measurement(
+            request_id="bug264-timeout",
+            room_id="room-264",
+            language="python",
+            code="while True: pass",
+            inputs=["400"],
+            repeats=3,
+        )
+    assert meas_timeout.timed_out is True
+    assert meas_timeout.timed_out_size == 400
+    assert meas_timeout.failed is False
+
+
+def test_bug_264_complexity_endpoint_handles_execution_failure(monkeypatch):
+    """Bug #264: POST /v1/analyses/complexity with failing code refuses Big-O estimate and rejects fix."""
+    import json
+    import httpx
+    from app.internal_runner import HttpInternalRunClient, set_measurement_runner
+
+    runner = HttpInternalRunClient(base_url="http://fake-exec:8082", token="test-token")
+    set_measurement_runner(runner)
+
+    def handler(request: httpx.Request):
+        req_body = json.loads(request.content.decode())
+        return httpx.Response(
+            200,
+            json={
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [30.0],
+                        "output": "",
+                        "exit_code": 1,
+                        "failure_kind": "compile_error",
+                        "timed_out": False,
+                        "oom_killed": False,
+                        "failed": True,
+                        "failure_reason": "Compilation or syntax error reported.",
+                    }
+                ],
+            },
+        )
+
+    orig_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", lambda **kwargs: orig_async_client(transport=transport))
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "bug264-api-01",
+                "room_id": "room-bug264",
+                "analysis_id": "an-bug264",
+                "request_type": "complexity",
+                "language": "python",
+                "consent": False,
+                "ai_enabled": False,
+                "code": "def broken(:",
+                "suggested_patch": "def also_broken(:",
+            },
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["estimated_complexity"] == "no estimate"
+    assert "execution failed" in body["message"].lower()
+    assert body["ai_step"]["verified"] is False
+    assert "failed to compile or crashed" in body["ai_step"]["verification_reason"].lower()
+
+

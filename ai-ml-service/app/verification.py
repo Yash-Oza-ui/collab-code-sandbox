@@ -144,7 +144,7 @@ async def verify_suggested_fix(
             )
 
         if orig_run_res.failed:
-            fail_msg = orig_run_res.failure_reason or "Execution failure"
+            fail_msg = (orig_run_res.failure_reason or "Execution failure").rstrip(".")
             logger.info("Original code verification failed compilation or execution: %s", fail_msg)
             return FixVerificationResult(
                 verified=False,
@@ -177,6 +177,15 @@ async def verify_suggested_fix(
             verified=False,
             reason="No original runs available to compare.",
             error_code="INCOMPLETE_MEASUREMENTS",
+        )
+
+    failed_orig = next((r for r in original_runs if r.failed), None)
+    if failed_orig is not None:
+        fail_msg = (failed_orig.failure_reason or "Execution failure").rstrip(".")
+        return FixVerificationResult(
+            verified=False,
+            reason=f"Original code failed to compile or crashed: {fail_msg}.",
+            error_code="EXECUTION_FAILED",
         )
 
     # Validate comparability and data validity of original runs
@@ -272,7 +281,7 @@ async def verify_suggested_fix(
 
     # Check compilation failure or crash
     if patch_res.failed:
-        fail_msg = patch_res.failure_reason or "Execution failure"
+        fail_msg = (patch_res.failure_reason or "Execution failure").rstrip(".")
         logger.info("Fix verification failed compilation or execution: %s", fail_msg)
         return FixVerificationResult(
             verified=False,

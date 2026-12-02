@@ -207,6 +207,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
     # 1. Obtain measurements: either provided in payload or run via measurement runner (US-64, US-65)
     budget_refusal_reason: Optional[str] = None
     incomplete_reason: Optional[str] = None
+    execution_failure_reason: Optional[str] = None
     measurements = payload.measurements
     orig_completed_runs = []
     step1_meas_res: Optional[InternalMeasurementResult] = None
@@ -257,7 +258,9 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
                     },
                     headers={"Retry-After": str(meas_res.retry_after_seconds or 30)},
                 )
-            if meas_res.incomplete:
+            if meas_res.failed:
+                execution_failure_reason = meas_res.failure_reason or "Execution failure"
+            elif meas_res.incomplete:
                 incomplete_reason = meas_res.incomplete_reason
 
             step1_meas_res = meas_res
@@ -296,6 +299,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         r2_threshold=getattr(settings, "COMPLEXITY_R2_POOR_FIT_THRESHOLD", 0.85),
         budget_refusal_reason=budget_refusal_reason,
         incomplete_reason=incomplete_reason,
+        failure_reason=execution_failure_reason,
     )
 
     # 2. Rules-First Static Analysis via Central Method Chain (US-77, US-67, FR40.3)
@@ -340,9 +344,10 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         orig_error: Optional[FixVerificationResult] = None
         if step1_meas_res is not None:
             if step1_meas_res.failed:
+                fail_msg = (step1_meas_res.failure_reason or "Execution failure").rstrip(".")
                 orig_error = FixVerificationResult(
                     verified=False,
-                    reason=f"Original code failed to compile or crashed: {step1_meas_res.failure_reason or 'Execution failure'}.",
+                    reason=f"Original code failed to compile or crashed: {fail_msg}.",
                     error_code="EXECUTION_FAILED",
                 )
             elif step1_meas_res.timed_out:
@@ -380,9 +385,10 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
                         error_code="RUN_BUDGET_EXCEEDED",
                     )
                 elif orig_meas_res.failed:
+                    fail_msg = (orig_meas_res.failure_reason or "Execution failure").rstrip(".")
                     orig_error = FixVerificationResult(
                         verified=False,
-                        reason=f"Original code failed to compile or crashed: {orig_meas_res.failure_reason or 'Execution failure'}.",
+                        reason=f"Original code failed to compile or crashed: {fail_msg}.",
                         error_code="EXECUTION_FAILED",
                     )
                 elif orig_meas_res.timed_out:

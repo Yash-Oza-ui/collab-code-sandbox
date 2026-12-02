@@ -79,6 +79,12 @@ class MeasurementRunItem(BaseModel):
     input: str
     runtimes_ms: list[float]
     output: Optional[str] = None
+    exit_code: Optional[int] = None
+    failure_kind: Optional[str] = None
+    timed_out: bool = False
+    oom_killed: bool = False
+    failed: bool = False
+    failure_reason: Optional[str] = None
 
 
 class InternalMeasurementResult(BaseModel):
@@ -441,6 +447,8 @@ class HttpInternalRunClient(MeasurementRunner):
         first_timed_out_size: Optional[int] = None
         incomplete = False
         incomplete_reason: Optional[str] = None
+        failed = False
+        failure_reason: Optional[str] = None
 
         returned_inputs: set[str] = set()
         for item in completed_runs_raw:
@@ -450,25 +458,69 @@ class HttpInternalRunClient(MeasurementRunner):
             item_out = item.get("output")
             if item_out is None:
                 item_out = item.get("stdout")
-            completed_run_items.append(MeasurementRunItem(input=inp_str, runtimes_ms=runtimes, output=item_out))
 
-            # Check if any input has fewer repeats than requested
-            if len(runtimes) < repeats:
+            item_exit_code = item.get("exit_code")
+            item_failure_kind = item.get("failure_kind")
+            item_oom_killed = bool(item.get("oom_killed"))
+            item_timed_out = (
+                bool(item.get("timed_out"))
+                or item_failure_kind == "timeout"
+                or any(t >= 5000.0 for t in runtimes)
+            )
+            item_failed = not item_timed_out and (
+                bool(item.get("failed"))
+                or (item_exit_code is not None and item_exit_code != 0)
+                or item_failure_kind in ("compile_error", "non_zero_exit")
+                or item_oom_killed
+            )
+            item_failure_reason = item.get("failure_reason")
+            if item_failed and not item_failure_reason:
+                if item_failure_kind == "compile_error":
+                    item_failure_reason = "Compilation or syntax error reported."
+                elif item_oom_killed:
+                    item_failure_reason = "Memory limit exceeded."
+                elif item_exit_code is not None:
+                    item_failure_reason = f"Program exited with a non-zero status (exit code {item_exit_code})."
+                else:
+                    item_failure_reason = "Execution failed during measurement."
+
+            if item_timed_out:
+                timed_out = True
+            if item_failed:
+                failed = True
+                if failure_reason is None:
+                    failure_reason = item_failure_reason
+
+            completed_run_items.append(
+                MeasurementRunItem(
+                    input=inp_str,
+                    runtimes_ms=runtimes,
+                    output=item_out,
+                    exit_code=item_exit_code,
+                    failure_kind=item_failure_kind,
+                    timed_out=item_timed_out,
+                    oom_killed=item_oom_killed,
+                    failed=item_failed,
+                    failure_reason=item_failure_reason,
+                )
+            )
+
+            # Check if any non-failing input has fewer repeats than requested
+            if not item_failed and not item_timed_out and len(runtimes) < repeats:
                 incomplete = True
                 incomplete_reason = f"Incomplete repeats for input size '{inp_str}': expected {repeats}, received {len(runtimes)}."
 
             try:
                 size = int(inp_str)
                 measurements.append(MeasurementItem(input_size=size, runtimes_ms=runtimes))
-                if any(t >= 5000.0 for t in runtimes) and first_timed_out_size is None:
-                    timed_out = True
+                if item_timed_out and first_timed_out_size is None:
                     first_timed_out_size = size
             except ValueError:
                 pass
 
-        # Check if any requested inputs were completely missing
+        # Check if any requested inputs were completely missing (unless aborted on failure/timeout)
         missing_inputs = [inp for inp in inputs if inp not in returned_inputs]
-        if missing_inputs and not timed_out:
+        if missing_inputs and not timed_out and not failed:
             incomplete = True
             incomplete_reason = f"Missing measurement results for input size(s): {', '.join(missing_inputs)}."
 
@@ -481,7 +533,9 @@ class HttpInternalRunClient(MeasurementRunner):
             timed_out_size=first_timed_out_size,
             incomplete=incomplete,
             incomplete_reason=incomplete_reason,
-            total_runs_completed=len(completed_run_items) * repeats,
+            failed=failed,
+            failure_reason=failure_reason,
+            total_runs_completed=sum(len(item.runtimes_ms) for item in completed_run_items),
             total_runs_requested=len(inputs) * repeats,
         )
 

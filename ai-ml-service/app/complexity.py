@@ -73,6 +73,7 @@ def fit_complexity_curve(
     incomplete_reason: Optional[str] = None,
     min_repeats: Optional[int] = None,
     expected_sizes: Optional[list[int]] = None,
+    failure_reason: Optional[str] = None,
 ) -> ComplexityFitResult:
     """Fit a linear regression to log(input size) against log(median runtime) (FR36.1, FR36.2).
 
@@ -103,6 +104,20 @@ def fit_complexity_curve(
                 f"Analysis failed: repeated-run execution budget exceeded "
                 f"(RUN_BUDGET_EXCEEDED: {budget_refusal_reason})."
             ),
+            medians={},
+        )
+
+    # 1b. Execution Failure Check (compile error / runtime crash)
+    if failure_reason:
+        return ComplexityFitResult(
+            growth_rate=None,
+            estimated_complexity="no estimate",
+            r2_score=None,
+            projected_timeout_input_size=None,
+            timeout_at_size=None,
+            is_poor_fit=False,
+            can_estimate=False,
+            message=f"No estimate possible: code execution failed ({failure_reason.rstrip('.')}).",
             medians={},
         )
 
