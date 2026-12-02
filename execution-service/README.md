@@ -4,14 +4,18 @@ Spring Boot service that runs user code in isolated Docker containers.
 
 - **Port:** `8082` (T-06 section 1)
 - **Health:** `GET /actuator/health`
-- **Run:** `POST /v1/runs` — see [docs/api-contracts.md](../docs/api-contracts.md) sections 4, V2.8 (Decision 8) & V2.9 (Decision 9)
+- **Public Endpoints:**
+  - `POST /v1/runs` — execute Pair (`inline`) or Open (`saved`) code in Docker; supports optional `task` & `consent` for async AI analysis follow-up (see [docs/api-contracts.md](../docs/api-contracts.md) §4, V2.8–V2.9).
+  - `POST /v1/runs/{requestId}/share` — share a private Open-mode run result (and any completed analysis) with the room (T-17 V2.10, US-49).
+  - `POST /v1/analyses` — standalone asynchronous AI/ML analysis entry point returning `202 Accepted` (`X-Session-Id` required, T-18 §15).
+- **Internal Endpoints (require `X-Internal-Token`):**
+  - `POST /internal/runs` — repeated-run / single-container test-batch / C & C++ sanitizer runs for `ai-ml-service` (T-18 §18, US-64, US-71, US-73).
+  - `POST /internal/rooms/{roomId}/ended` — room teardown hook from `sync-service` clearing local stored runs and forwarding `DELETE /v1/rooms/{room_id}/state` to `ai-ml-service` (US-56).
 
-> **Sprint 2 / T-19 status (Jay Limbasiya & Yash Oza):**
-> The run endpoint consumes the unified **RunSpec** object (Decision 8) and returns
-> enriched execution results with Decision 9 fields (`runner`, `ran_at`, `visibility`,
-> `saved_versions`, `failure`, `compile_time_ms`).
-> Runs code through **DockerRunner** (US-09, PR #40) by default. **FakeCodeRunner** is a deterministic in-process stub that is used only when the `stub-runner` Spring profile is active.
-> Gated by **RunQueueGate** (US-11) for concurrency limiting.
+> **Architecture Summary:**
+> Consumes the unified **RunSpec** object (Decision 8) and returns enriched execution results with Decision 9 fields (`runner`, `ran_at`, `visibility`, `saved_versions`, `failure`, `compile_time_ms`).
+> Runs code through **DockerRunner** (US-09, US-14) across all five DR1 languages by default. **FakeCodeRunner** is a deterministic in-process stub used only when the `stub-runner` Spring profile is active.
+> Gated by **RunQueueGate** (US-11) for concurrency limiting and **RunBudget** (US-64) for repeated internal runs.
 
 ---
 
@@ -35,19 +39,22 @@ Content-Type: application/json
 
 > **Legacy field:** A body containing `code` is rejected with HTTP `422 INVALID_REQUEST`.
 
-### Supported languages so far (US-08, DR1)
+### Supported languages (US-08, US-14, DR1)
 
-The endpoint accepts the five DR1 languages: `cpp`, `python`, `c`, `java`, `javascript`.
-Any other value is refused with HTTP `422 UNSUPPORTED_LANGUAGE` before anything runs.
+The endpoint accepts and runs all five DR1 languages (`cpp`, `python`, `c`, `java`, `javascript`). Any other value is refused with HTTP `422 UNSUPPORTED_LANGUAGE` before anything runs.
 
-| Language | Runs end to end today? | Notes |
-|----------|------------------------|-------|
-| `python` | **Yes** | Image `collab-sandbox-python:0.2.0` (T-14/US-10), run by `DockerRunner` (US-09). |
-| `cpp`, `c`, `java`, `javascript` | Not yet | Accepted by the endpoint, but `DockerRunner` has no image for them. The run returns HTTP 200 with `exit_code: 2`, `failure_kind: "non_zero_exit"` and a stderr message saying the runtime currently supports Python only. The images arrive with US-14. |
+| Language | Runtime Image Tag (`application.yml`) | Compile Stage (NFR4.5) | Notes |
+|---|---|---|---|
+| `cpp` | `collab-sandbox-cpp:0.1.0` | `g++ -O2 -std=c++20` | Also supports ASan/UBSan sanitizer runs (`POST /internal/runs`, US-73). |
+| `python` | `collab-sandbox-python:0.2.0` | None (interpreted) | `compile_time_ms` is `null`. |
+| `c` | `collab-sandbox-c:0.1.0` | `gcc -O2 -std=c17 -lm` | Also supports ASan/UBSan sanitizer runs (`POST /internal/runs`, US-73). |
+| `java` | `collab-sandbox-java:0.1.0` | `javac` | Runs `<ClassName>` via `java -cp`. |
+| `javascript` | `collab-sandbox-javascript:0.1.0` | None (interpreted) | Runs via `node`. |
+
+See [runtime-images/README.md](runtime-images/README.md) for image build and verification commands.
 
 A program that fails (non-zero exit, syntax error, exception) is **a result, not a server error**:
-HTTP 200 with the program's stderr and exit code (FR4.2). A syntax error in Python gives
-`failure_kind: "compile_error"`.
+HTTP 200 with the program's stderr and exit code (FR4.2). A syntax error in Python or failed compilation in C/C++/Java gives `failure_kind: "compile_error"`.
 
 ### Three source shapes
 
@@ -365,11 +372,10 @@ The details are hidden by default (`management.endpoint.health.show-details: nev
 (`tests/integration/up.sh` and the CI `integration` job) sets `MANAGEMENT_HEALTH_SHOW_DETAILS=always`;
 do not enable it in production.
 
-> **Note on API scope:** Testing in this PR covers the public endpoint `POST /v1/runs`,
-> verifying that repeated public calls count toward the same queue limit and receive
-> the 503 `QUEUE_FULL` refusal. The future internal endpoint `POST /internal/runs`
-> (for repeated runs and test batches, US-64/US-65/US-71) is a deferred Sprint 2
-> feature and is not implemented or tested here.
+> **Internal batch & repeated-run note:** Both `POST /v1/runs` and `POST /internal/runs`
+> (for `measurement`, `test_batch`, and `sanitizer` runs, US-64/US-65/US-71/US-73) share
+> this single `RunQueueGate` and return `503 QUEUE_FULL` when saturated. See the next section
+> for `POST /internal/runs` and `RunBudget` details.
 
 ### Configuration (application.yml)
 
@@ -538,10 +544,7 @@ Each container is started with:
 | `--read-only` and `--tmpfs /tmp:rw,noexec,nosuid,size=16m` | read-only root file system, small writable `/tmp` that is thrown away with the container |
 | `--mount type=bind,...,target=/sandbox/code,readonly` | the run's own workspace folder, mounted read-only |
 
-The Docker image is fixed in code (`collab-sandbox-python:0.1.0`). A run request chooses
-only the language, the files, the entry file and stdin; it can never add or change a Docker
-option. The wall-time limit is enforced by the runner (the container is stopped). The other
-limits and the compile stage are added in US-13.
+The Docker image is fixed per language in `app.execution.images.*` (for example `collab-sandbox-python:0.2.0` for Python). A run request chooses only the language, the files, the entry file and stdin; it can never add or change a Docker option. The wall-time limit, memory/PID/output caps, and compile-stage timeout are enforced by `DockerRunner` from configuration (`app.execution.limits.*`).
 
 ### How the service reaches Docker, and the risk
 

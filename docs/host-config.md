@@ -42,25 +42,39 @@ Or set them in `ai-ml-service/.env` (git-ignored, copied from `.env.example`).
 | NFR14    | Aggregate repeated-run time budget (ms)  | execution-service  | `APP_EXECUTION_LIMITS_AGGREGATE_TIME_BUDGET_MS`   | `20000`     | US-64 ✅         |
 | NFR14    | Max runs per repeated-run request        | execution-service  | `APP_EXECUTION_LIMITS_MAX_RUNS_PER_REQUEST`       | `10`        | US-64 ✅         |
 | NFR14    | Retry-After on RUN_BUDGET_EXCEEDED (s)   | execution-service  | `APP_EXECUTION_LIMITS_BUDGET_RETRY_AFTER_SECONDS` | `30`        | US-64 ✅         |
+| DR5      | Sanitizer container memory limit (MB)    | execution-service  | `APP_EXECUTION_LIMITS_SANITIZER_MEMORY_MB`        | `512`       | US-73 ✅         |
+| NFR9     | Timeout for async AI/ML HTTP calls (s)   | execution-service  | `AI_ML_TIMEOUT_SECONDS`                           | `5`         | US-78 ✅         |
 | NFR15    | Max members per room                     | sync-service       | `APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM`            | `10`        | US-63 ✅         |
 | NFR15 | Max modules per Open room (provisional) | sync-service | `APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM` | `10` | US-63 ✅ |
 | NFR15 | Max saved-module size in UTF-8 bytes, checked at save (provisional; `0` = no cap) | sync-service | `APP_ROOM_LIMITS_MAX_MODULE_SIZE_BYTES` | `1048576` | US-63 ✅ |
-| FR31.2   | Host-leaves timeout (ms)                 | sync-service       | `APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS`          | `30000`     | US-16 🟡 (US-xx) |
+| FR31.2   | Host-leaves timeout (ms)                 | sync-service       | `APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS`          | `30000`     | US-55 ✅         |
+| FR31.2   | Host-leaves deadline sweep interval (ms) | sync-service       | `APP_ROOM_LIMITS_HOST_LEAVES_CHECK_INTERVAL_MS`   | `1000`      | US-55 ✅         |
+| FR32     | Remote room-ended retry delay / sweep (ms)| sync-service      | `APP_ROOM_CLEANUP_RETRY_DELAY_MS` / `APP_ROOM_CLEANUP_CHECK_INTERVAL_MS` | `1000` / `500` | US-56 ✅ |
 | NFR14    | Aggregate run time budget per session    | sync-service       | `APP_ROOM_LIMITS_AGGREGATE_RUN_BUDGET_MS`         | `0` (none)  | US-63 🔲         |
 | NFR14    | Max runs per session                     | sync-service       | `APP_ROOM_LIMITS_MAX_RUNS_PER_SESSION`            | `0` (none)  | US-63 🔲         |
-| FR15     | Run record retention (seconds, provisional) | sync-service | `APP_RUN_HISTORY_RETENTION_SECONDS` | `86400` (24h, not final) | US-30 🟡 |
+| FR15     | Run record retention (seconds, provisional) | sync-service | `APP_RUN_HISTORY_RETENTION_SECONDS` | `86400` (24h, provisional) | US-30 ✅ (period provisional) |
 | FR15     | Run record sweep interval (ms) | sync-service | `APP_RUN_HISTORY_SWEEP_INTERVAL_MS` | `60000` | US-30 ✅ |
 | FR34     | Audit log max entries per room           | sync-service       | `APP_AUDIT_LOG_MAX_ENTRIES`                       | `100`       | US-58 ✅ |
-| FR10.1   | GitHub OAuth Client ID                   | sync-service       | `GITHUB_CLIENT_ID`                                | (none, set locally)| US-29 🔲         |
-| FR10.1   | GitHub OAuth Client Secret               | sync-service       | `GITHUB_CLIENT_SECRET`                            | (none, set locally)| US-29 🔲         |
-| FR10.2   | Max file import size (bytes)             | sync-service       | `APP_GITHUB_IMPORT_MAX_FILE_BYTES`                | `1048576`   | US-29 🔲         |
-| FR10.2   | GitHub API request timeout (ms)          | sync-service       | `APP_GITHUB_IMPORT_TIMEOUT_MS`                    | `5000`      | US-29 🔲         |
-| FR10.2   | Max imports per room per minute          | sync-service       | `APP_GITHUB_IMPORT_RATE_LIMIT_PER_MINUTE`         | `10`        | US-29 🔲         |
-| FR37.2   | AI slowdown factor                       | ai-ml-service      | `AI_SLOWDOWN_FACTOR`                              | `1.0`       | US-77 🔲         |
+| FR10.1   | GitHub OAuth Client ID                   | sync-service       | `GITHUB_CLIENT_ID`                                | (none, set locally)| US-29 ✅  |
+| FR10.1   | GitHub OAuth Client Secret               | sync-service       | `GITHUB_CLIENT_SECRET`                            | (none, set locally)| US-29 ✅  |
+| FR10.1   | GitHub OAuth base / API / redirect URLs  | sync-service       | `APP_GITHUB_OAUTH_BASE_URL` / `API_BASE_URL` / `REDIRECT_URI` | `github.com` / `api.github.com` / (unset) | US-29 ✅ |
+| FR10.1   | GitHub OAuth session & state TTL (s)     | sync-service       | `APP_GITHUB_SESSION_TTL_SECONDS` / `STATE_TTL_SECONDS` | `86400` / `600` | US-29 ✅ |
+| FR10.2   | Max file import size (bytes)             | sync-service       | `APP_GITHUB_IMPORT_MAX_FILE_BYTES`                | `1048576`   | US-29 ✅         |
+| FR10.2   | GitHub API request timeout (ms)          | sync-service       | `APP_GITHUB_IMPORT_TIMEOUT_MS`                    | `5000`      | US-29 ✅         |
+| FR10.2   | Max imports per room per minute          | sync-service       | `APP_GITHUB_IMPORT_RATE_LIMIT_PER_MINUTE`         | `10`        | US-29 ✅         |
+| FR37.2   | AI slowdown factor                       | ai-ml-service      | `AI_SLOWDOWN_FACTOR`                              | `1.0`       | US-77 ✅         |
 | FR40.4   | LLM request timeout (seconds)            | ai-ml-service      | `LLM_TIMEOUT_SECONDS`                             | `10.0`      | US-16 ✅         |
 | FR40.4   | Max tokens per AI request                | ai-ml-service      | `AI_MAX_TOKENS_PER_REQUEST`                       | `4096`      | US-24 ✅         |
+| FR40.4   | Max input prompt length (chars)          | ai-ml-service      | `AI_MAX_PROMPT_LENGTH`                            | `4000`      | US-77 ✅         |
+| FR40.3   | Optional local model toggle / URL / name | ai-ml-service      | `LOCAL_MODEL_ENABLED` / `LOCAL_MODEL_URL` / `LOCAL_MODEL_NAME` | `false` / (none) / `local-model` | US-77 ✅ |
+| FR36.4   | Rules-first AI avoidance default         | ai-ml-service      | `RULES_FIRST_AI_AVOIDANCE`                        | `false`     | US-67 ✅         |
+| FR40.2   | Relevant code section window/max/fallback| ai-ml-service      | `SECTION_WINDOW_LINES` / `SECTION_MAX_LINES` / `SECTION_FALLBACK_LINES` | `10` / `30` / `20` | US-76 ✅ |
+| FR37.2   | Slowdown fold/outlier/samples/history    | ai-ml-service      | `SLOWDOWN_FACTOR_THRESHOLD` / `OUTLIER_THRESHOLD` / `MIN_SAMPLES` / `MAX_HISTORY` | `8.0` / `3.0` / `3` / `100` | US-68 ✅ |
+| FR36.1   | Complexity base input / repeats / timeout / R² | ai-ml-service | `COMPLEXITY_BASE_INPUT_SIZE` / `DEFAULT_REPEATS` / `TIMEOUT_MS` / `R2_POOR_FIT_THRESHOLD` | `100` / `3` / `5000.0` / `0.85` | US-65 ✅ |
+| FR36.3   | Optimization speedup noise margin (%)    | ai-ml-service      | `VERIFICATION_NOISE_MARGIN_PCT`                   | `5.0`       | US-66 ✅         |
+| FR38     | Failing-input & minimizer caps           | ai-ml-service      | `FAILING_INPUT_MAX_RUNS` / `BUDGET_SECONDS` / `HTTP_TIMEOUT_SECONDS` / `SCRIPT_MAX_CHARS` / `MINIMIZER_MAX_ROUNDS` / `MINIMIZER_MAX_BATCHES` | `8` / `20` / `35` / `4000` / `8` / `12` | US-70 / US-72 ✅ |
 | NFR5.3   | Hourly per-room AI request limit         | ai-ml-service      | `ROOM_HOURLY_LIMIT`                               | `20`        | US-22 ✅         |
-| NFR7.2   | Monthly AI spend cap (USD)               | ai-ml-service      | `MONTHLY_BUDGET_USD`                              | `10.0`      | US-24 ✅         |
+| NFR7.2   | Monthly AI spend cap (USD) & token rate  | ai-ml-service      | `MONTHLY_BUDGET_USD` / `TOKEN_COST_PER_TOKEN`     | `10.0` / `0.0000035` | US-24 ✅ |
 
 **Notes on AI limits (US-24):**
 - `AI_MAX_TOKENS_PER_REQUEST`: Canonical configuration for maximum generation tokens per request (default `4096`). `LLM_MAX_OUTPUT_TOKENS` is supported as a backwards-compatible alias. Both provider request bodies and admission reservation estimates use this unified value.

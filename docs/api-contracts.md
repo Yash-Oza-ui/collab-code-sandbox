@@ -1,7 +1,7 @@
 # Service Contracts (T-06)
 
-**Version:** v0 (draft, "expect changes")
-**Issue:** T-06 · #9
+**Version:** v2 (Implemented on `main`; v0/v1 history preserved below)
+**Issue:** T-06 · #9 (v0/v1), T-17 · #61 (v2), and Sprint 3–5 story extensions (V2.17–V2.24, US-29, US-56, US-59)
 **Branch:** `feature/T-06-service-contracts`
 **Author:** Yash Oza (Category D, PR1: sections 1 to 6)
 **PR2:** Femina Rathod (section 7, error shapes and examples) · **Next:** v1 (section 8, owner token)
@@ -2139,7 +2139,7 @@ Success returns `200 OK` and `{"room_id":"Zq8-Lw2Ef6Th0Yx4Rn7JbA","status":"clea
 
 | Version | Date | Change |
 |---|---|---|
-| US-56 contract proposal | 21 Nov 2026 | Proposed internal room-ended notification, idempotent acknowledgement, bounded retry and 4410 tombstone semantics. Pending confirmation by execution-service and ai-ml-service owners; no implementation included. |
+| US-56 contract | 21 Nov 2026 | Implemented on `main` (`RoomCleanupCoordinator`, `RoomEndedNotifier`, `RoomEndedController`). Open note: `ai-ml-service` `DELETE /v1/rooms/{room_id}/state` receives `X-Internal-Token` from `execution-service` but does not yet reject unauthenticated direct callers (`docs/decisions/us56-room-cleanup.md`). |
 | v0 (revised) | Oct 2026 | After review by the T-01 owner: client port note and client variable names (section 1), page route `/room/{room_id}` (3.2), secure-context note for the session id (3.3), awareness-frame echo and query-awareness frame (3.5, found by testing y-websocket 3.1.0), and clearer wording of the field-name rule. |
 | v0 | Oct 2026 | First draft: ports and health (adopted from T-08), conventions, sync connection and session id, run request and result, FR4.5 delivery, ordering rule. Error shapes and owner token reserved. |
 | v0 (PR2) | Oct 2026 | Section 7 added (Femina): error envelope from T-07, codes `QUEUE_FULL` (503), `UNSUPPORTED_LANGUAGE` (422), `INVALID_REQUEST` (422), `REQUEST_TOO_LARGE` (413) for `POST /v1/runs`, and `INVALID_MESSAGE` (400), `UNAUTHORIZED` (401) for the internal endpoint, each with a JSON example. No existing field renamed. |
@@ -2170,9 +2170,9 @@ retry_after_seconds null. This must not be confused with failed user code,
 which remains an HTTP 200 run result. Do not retry automatically.
 
 
-## US-59 — Proposed Host AI switch contract (FR35, T-17 decision 11)
+## US-59 — Host AI switch contract (FR35, T-17 decision 11)
 
-**Status: Proposed, pending confirmation by Digvijay (contract) and Femina (sync-service).**
+**Status: Implemented on `main` (`AiSwitchController`, `RunController`, `RoomPage.tsx`); formal contract sign-off by Digvijay (contract) and Femina (sync-service) preserved below.**
 The same room-owned `ai_enabled` boolean is used throughout. No separate client or analysis flag source exists.
 
 `PATCH /v1/rooms/{room_id}/ai-switch` requires `X-Session-Id` (joined UUID v4)

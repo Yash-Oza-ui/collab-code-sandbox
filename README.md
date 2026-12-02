@@ -2,94 +2,99 @@
 
 **IT-314 Software Engineering | Group 32**
 
-![Status](https://img.shields.io/badge/status-in%20development-yellow)
+![Status](https://img.shields.io/badge/status-implemented-brightgreen)
 ![Course](https://img.shields.io/badge/course-IT--314-blue)
 
-> Real-time collaborative code editor with CRDT-based live sync and Docker-sandboxed code execution, with AI-powered code review and ML-based anomaly detection.
+> Real-time collaborative code editor with CRDT-based live sync, two room modes (Pair & Open), Docker-sandboxed execution across five coursework languages, and consent-gated AI/ML code analysis.
 
 ---
 
 ## Overview
 
-A web-based collaborative code editor where multiple users can write code together in real time, see live cursors, and run code safely inside isolated Docker containers. Execution results are shared with everyone in the room, with stdout and stderr separate from the planned exit-code, memory, and time metrics.
+A web-based collaborative code editor where multiple users write code together in real time, see live cursors and presence, and run code safely inside isolated Docker containers. Execution results include stdout, stderr, exit code, wall-clock run time, and kernel peak memory metrics.
 
-An AI layer provides on-demand code review and short failure explanations. A separate ML model flags unusual execution behavior. Execution results arrive first; AI/ML follow-up messages never delay them. External AI features require user consent and remain optional.
+Rooms support two immutable modes chosen at creation:
+- **Pair mode** (`teach_interview` or `debug_together` presets): one shared file with Host-controlled edit access, edit requests, Observer mode, run-permission controls, Host transfer, removal/re-admit, Audit Log, and ZIP export.
+- **Open mode**: a multi-module workspace with per-module ownership, write-access grants, manual save versions, runnable/entry-file selection, saved-snapshot execution, private-by-default output with **Share to room**, and failing-module attribution.
 
-This README describes the project's intended design and current setup. Run instructions will be added as the service implementations land.
+An optional AI/ML layer (`ai-ml-service`) provides non-blocking empirical complexity estimation & verified optimization checks, slowdown regression detection with changed-line hashing, failing-input search & minimization (with **Save as Test Case**), and C/C++ ASan/UBSan crash explanations. Execution results always arrive first; paid AI calls follow a cheapest-method-first chain (cache -> deterministic rules -> optional local model -> paid LLM) gated by per-session user consent, the Host AI switch, hourly room limits, and a monthly spend cap.
 
----
-
-## Planned Features
-
-- 🔄 Real-time collaborative editing (Monaco Editor + Yjs CRDT)
-- 🖱️ Live cursors, selections, presence, and automatic reconnection
-- 🚪 Shareable rooms — instant join by default, with optional owner approval and read-only guests
-- ▶️ Sandboxed execution in temporary, isolated, resource-limited Docker containers
-- 📤 Shared output and execution metrics for everyone in the room
-- 🤖 On-demand, dismissible AI code review and short failure explanations, gated by consent
-- 🚨 Non-blocking ML anomaly warnings based on execution metrics
-- 🌐 Support for C++, Python, C, Java, and JavaScript, delivered in stages
+For step-by-step live walkthroughs, see [docs/demo-script.md](docs/demo-script.md).
 
 ---
 
-## Architecture (Planned)
+## Key Features
+
+- 🔄 Real-time collaborative editing (Monaco Editor + Yjs CRDT) with live cursors, presence, and automatic reconnection
+- 🤝 **Pair mode & Open mode** rooms with server-enforced edit permissions, Host controls, Audit Log, ZIP export, and optional GitHub OAuth / public repo import
+- ▶️ Sandboxed Docker execution across **C++, Python, C, Java, and JavaScript** (`--network none`, non-root UID 1001, read-only filesystem, resource & queue/budget limits)
+- 📊 Accurate run-stage timing and cgroup/rusage peak memory metrics, plus private-by-default Open-mode runs with **Share to room**
+- 🤖 Non-blocking AI/ML analyses: empirical Big-O complexity & verified fixes, Median/MAD slowdown detection & changed-line highlights, failing-input search & minimization, and C/C++ ASan/UBSan crash explanations
+- 🛡️ Privacy & cost controls: per-session user consent, Host AI switch, normalized code caching, relevant-code slicing, per-room hourly limits, and monthly USD spend cap
+
+---
+
+## Architecture
 
 ### High-Level User Journey
 
 ```mermaid
 flowchart TD
-    A["User creates or joins a room"] --> B["Shared Monaco editor + Yjs document"]
-    B --> C["Edits and presence synced via WebSocket"]
-    B --> D["Run: code + language + stdin"]
-    D --> E["Backend queues execution"]
-    E --> F["Temporary Docker container executes code"]
-    F --> G["Capture result and clean up container"]
-    G --> H["Show result to everyone in the room"]
-    H --> I["ML analysis / requested AI failure explanation"]
-    I --> J["Separate follow-up messages"]
-    B --> K["User requests AI code review with consent"]
-    K --> L["Dismissible review result"]
+    A["User creates Pair or Open room"] --> B["Shared Monaco editor + Yjs documents"]
+    B --> C["CRDT edits, awareness & control events via sync-service (:8081)"]
+    B --> D["Run request -> execution-service (:8082)"]
+    D --> E["Permission & snapshot lookup via sync-service"]
+    E --> F["Ephemeral Docker container executes code"]
+    F --> G["Capture result/metrics and clean up container"]
+    G --> H["Deliver run-result (room in Pair, runner in Open)"]
+    H --> I["Async AI/ML analysis via ai-ml-service (:8000)"]
+    I --> J["Separate analysis-result WebSocket follow-up (NFR9)"]
 ```
 
-### Current Repository Structure
+### Repository Structure & Services
 
-| Path | Purpose |
-|---|---|
-| `client/` | Frontend editor and room interface |
-| `sync-service/` | Spring Boot WebSocket relay for collaborative editing |
-| `execution-service/` | Spring Boot execution API and Docker runner |
-| `ai-ml-service/` | Separate Python AI/ML service |
-| `docs/` | Requirements, EPICs/sprints, stakeholder elicitation, backlog, and conflict log |
-| `.pre-commit-config.yaml` | Shared pre-commit hook configuration |
-| `.gitignore` | Files excluded from version control |
+| Path | Port | Purpose | Guide |
+|---|---|---|---|
+| `client/` | `3000` | React + TypeScript + Monaco + Yjs frontend | [client/README.md](client/README.md) |
+| `sync-service/` | `8081` | Spring Boot WebSocket relay, room/role/module/run-record state, GitHub OAuth/import | [sync-service/README.md](sync-service/README.md) |
+| `execution-service/` | `8082` | Spring Boot execution API, Docker sandbox runner, queue/budget gates, async analysis orchestrator | [execution-service/README.md](execution-service/README.md) |
+| `ai-ml-service/` | `8000` | Python FastAPI service for complexity, slowdown, failing-input, crash explanation, and usage counters | [ai-ml-service/README.md](ai-ml-service/README.md) |
+| `tests/integration/` | — | Docker Compose smoke & end-to-end integration test suite | [tests/integration/README.md](tests/integration/README.md) |
+| `tests/load/` | — | T-22 WebSocket edit-sync latency & GC benchmark harness | [tests/load/README.md](tests/load/README.md) |
+| `docs/` | — | Requirements v2, Backlog v2, API & AI/ML contracts, ADRs, host config, and [demo-script.md](docs/demo-script.md) | — |
+| `.pre-commit-config.yaml` | — | Shared gitleaks secret-scanning pre-commit hook | — |
 
-The service folders are scaffold locations; their presence does not mean the services are implemented.   Platform features (room and owner state, removed-user block list, GitHub login and import, history retention) live in `sync-service/`; AI consent and cost cap stay in `ai-ml-service/`. See [docs/decisions/platform-home.md](docs/decisions/platform-home.md).
-
-For Docker execution setup and local development instructions, see [execution-service/README.md](execution-service/README.md).
+Platform features (room and owner state, removed-user block list, modules, saved tests, audit log, run records, GitHub login/import) live in `sync-service/`; AI consent, caching, rate limits, and cost cap stay in `ai-ml-service/`. See [docs/decisions/platform-home.md](docs/decisions/platform-home.md) and [docs/decisions/two-room-modes.md](docs/decisions/two-room-modes.md).
 
 ---
 
 ## 📄 Project documents
 
-The version 2 requirement and backlog documents and their source documents. Version 1 files are kept unchanged beside them. Items marked **external** are intentionally not committed; their location is stated.
+The version 2 requirement and backlog documents and their source documents. Version 1 files are kept unchanged beside them.
 
 | Document | Where |
 |---|---|
+| Demo script (Pair, Open, AI/ML) | [docs/demo-script.md](docs/demo-script.md) |
 | Requirements v2 | [docs/IT314_Group32_Requirements_v2_Final.md](docs/IT314_Group32_Requirements_v2_Final.md) |
 | Backlog v2 | [docs/IT314_Group32_Backlog_v2_Final.md](docs/IT314_Group32_Backlog_v2_Final.md) |
 | Change request CHG-01 | [docs/CHG_01.md](docs/CHG_01.md) |
 | Elicitation round 2 | [docs/elicitation-round-2.md](docs/elicitation-round-2.md) |
 | Stakeholders & elicitation | [docs/IT314_Group32_Stakeholders_Elicitation.md](docs/IT314_Group32_Stakeholders_Elicitation.md) |
-| Service contracts | [docs/api-contracts.md](docs/api-contracts.md) · [docs/ai-ml-contract.md](docs/ai-ml-contract.md) |
-| AI/ML requirements v2 (`AI_ML_Requirements_v2.md`) | **External** — maintained by the AI/GenAI + ML team; the committed AI/ML material is [docs/ai-ml-contract.md](docs/ai-ml-contract.md) and [ai-ml-service/docs/](ai-ml-service/docs/). |
-| AI/ML service notes (`ai-ml-service.md`) | **External** — maintained by the AI/GenAI + ML team; see [ai-ml-service/README.md](ai-ml-service/README.md) and [ai-ml-service/docs/](ai-ml-service/docs/). |
+| Service & AI/ML contracts | [docs/api-contracts.md](docs/api-contracts.md) · [docs/ai-ml-contract.md](docs/ai-ml-contract.md) |
+| Host configuration (DR3) | [docs/host-config.md](docs/host-config.md) |
+| Browser support matrix | [docs/browser-support.md](docs/browser-support.md) |
+| AI/ML subsystem docs & evaluation | [ai-ml-service/docs/AI-ML-Service.md](ai-ml-service/docs/AI-ML-Service.md) · [ai-ml-service/docs/evaluation-report.md](ai-ml-service/docs/evaluation-report.md) |
 
 ### Decision records
 
 | Record | Status |
 |---|---|
 | [Where platform features live (T-05)](docs/decisions/platform-home.md) | Accepted |
-| [Two room modes (T-23)](docs/decisions/two-room-modes.md) | Proposed |
+| [Two room modes (T-23)](docs/decisions/two-room-modes.md) | Accepted |
+| [Execution history retention (US-30)](docs/decisions/history-retention.md) | Provisional (24h default) |
+| [Yjs GC for line attribution (T-21)](docs/decisions/t21-yjs-gc.md) | Proposed (`gc: true` kept) |
+| [Line authors in Open rooms (US-53)](docs/decisions/us53-line-authors.md) | Proposed (drop FR30) |
+| [Room data cleanup (US-56)](docs/decisions/us56-room-cleanup.md) | Implemented (notes open AI token hardening) |
 
 ---
 
@@ -97,23 +102,18 @@ The version 2 requirement and backlog documents and their source documents. Vers
 
 | Layer | Tech |
 |---|---|
-| Frontend | React, Monaco Editor, Yjs; client framework/build setup recorded in T-01 |
-| Real-time Sync | Java / Spring Boot, WebSockets |
-| Execution & Sandbox Service | Java / Spring Boot, self-managed Docker containers |
-| Platform / Data | Java / Spring Boot; inside `sync-service` (see `docs/decisions/platform-home.md`); database and queue not chosen yet |
-| AI/ML Service | Python, LLM API, scikit-learn |
+| Frontend | React 19, TypeScript, Vite, Monaco Editor, Yjs (`y-websocket`, `y-monaco`), Vitest |
+| Real-time Sync & Platform | Java 21 / Spring Boot 3, WebSockets, in-memory `RoomStore` & `RunRecordStore` |
+| Execution & Sandbox Service | Java 21 / Spring Boot 3, self-managed Docker containers (`collab-sandbox-*` images) |
+| AI/ML Service | Python 3.11+, FastAPI, NumPy, Google Gemini / OpenAI HTTP client, pytest |
 
-Endpoint paths, ports, and payloads are agreed in T-06 (service contracts) and T-07 (execution-to-AI/ML contract). Judge0 and Piston are references only, not the runtime.
+Endpoint paths, ports, and payloads follow [docs/api-contracts.md](docs/api-contracts.md) and [docs/ai-ml-contract.md](docs/ai-ml-contract.md). Judge0 and Piston are references only, not the runtime.
 
 ---
 
 ## Project Status
 
-🚧 **Sprint 1 / Initial Implementation** — project documentation and backlog are prepared, the repository structure is in place, and **22 Sprint 1 issues** have been created and assigned.
-
-Sprint 1 covers scaffolding, contracts, basic collaborative editing, room links/display names, Docker execution with shared output, owner identity, secret scanning, CI, and an integration-test skeleton. Minimal internal AI/ML prototypes are also planned; user-facing AI features follow after consent is implemented.
-
-**Sprint 1 target: 12 October 2026. Mid-evaluation: 13 October 2026.** Follow progress in [Issues](https://github.com/Yash-Oza-ui/collab-code-sandbox/issues) and the **IT-314 Sprint Board** Project.
+✅ **Core implementation complete across all four services** (`client`, `sync-service`, `execution-service`, `ai-ml-service`). Final documentation, live host benchmarking (`US-31`), and live cross-browser checks (`US-07`) are tracked in [Issues](https://github.com/Yash-Oza-ui/collab-code-sandbox/issues) and the **IT-314 Sprint Board**.
 
 ### Team Roles
 
@@ -126,14 +126,36 @@ Sprint 1 covers scaffolding, contracts, basic collaborative editing, room links/
 
 ---
 
-## Getting Started
+## Getting Started (Full Stack)
 
 ```bash
 git clone https://github.com/Yash-Oza-ui/collab-code-sandbox.git
 cd collab-code-sandbox
+cp .env.example .env   # set INTERNAL_API_TOKEN and optional LLM_API_KEY
 ```
 
-Service-specific setup instructions will be added as scaffolds merge. Follow the shared pre-commit setup before contributing; never commit API keys or real `.env` files.
+1. **Build the 5 sandbox runtime images** (from repo root):
+   ```bash
+   docker build -t collab-sandbox-cpp:0.1.0        execution-service/runtime-images/cpp
+   docker build -t collab-sandbox-python:0.2.0     execution-service/runtime-images/python
+   docker build -t collab-sandbox-c:0.1.0          execution-service/runtime-images/c
+   docker build -t collab-sandbox-java:0.1.0       execution-service/runtime-images/java
+   docker build -t collab-sandbox-javascript:0.1.0 execution-service/runtime-images/javascript
+   ```
+2. **Start the backend services** (`sync-service` `:8081`, `execution-service` `:8082`, `ai-ml-service` `:8000`):
+   ```bash
+   EXECUTION_SPRING_PROFILES= bash tests/integration/up.sh
+   bash tests/integration/smoke.sh
+   ```
+   *(Omitting `EXECUTION_SPRING_PROFILES=` keeps the `stub-permissions` profile active for legacy curl/integration scripts.)*
+3. **Start the frontend** (`http://localhost:3000`):
+   ```bash
+   npm --prefix client ci
+   npm --prefix client run dev
+   ```
+4. **Follow the live demo walkthrough:** [docs/demo-script.md](docs/demo-script.md).
+
+Never commit API keys or real `.env` files. Follow the shared pre-commit setup below before contributing.
 
 ### 🔐 Setup for teammates: secret scanning (do this once, before your first commit)
 
