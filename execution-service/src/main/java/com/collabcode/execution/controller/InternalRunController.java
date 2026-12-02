@@ -187,9 +187,17 @@ public class InternalRunController {
         }
 
         List<Map<String, Object>> completedRuns = new ArrayList<>();
+        boolean abortRemainingInputs = false;
         for (String input : inputs) {
             List<Double> runtimes = new ArrayList<>(repeats);
             String lastStdout = null;
+            int exitCode = 0;
+            String failureKind = null;
+            boolean timedOut = false;
+            boolean oomKilled = false;
+            boolean failed = false;
+            String failureReason = null;
+
             for (int r = 0; r < repeats; r++) {
                 RunSpec spec = new RunSpec(
                         language,
@@ -202,12 +210,48 @@ public class InternalRunController {
                 if (res.getStdout() != null) {
                     lastStdout = res.getStdout();
                 }
+                boolean repeatTimedOut = res.isTimedOut() || "timeout".equals(res.getFailureKind());
+                boolean repeatFailed = res.getExitCode() != 0
+                        || repeatTimedOut
+                        || res.isOomKilled()
+                        || res.getFailureKind() != null;
+                if (repeatFailed) {
+                    failed = true;
+                    if (exitCode == 0) {
+                        exitCode = res.getExitCode() != 0 ? res.getExitCode() : 1;
+                    }
+                    if (failureKind == null) {
+                        failureKind = res.getFailureKind() != null
+                                ? res.getFailureKind()
+                                : (repeatTimedOut ? "timeout" : "non_zero_exit");
+                    }
+                    timedOut = timedOut || repeatTimedOut;
+                    oomKilled = oomKilled || res.isOomKilled();
+                    if (failureReason == null) {
+                        failureReason = resolveMeasurementFailureReason(res, repeatTimedOut);
+                    }
+                    // Fail fast on compile or runtime failures so broken code does not waste repeated container launches.
+                    if (!repeatTimedOut) {
+                        abortRemainingInputs = true;
+                        break;
+                    }
+                }
             }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("input", input);
             entry.put("runtimes_ms", runtimes);
             entry.put("output", lastStdout != null ? lastStdout : "");
+            entry.put("exit_code", exitCode);
+            entry.put("failure_kind", failureKind);
+            entry.put("timed_out", timedOut);
+            entry.put("oom_killed", oomKilled);
+            entry.put("failed", failed);
+            entry.put("failure_reason", failureReason);
             completedRuns.add(entry);
+
+            if (abortRemainingInputs) {
+                break;
+            }
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
@@ -348,6 +392,23 @@ public class InternalRunController {
         body.put("purpose", "sanitizer");
         body.put("sanitizer_report", report);
         return body;
+    }
+
+    private static String resolveMeasurementFailureReason(ExecutionResult res, boolean timedOut) {
+        if (res.getMessage() != null && !res.getMessage().isBlank()) {
+            return res.getMessage();
+        }
+        if (res.isOomKilled()) {
+            return "Memory limit exceeded.";
+        }
+        if (timedOut) {
+            return "Time limit exceeded.";
+        }
+        if ("compile_error".equals(res.getFailureKind())) {
+            return "Compilation or syntax error reported.";
+        }
+        int code = res.getExitCode() != 0 ? res.getExitCode() : 1;
+        return "Program exited with a non-zero status (exit code " + code + ").";
     }
 
     private static List<String> validateInputs(String requestId, List<String> inputs) {
