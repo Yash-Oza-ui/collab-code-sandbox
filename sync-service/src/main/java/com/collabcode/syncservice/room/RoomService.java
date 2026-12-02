@@ -80,6 +80,12 @@ public class RoomService {
         if (existing != null) {
             return JoinOutcome.joined(existing);
         }
+        // Pair mode: nobody but the Host can enter while the Host is not in the room.
+        // A returning member (same session) was accepted above, so only new joiners wait.
+        if (room.getMode() == RoomMode.PAIR && !isOwner(room, ownerToken) && !hostIsPresent(room)) {
+            return JoinOutcome.refused("HOST_NOT_PRESENT");
+        }
+
         // FR42: uniqueness is case-insensitive, across different sessions only.
         // Check before approval: a taken name must not enter an approval queue.
         if (findByName(room, displayName) != null) {
@@ -324,6 +330,18 @@ public class RoomService {
     }
 
     // ----- helpers -----
+
+    /**
+     * Whether a Host is in the room. With the departure manager wired (the running
+     * service) this means a Host control socket is joined now; without it (plain unit
+     * tests) it falls back to a Host being on the roster.
+     */
+    private boolean hostIsPresent(Room room) {
+        if (hostDepartures != null) {
+            return hostDepartures.isHostPresent(room.getRoomId());
+        }
+        return room.getMembers().values().stream().anyMatch(m -> m.getRole() == Role.HOST);
+    }
 
     private boolean isOwner(Room room, String ownerToken) {
         return ownerToken != null && OwnerTokens.matches(ownerToken, room.getOwnerTokenHash());

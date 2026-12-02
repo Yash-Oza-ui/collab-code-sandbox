@@ -364,6 +364,8 @@ public class ControlHandler extends AbstractWebSocketHandler {
     humanMessage = "The Host has removed you from this room.";
 } else if ("ROOM_FULL".equals(reason)) {
     humanMessage = "This room is full. Please try again when a space is available.";
+} else if ("HOST_NOT_PRESENT".equals(reason)) {
+    humanMessage = "The Host has not joined this room yet. Ask the Host to open the room, then try again.";
 } else {
     humanMessage = "Join refused: " + reason;
 }

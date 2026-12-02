@@ -19,7 +19,9 @@ export interface RunOutputPanelProps {
 
 function formatRanAt(ranAt: string): string {
   const date = new Date(ranAt)
-  return Number.isNaN(date.getTime()) ? ranAt : date.toLocaleTimeString()
+  return Number.isNaN(date.getTime())
+    ? ranAt
+    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 }
 
 /**

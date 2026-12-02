@@ -55,6 +55,16 @@ public class HostDepartureManager {
         }
     }
 
+    /**
+     * True while the room has a Host whose control socket is joined right now.
+     * Used to keep participants out of a Pair room until the Host is there.
+     */
+    public synchronized boolean isHostPresent(String roomId) {
+        Room room = store.get(roomId);
+        if (room == null || room.isClosed()) return false;
+        return anyHostConnected(roomId, room);
+    }
+
     /** Successful Host join (including an owner-token reconnect) cancels the deadline. */
     public synchronized void hostReturned(String roomId, Member member) {
         if (member != null && member.getRole() == Role.HOST) pending.remove(roomId);
