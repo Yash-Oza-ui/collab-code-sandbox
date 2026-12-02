@@ -22,6 +22,31 @@
           "output": {
             "type": ["string", "null"],
             "description": "Standard output captured from the executed process for output equivalence verification (US-66, FR36.3)."
+          },
+          "exit_code": {
+            "type": "integer",
+            "description": "Process or compile exit code (0 when all repeats succeed; non-zero on compile or runtime failure)."
+          },
+          "failure_kind": {
+            "type": ["string", "null"],
+            "enum": ["compile_error", "non_zero_exit", "timeout", null],
+            "description": "Classified failure category (Decision 9); null when all repeats succeed."
+          },
+          "timed_out": {
+            "type": "boolean",
+            "description": "True if any repeat exceeded the wall-time limit (NFR4.1)."
+          },
+          "oom_killed": {
+            "type": "boolean",
+            "description": "True if any repeat was killed by the cgroup OOM killer (NFR4.2)."
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "True if any repeat failed compilation, crashed, or timed out."
+          },
+          "failure_reason": {
+            "type": ["string", "null"],
+            "description": "Short metadata-only failure summary (never contains source code or stderr)."
           }
         },
         "required": ["input", "runtimes_ms"],
