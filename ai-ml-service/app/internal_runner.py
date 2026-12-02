@@ -11,6 +11,7 @@ Includes:
 
 from abc import ABC, abstractmethod
 import logging
+import math
 import re
 from typing import Any, Optional
 import uuid
@@ -79,6 +80,12 @@ class MeasurementRunItem(BaseModel):
     input: str
     runtimes_ms: list[float]
     output: Optional[str] = None
+    exit_code: Optional[int] = None
+    failure_kind: Optional[str] = None
+    timed_out: bool = False
+    oom_killed: bool = False
+    failed: bool = False
+    failure_reason: Optional[str] = None
 
 
 class InternalMeasurementResult(BaseModel):
@@ -106,6 +113,165 @@ class InternalMeasurementResult(BaseModel):
         if self.refused or self.timed_out or self.incomplete or self.failed:
             return False
         return len(self.measurements) >= 3
+
+
+def resolve_measurement_failure_reason(
+    failure_kind: Optional[str] = None,
+    oom_killed: bool = False,
+    exit_code: Optional[int] = None,
+    failure_reason: Optional[str] = None,
+) -> str:
+    """Return a concise, metadata-only failure summary for a measurement run item."""
+    if failure_reason:
+        return failure_reason
+    if failure_kind == "compile_error":
+        return "Compilation or syntax error reported."
+    if oom_killed:
+        return "Memory limit exceeded."
+    if exit_code is not None and exit_code != 0:
+        return f"Program exited with a non-zero status (exit code {exit_code})."
+    return "Execution failed during measurement."
+
+
+def evaluate_run_item_status(
+    item: MeasurementRunItem,
+    time_limit_ms: float = 5000.0,
+) -> tuple[bool, bool, Optional[str]]:
+    """Classify a MeasurementRunItem into (is_timed_out, is_failed, failure_reason).
+
+    Explicit timeout metadata (timed_out or failure_kind == "timeout") takes precedence
+    over failure flags because execution-service sets exit_code=124 and failed=True on
+    timeouts; this preserves TIMEOUT classification rather than masking it as EXECUTION_FAILED.
+    """
+    runtimes_valid = all(math.isfinite(rt) and rt >= 0.0 for rt in item.runtimes_ms)
+    is_timed_out = (
+        bool(item.timed_out)
+        or item.failure_kind == "timeout"
+        or (runtimes_valid and any(rt >= time_limit_ms for rt in item.runtimes_ms))
+    )
+    is_failed = not is_timed_out and (
+        bool(item.failed)
+        or (item.exit_code is not None and item.exit_code != 0)
+        or (item.failure_kind is not None and item.failure_kind != "timeout")
+        or bool(item.oom_killed)
+    )
+    reason: Optional[str] = None
+    if is_failed:
+        reason = resolve_measurement_failure_reason(
+            failure_kind=item.failure_kind,
+            oom_killed=bool(item.oom_killed),
+            exit_code=item.exit_code,
+            failure_reason=item.failure_reason,
+        )
+    return is_timed_out, is_failed, reason
+
+
+def _build_measurement_result_from_runs(
+    request_id: str,
+    completed_runs_raw: list[dict[str, Any]],
+    inputs: list[str],
+    repeats: int,
+    default_output: Optional[str] = None,
+) -> InternalMeasurementResult:
+    """Parse raw completed_runs dictionaries into an InternalMeasurementResult.
+
+    Per-item classification gives timeout metadata precedence over exit_code/failed flags
+    (so exit_code=124, failed=True on a timeout stays timed_out=True, failed=False).
+    Across distinct items, both aggregate flags (`timed_out` and `failed`) are recorded
+    independently so callers can deterministically apply aggregate precedence
+    (EXECUTION_FAILED > TIMEOUT > INCOMPLETE_MEASUREMENTS).
+    """
+    completed_run_items: list[MeasurementRunItem] = []
+    measurements: list[MeasurementItem] = []
+    timed_out = False
+    first_timed_out_size: Optional[int] = None
+    incomplete = False
+    incomplete_reason: Optional[str] = None
+    failed = False
+    failure_reason: Optional[str] = None
+
+    returned_inputs: set[str] = set()
+    for item in completed_runs_raw:
+        inp_str = str(item.get("input", ""))
+        returned_inputs.add(inp_str)
+        runtimes = [float(r) for r in item.get("runtimes_ms", [])]
+
+        if "output" in item:
+            item_out = item["output"]
+            if item_out is None and "stdout" in item:
+                item_out = item["stdout"]
+        elif "stdout" in item:
+            item_out = item["stdout"]
+        else:
+            item_out = default_output
+
+        raw_item = MeasurementRunItem(
+            input=inp_str,
+            runtimes_ms=runtimes,
+            output=item_out,
+            exit_code=item.get("exit_code"),
+            failure_kind=item.get("failure_kind"),
+            timed_out=bool(item.get("timed_out")),
+            oom_killed=bool(item.get("oom_killed")),
+            failed=bool(item.get("failed")),
+            failure_reason=item.get("failure_reason"),
+        )
+        item_timed_out, item_failed, item_failure_reason = evaluate_run_item_status(raw_item)
+
+        if item_timed_out:
+            timed_out = True
+        if item_failed:
+            failed = True
+            if failure_reason is None:
+                failure_reason = item_failure_reason
+
+        completed_run_items.append(
+            MeasurementRunItem(
+                input=inp_str,
+                runtimes_ms=runtimes,
+                output=item_out,
+                exit_code=raw_item.exit_code,
+                failure_kind=raw_item.failure_kind,
+                timed_out=item_timed_out,
+                oom_killed=raw_item.oom_killed,
+                failed=item_failed,
+                failure_reason=item_failure_reason if item_failed else raw_item.failure_reason,
+            )
+        )
+
+        # Check if any non-failing input has fewer repeats than requested
+        if not item_failed and not item_timed_out and len(runtimes) < repeats:
+            incomplete = True
+            incomplete_reason = f"Incomplete repeats for input size '{inp_str}': expected {repeats}, received {len(runtimes)}."
+
+        try:
+            size = int(inp_str)
+            measurements.append(MeasurementItem(input_size=size, runtimes_ms=runtimes))
+            if item_timed_out and first_timed_out_size is None:
+                first_timed_out_size = size
+        except ValueError:
+            pass
+
+    # Check if any requested inputs were completely missing (unless aborted on failure/timeout)
+    missing_inputs = [inp for inp in inputs if inp not in returned_inputs]
+    if missing_inputs and not timed_out and not failed:
+        incomplete = True
+        incomplete_reason = f"Missing measurement results for input size(s): {', '.join(missing_inputs)}."
+
+    return InternalMeasurementResult(
+        request_id=request_id,
+        purpose="measurement",
+        completed_runs=completed_run_items,
+        measurements=measurements,
+        timed_out=timed_out,
+        timed_out_size=first_timed_out_size,
+        incomplete=incomplete,
+        incomplete_reason=incomplete_reason,
+        failed=failed,
+        failure_reason=failure_reason,
+        total_runs_completed=sum(len(item.runtimes_ms) for item in completed_run_items),
+        total_runs_requested=len(inputs) * repeats,
+    )
 
 
 class MeasurementRunner(ABC):
@@ -241,37 +407,20 @@ class StubMeasurementRunner(MeasurementRunner):
             )
 
         # 3. Predefined runs if provided
+        if predefined_runs is not None:
+            return _build_measurement_result_from_runs(
+                request_id=request_id,
+                completed_runs_raw=predefined_runs,
+                inputs=inputs,
+                repeats=repeats,
+                default_output=output_val,
+            )
+
+        # 4. Synthetic Generation Based on growth_type
         completed_run_items: list[MeasurementRunItem] = []
         measurements: list[MeasurementItem] = []
         timed_out = False
         first_timed_out_size: Optional[int] = None
-
-        if predefined_runs is not None:
-            for item in predefined_runs:
-                inp_str = str(item["input"])
-                runtimes = [float(x) for x in item["runtimes_ms"]]
-                item_out = item.get("output", output_val)
-                completed_run_items.append(MeasurementRunItem(input=inp_str, runtimes_ms=runtimes, output=item_out))
-                try:
-                    size = int(inp_str)
-                    measurements.append(MeasurementItem(input_size=size, runtimes_ms=runtimes))
-                    if any(t >= 5000.0 for t in runtimes) and first_timed_out_size is None:
-                        timed_out = True
-                        first_timed_out_size = size
-                except ValueError:
-                    pass
-            return InternalMeasurementResult(
-                request_id=request_id,
-                purpose="measurement",
-                completed_runs=completed_run_items,
-                measurements=measurements,
-                timed_out=timed_out,
-                timed_out_size=first_timed_out_size,
-                total_runs_completed=len(completed_run_items) * repeats,
-                total_runs_requested=runs_requested,
-            )
-
-        # 4. Synthetic Generation Based on growth_type
         # Default n=100 as base
         for inp_str in inputs:
             try:
@@ -435,54 +584,12 @@ class HttpInternalRunClient(MeasurementRunner):
 
         data = resp.json()
         completed_runs_raw = data.get("completed_runs", [])
-        completed_run_items: list[MeasurementRunItem] = []
-        measurements: list[MeasurementItem] = []
-        timed_out = False
-        first_timed_out_size: Optional[int] = None
-        incomplete = False
-        incomplete_reason: Optional[str] = None
-
-        returned_inputs: set[str] = set()
-        for item in completed_runs_raw:
-            inp_str = str(item.get("input", ""))
-            returned_inputs.add(inp_str)
-            runtimes = [float(r) for r in item.get("runtimes_ms", [])]
-            item_out = item.get("output")
-            if item_out is None:
-                item_out = item.get("stdout")
-            completed_run_items.append(MeasurementRunItem(input=inp_str, runtimes_ms=runtimes, output=item_out))
-
-            # Check if any input has fewer repeats than requested
-            if len(runtimes) < repeats:
-                incomplete = True
-                incomplete_reason = f"Incomplete repeats for input size '{inp_str}': expected {repeats}, received {len(runtimes)}."
-
-            try:
-                size = int(inp_str)
-                measurements.append(MeasurementItem(input_size=size, runtimes_ms=runtimes))
-                if any(t >= 5000.0 for t in runtimes) and first_timed_out_size is None:
-                    timed_out = True
-                    first_timed_out_size = size
-            except ValueError:
-                pass
-
-        # Check if any requested inputs were completely missing
-        missing_inputs = [inp for inp in inputs if inp not in returned_inputs]
-        if missing_inputs and not timed_out:
-            incomplete = True
-            incomplete_reason = f"Missing measurement results for input size(s): {', '.join(missing_inputs)}."
-
-        return InternalMeasurementResult(
+        return _build_measurement_result_from_runs(
             request_id=request_id,
-            purpose="measurement",
-            completed_runs=completed_run_items,
-            measurements=measurements,
-            timed_out=timed_out,
-            timed_out_size=first_timed_out_size,
-            incomplete=incomplete,
-            incomplete_reason=incomplete_reason,
-            total_runs_completed=len(completed_run_items) * repeats,
-            total_runs_requested=len(inputs) * repeats,
+            completed_runs_raw=completed_runs_raw,
+            inputs=inputs,
+            repeats=repeats,
+            default_output=None,
         )
 
 

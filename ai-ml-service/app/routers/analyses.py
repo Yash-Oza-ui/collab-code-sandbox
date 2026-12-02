@@ -33,7 +33,9 @@ from app.counters import (
 from app.internal_runner import (
     ExecutionServiceUnavailableError,
     InternalMeasurementResult,
+    MeasurementRunItem,
     RunBudgetExceededError,
+    evaluate_run_item_status,
     get_measurement_runner,
 )
 from app.limiter import get_room_rate_limiter
@@ -196,6 +198,77 @@ def estimate_complexity_from_measurements(
 # ============================================================================
 
 
+def _inspect_completed_runs(
+    completed_runs: list[MeasurementRunItem],
+) -> tuple[bool, Optional[str], bool, Optional[int]]:
+    """Inspect MeasurementRunItems for item-level failure or timeout metadata."""
+    failed = False
+    failure_reason: Optional[str] = None
+    timed_out = False
+    timed_out_size: Optional[int] = None
+
+    for item in completed_runs:
+        item_timed_out, item_failed, item_reason = evaluate_run_item_status(item)
+        if item_failed and not failed:
+            failed = True
+            failure_reason = item_reason
+        if item_timed_out:
+            timed_out = True
+            if timed_out_size is None:
+                try:
+                    timed_out_size = int(item.input)
+                except ValueError:
+                    pass
+    return failed, failure_reason, timed_out, timed_out_size
+
+
+def _measurement_result_to_orig_error(
+    meas_res: InternalMeasurementResult,
+    meas_inputs: list[str],
+) -> Optional[FixVerificationResult]:
+    """Map any refusal, execution failure, timeout, or incomplete run to FixVerificationResult.
+
+    Aggregate precedence across completed_runs items is deterministic regardless of item order:
+    RUN_BUDGET_EXCEEDED > EXECUTION_FAILED > TIMEOUT > INCOMPLETE_MEASUREMENTS.
+    """
+    if meas_res.refused and meas_res.refusal_code == "RUN_BUDGET_EXCEEDED":
+        budget_reason = meas_res.refusal_reason or "aggregate_time_budget"
+        return FixVerificationResult(
+            verified=False,
+            reason=f"Verification could not be performed: repeated-run execution budget exceeded ({budget_reason}).",
+            error_code="RUN_BUDGET_EXCEEDED",
+        )
+
+    item_failed, item_fail_reason, item_timed_out, item_timeout_size = _inspect_completed_runs(
+        meas_res.completed_runs
+    )
+    if meas_res.failed or item_failed:
+        fail_msg = (meas_res.failure_reason or item_fail_reason or "Execution failure").rstrip(".")
+        return FixVerificationResult(
+            verified=False,
+            reason=f"Original code failed to compile or crashed: {fail_msg}.",
+            error_code="EXECUTION_FAILED",
+        )
+    if meas_res.timed_out or item_timed_out:
+        timeout_sz = (
+            meas_res.timed_out_size
+            if meas_res.timed_out_size is not None
+            else (item_timeout_size if item_timeout_size is not None else (meas_inputs[-1] if meas_inputs else 400))
+        )
+        return FixVerificationResult(
+            verified=False,
+            reason=f"Original code execution timed out at input size {timeout_sz} (5000 ms limit reached).",
+            error_code="TIMEOUT",
+        )
+    if meas_res.incomplete:
+        return FixVerificationResult(
+            verified=False,
+            reason=f"Original code verification incomplete: {meas_res.incomplete_reason or 'Incomplete measurement runs'}.",
+            error_code="INCOMPLETE_MEASUREMENTS",
+        )
+    return None
+
+
 @router.post("/analyses/complexity", response_model=ComplexityResponse)
 async def analyze_complexity(payload: ComplexityRequest, request: Request) -> ComplexityResponse:
     """Analyze time complexity using rules-first static analysis and central method chain (US-17, US-65..US-67, US-77, FR12.3, FR40.3)."""
@@ -207,6 +280,9 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
     # 1. Obtain measurements: either provided in payload or run via measurement runner (US-64, US-65)
     budget_refusal_reason: Optional[str] = None
     incomplete_reason: Optional[str] = None
+    execution_failure_reason: Optional[str] = None
+    timed_out = False
+    timed_out_size: Optional[int] = None
     measurements = payload.measurements
     orig_completed_runs = []
     step1_meas_res: Optional[InternalMeasurementResult] = None
@@ -257,7 +333,17 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
                     },
                     headers={"Retry-After": str(meas_res.retry_after_seconds or 30)},
                 )
-            if meas_res.incomplete:
+            item_failed, item_fail_reason, item_timed_out, item_timeout_size = _inspect_completed_runs(
+                meas_res.completed_runs
+            )
+            if meas_res.failed or item_failed:
+                execution_failure_reason = meas_res.failure_reason or item_fail_reason or "Execution failure"
+            elif meas_res.timed_out or item_timed_out:
+                timed_out = True
+                timed_out_size = (
+                    meas_res.timed_out_size if meas_res.timed_out_size is not None else item_timeout_size
+                )
+            elif meas_res.incomplete:
                 incomplete_reason = meas_res.incomplete_reason
 
             step1_meas_res = meas_res
@@ -296,6 +382,9 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         r2_threshold=getattr(settings, "COMPLEXITY_R2_POOR_FIT_THRESHOLD", 0.85),
         budget_refusal_reason=budget_refusal_reason,
         incomplete_reason=incomplete_reason,
+        failure_reason=execution_failure_reason,
+        timed_out=timed_out,
+        timed_out_size=timed_out_size,
     )
 
     # 2. Rules-First Static Analysis via Central Method Chain (US-77, US-67, FR40.3)
@@ -339,25 +428,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
 
         orig_error: Optional[FixVerificationResult] = None
         if step1_meas_res is not None:
-            if step1_meas_res.failed:
-                orig_error = FixVerificationResult(
-                    verified=False,
-                    reason=f"Original code failed to compile or crashed: {step1_meas_res.failure_reason or 'Execution failure'}.",
-                    error_code="EXECUTION_FAILED",
-                )
-            elif step1_meas_res.timed_out:
-                timeout_sz = step1_meas_res.timed_out_size or (meas_inputs[-1] if meas_inputs else 400)
-                orig_error = FixVerificationResult(
-                    verified=False,
-                    reason=f"Original code execution timed out at input size {timeout_sz} (5000 ms limit reached).",
-                    error_code="TIMEOUT",
-                )
-            elif step1_meas_res.incomplete:
-                orig_error = FixVerificationResult(
-                    verified=False,
-                    reason=f"Original code verification incomplete: {step1_meas_res.incomplete_reason or 'Incomplete measurement runs'}.",
-                    error_code="INCOMPLETE_MEASUREMENTS",
-                )
+            orig_error = _measurement_result_to_orig_error(step1_meas_res, meas_inputs)
         elif not orig_completed_runs:
             # If measurements were provided in payload instead of executing original code,
             # run original code via runner so comparable outputs and baseline runtimes are captured.
@@ -372,33 +443,8 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
                     inputs=meas_inputs,
                     repeats=repeats,
                 )
-                if orig_meas_res.refused and orig_meas_res.refusal_code == "RUN_BUDGET_EXCEEDED":
-                    budget_reason = orig_meas_res.refusal_reason or "aggregate_time_budget"
-                    orig_error = FixVerificationResult(
-                        verified=False,
-                        reason=f"Verification could not be performed: repeated-run execution budget exceeded ({budget_reason}).",
-                        error_code="RUN_BUDGET_EXCEEDED",
-                    )
-                elif orig_meas_res.failed:
-                    orig_error = FixVerificationResult(
-                        verified=False,
-                        reason=f"Original code failed to compile or crashed: {orig_meas_res.failure_reason or 'Execution failure'}.",
-                        error_code="EXECUTION_FAILED",
-                    )
-                elif orig_meas_res.timed_out:
-                    timeout_sz = orig_meas_res.timed_out_size or (meas_inputs[-1] if meas_inputs else 400)
-                    orig_error = FixVerificationResult(
-                        verified=False,
-                        reason=f"Original code execution timed out at input size {timeout_sz} (5000 ms limit reached).",
-                        error_code="TIMEOUT",
-                    )
-                elif orig_meas_res.incomplete:
-                    orig_error = FixVerificationResult(
-                        verified=False,
-                        reason=f"Original code verification incomplete: {orig_meas_res.incomplete_reason or 'Incomplete measurement runs'}.",
-                        error_code="INCOMPLETE_MEASUREMENTS",
-                    )
-                else:
+                orig_error = _measurement_result_to_orig_error(orig_meas_res, meas_inputs)
+                if orig_error is None:
                     orig_completed_runs = orig_meas_res.completed_runs
                     measurements = orig_meas_res.measurements
             except ExecutionServiceUnavailableError as esu:

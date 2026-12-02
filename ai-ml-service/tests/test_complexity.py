@@ -665,3 +665,254 @@ async def test_http_runner_handles_422_as_incomplete():
         assert "could not process measurement" in result.incomplete_reason.lower()
         assert result.can_estimate is False
 
+
+def test_compile_timeout_with_zero_runtime_returns_no_estimate(client, monkeypatch):
+    """Issue 1: Compile-stage timeout (timed_out=True, failure_kind='timeout', runtime 0.0) refuses Big-O."""
+    import json
+    import httpx
+    from app.internal_runner import HttpInternalRunClient
+
+    # Unit check on fit_complexity_curve with preserved 0.0 measurement data
+    unit_res = fit_complexity_curve(
+        measurements=[MeasurementItem(input_size=100, runtimes_ms=[0.0])],
+        timed_out=True,
+        timed_out_size=100,
+    )
+    assert unit_res.can_estimate is False
+    assert unit_res.estimated_complexity == "no estimate"
+    assert unit_res.growth_rate is None
+    assert unit_res.timeout_at_size == 100
+    assert "timed out" in unit_res.message.lower()
+    assert "100" in unit_res.message
+
+    runner = HttpInternalRunClient(base_url="http://fake-exec:8082", token="test-token")
+    set_measurement_runner(runner)
+
+    def handler(request: httpx.Request):
+        req_body = json.loads(request.content.decode())
+        return httpx.Response(
+            200,
+            json={
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 124,
+                        "failure_kind": "timeout",
+                        "timed_out": True,
+                        "oom_killed": False,
+                        "failed": True,
+                        "failure_reason": "Time limit exceeded",
+                    }
+                ],
+            },
+        )
+
+    orig_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", lambda **kwargs: orig_async_client(transport=transport))
+        # Verify HttpInternalRunClient preserves raw 0.0 measurement without rewriting to 5000.0
+        meas = asyncio.run(
+            runner.run_measurement(
+                request_id="compile-timeout-raw",
+                room_id="room-compile-to",
+                language="cpp",
+                code="template<int N> struct X { enum { v = X<N-1>::v }; };",
+                inputs=["100", "200", "400"],
+                repeats=3,
+            )
+        )
+        assert meas.timed_out is True
+        assert meas.timed_out_size == 100
+        assert meas.failed is False
+        assert meas.measurements[0].runtimes_ms == [0.0]
+
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "compile-timeout-api-01",
+                "room_id": "room-compile-to",
+                "analysis_id": "an-compile-to",
+                "request_type": "complexity",
+                "language": "cpp",
+                "consent": False,
+                "ai_enabled": False,
+                "code": "template<int N> struct X { enum { v = X<N-1>::v }; };",
+                "suggested_patch": "int main() { return 0; }",
+            },
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["estimated_complexity"] == "no estimate"
+    assert body["growth_rate"] is None
+    assert body["timeout_at_size"] == 100
+    assert "timed out" in body["message"].lower()
+    assert body["ai_step"]["verified"] is False
+    assert "timed out" in body["ai_step"]["verification_reason"].lower()
+
+
+@pytest.mark.anyio
+async def test_stub_runner_predefined_runs_preserves_failure_and_timeout_metadata():
+    """Issue 3: StubMeasurementRunner predefined_runs preserves compile failure and timeout metadata."""
+    compile_runner = StubMeasurementRunner(
+        predefined_runs=[
+            {
+                "input": "100",
+                "runtimes_ms": [0.0],
+                "output": "",
+                "exit_code": 1,
+                "failure_kind": "compile_error",
+                "timed_out": False,
+                "oom_killed": False,
+                "failed": True,
+                "failure_reason": "Compilation failed.",
+            }
+        ]
+    )
+    compile_res = await compile_runner.run_measurement(
+        request_id="stub-compile-01",
+        room_id="room-stub",
+        language="cpp",
+        code="int main( {",
+        inputs=["100", "200", "400"],
+        repeats=3,
+    )
+    assert compile_res.failed is True
+    assert compile_res.timed_out is False
+    assert compile_res.incomplete is False
+    assert compile_res.can_estimate is False
+    assert compile_res.failure_reason == "Compilation failed."
+    assert compile_res.total_runs_completed == 1
+    assert compile_res.completed_runs[0].exit_code == 1
+    assert compile_res.completed_runs[0].failure_kind == "compile_error"
+    assert compile_res.completed_runs[0].failed is True
+
+    timeout_runner = StubMeasurementRunner(
+        predefined_runs=[
+            {
+                "input": "100",
+                "runtimes_ms": [0.0],
+                "output": "",
+                "exit_code": 124,
+                "failure_kind": "timeout",
+                "timed_out": True,
+                "oom_killed": False,
+                "failed": True,
+                "failure_reason": "Time limit exceeded.",
+            }
+        ]
+    )
+    timeout_res = await timeout_runner.run_measurement(
+        request_id="stub-timeout-01",
+        room_id="room-stub",
+        language="cpp",
+        code="template<int N> struct X {};",
+        inputs=["100", "200", "400"],
+        repeats=3,
+    )
+    assert timeout_res.timed_out is True
+    assert timeout_res.timed_out_size == 100
+    assert timeout_res.failed is False
+    assert timeout_res.incomplete is False
+    assert timeout_res.can_estimate is False
+    assert timeout_res.measurements[0].runtimes_ms == [0.0]
+    assert timeout_res.completed_runs[0].timed_out is True
+    assert timeout_res.completed_runs[0].failure_kind == "timeout"
+    assert timeout_res.completed_runs[0].failed is False
+
+
+def test_mixed_timeout_and_failure_across_inputs_prioritizes_execution_failure(client, monkeypatch):
+    """Mixed outcomes: size 100 timeout + size 200 crash/compile failure -> execution failure wins deterministically."""
+    import json
+    import httpx
+    from app.internal_runner import HttpInternalRunClient
+
+    runner = HttpInternalRunClient(base_url="http://fake-exec:8082", token="test-token")
+    set_measurement_runner(runner)
+
+    def mixed_handler(request: httpx.Request):
+        req_body = json.loads(request.content.decode())
+        return httpx.Response(
+            200,
+            json={
+                "request_id": req_body["request_id"],
+                "purpose": "measurement",
+                "completed_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 124,
+                        "failure_kind": "timeout",
+                        "timed_out": True,
+                        "oom_killed": False,
+                        "failed": True,
+                        "failure_reason": "Time limit exceeded.",
+                    },
+                    {
+                        "input": "200",
+                        "runtimes_ms": [12.0],
+                        "output": "",
+                        "exit_code": 2,
+                        "failure_kind": "non_zero_exit",
+                        "timed_out": False,
+                        "oom_killed": False,
+                        "failed": True,
+                        "failure_reason": "Program exited with a non-zero status (exit code 2).",
+                    },
+                ],
+            },
+        )
+
+    orig_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(mixed_handler)
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", lambda **kwargs: orig_async_client(transport=transport))
+        meas = asyncio.run(
+            runner.run_measurement(
+                request_id="mixed-timeout-fail-raw",
+                room_id="room-mixed",
+                language="python",
+                code="orig",
+                inputs=["100", "200", "400"],
+                repeats=3,
+            )
+        )
+        # Same-item timeout metadata preserves timed_out=True, failed=False on item 100,
+        # while aggregate result captures both timed_out=True and failed=True from item 200.
+        assert meas.completed_runs[0].timed_out is True
+        assert meas.completed_runs[0].failed is False
+        assert meas.completed_runs[1].timed_out is False
+        assert meas.completed_runs[1].failed is True
+        assert meas.timed_out is True
+        assert meas.failed is True
+        assert "exit code 2" in (meas.failure_reason or "").lower()
+
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "mixed-timeout-fail-api-01",
+                "room_id": "room-mixed",
+                "analysis_id": "an-mixed-01",
+                "request_type": "complexity",
+                "language": "python",
+                "consent": False,
+                "ai_enabled": False,
+                "code": "orig",
+                "suggested_patch": "patch",
+            },
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["estimated_complexity"] == "no estimate"
+    assert "code execution failed" in body["message"].lower()
+    assert body["ai_step"]["verified"] is False
+    assert "failed to compile or crashed" in body["ai_step"]["verification_reason"].lower()
+    assert "exit code 2" in body["ai_step"]["verification_reason"].lower()
+

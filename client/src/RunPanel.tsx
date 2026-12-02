@@ -1,32 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import {
-  ALL_LANGUAGE_OPTIONS,
-  DEFAULT_RUN_TIMEOUT_MS,
-  DR1_LANGUAGES,
-  executeRun,
-  type RunResult,
-  type SupportedLanguage,
-} from './runCode'
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { DEFAULT_RUN_TIMEOUT_MS, executeRun, type RunResult, type SupportedLanguage } from './runCode';
 
 export interface RunPanelProps {
-  roomId: string
-  getCode: () => string
-  onRunStart?: () => void
-  onRunComplete?: (result: RunResult) => void
-  onLanguageChange?: (language: SupportedLanguage) => void
-  disabled?: boolean
-  disabledReason?: string
-  initialLanguage?: SupportedLanguage
-  initialStdin?: string
-  executionApiUrl?: string
-  fetchFn?: typeof fetch
-  timeoutMs?: number
-  className?: string
-  children?: ReactNode
+  roomId: string;
+  getCode: () => string;
+  onRunStart?: () => void;
+  onRunComplete?: (result: RunResult) => void;
+  onLanguageChange?: (language: SupportedLanguage) => void;
+  disabled?: boolean;
+  disabledReason?: string;
+  initialLanguage?: SupportedLanguage;
+  initialStdin?: string;
+  executionApiUrl?: string;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  className?: string;
+  children?: ReactNode;
 }
 
-export default function RunPanel({
+const LANGUAGES: Array<{ value: string; label: string; disabled?: boolean }> = [
+  { value: 'python', label: 'Python' },
+  { value: 'cpp', label: 'C++' },
+  { value: 'c', label: 'C' },
+  { value: 'java', label: 'Java' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'rust', label: 'Rust (not available yet)', disabled: true },
+];
+
+export function RunPanel({
   roomId,
   getCode,
   onRunStart,
@@ -42,242 +43,207 @@ export default function RunPanel({
   className = '',
   children,
 }: RunPanelProps) {
-  const [selectedLanguage, setSelectedLanguage] = useState<SupportedLanguage>(initialLanguage)
-  const [stdin, setStdin] = useState<string>(initialStdin)
-  const [showStdin, setShowStdin] = useState<boolean>(Boolean(initialStdin))
-  const [isRunning, setIsRunning] = useState<boolean>(false)
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
-  const [statusType, setStatusType] = useState<'idle' | 'running' | 'success' | 'error'>('idle')
-  const [lastResult, setLastResult] = useState<RunResult | null>(null)
+  const [tab, setTab] = useState<'output' | 'input'>('output');
+  const [collapsed, setCollapsed] = useState(false);
+  const [language, setLanguage] = useState<SupportedLanguage>(initialLanguage);
+  const [stdin, setStdin] = useState(initialStdin);
+  const [running, setRunning] = useState(false);
+  const [lastResult, setLastResult] = useState<RunResult | null>(null);
+  const runningRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const isRunningRef = useRef<boolean>(false)
-  const abortControllerRef = useRef<AbortController | null>(null)
-
-  // Abort any in-flight execution request when the component unmounts
   useEffect(() => {
     return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort()
-        abortControllerRef.current = null
-      }
-      isRunningRef.current = false
-    }
-  }, [])
+      abortRef.current?.abort();
+    };
+  }, []);
 
-  function handleLanguageChange(newLang: string) {
-    const isSupported = DR1_LANGUAGES.some((l) => l.id === newLang)
-    if (!isSupported) {
-      setStatusMessage(`Language "${newLang}" is not available yet.`)
-      setStatusType('error')
-      return
-    }
+  const handleRun = async () => {
+    if (disabled || runningRef.current) return;
 
-    const lang = newLang as SupportedLanguage
-    setSelectedLanguage(lang)
-    setStatusMessage(null)
-    setStatusType('idle')
-    onLanguageChange?.(lang)
-  }
+    setCollapsed(false);
+    setTab('output');
 
-  async function handleRun() {
-    // Prevent duplicate submissions synchronously while an execution request is active
-    if (isRunningRef.current || isRunning || disabled) return
-
-    isRunningRef.current = true
-    setIsRunning(true)
-    setStatusType('running')
-    setStatusMessage('Running code...')
-    onRunStart?.()
-
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
+    runningRef.current = true;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setRunning(true);
+    setTab('output');
+    onRunStart?.();
     try {
-      const code = getCode()
       const result = await executeRun({
         roomId,
-        code,
-        language: selectedLanguage,
+        code: getCode(),
+        language,
         stdin,
         executionApiUrl,
         fetchFn,
         timeoutMs,
         signal: controller.signal,
-      })
-
-      setLastResult(result)
-
-      if (result.ok) {
-        setStatusType('success')
-        const executionTime =
-          typeof result.data.execution_time_ms === 'number' && !Number.isNaN(result.data.execution_time_ms)
-            ? result.data.execution_time_ms.toFixed(1)
-            : '0.0'
-
-        if (result.data.exit_code === 0) {
-          setStatusMessage(`Execution completed in ${executionTime} ms.`)
-        } else {
-          setStatusMessage(`Process exited with code ${result.data.exit_code}.`)
-        }
-      } else {
-        setStatusType('error')
-        setStatusMessage(result.error)
-      }
-
-      onRunComplete?.(result)
-    } catch (err) {
-      const errorMsg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Execution service is unavailable. Please check that the execution service is running.'
-      const errorResult: RunResult = { ok: false, error: errorMsg, code: 'SERVICE_UNAVAILABLE' }
-      setStatusType('error')
-      setStatusMessage(errorMsg)
-      setLastResult(errorResult)
-      onRunComplete?.(errorResult)
+      });
+      setLastResult(result);
+      onRunComplete?.(result);
     } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null
-      }
-      isRunningRef.current = false
-      setIsRunning(false)
+      runningRef.current = false;
+      setRunning(false);
     }
-  }
+  };
 
-  const runButtonTitle = disabled
-    ? disabledReason || 'Run is currently disabled'
-    : isRunning
-      ? 'Execution in progress...'
-      : 'Execute code in sandbox'
-
+  const statusText = lastResult
+    ? !lastResult.ok
+      ? lastResult.error || 'Execution failed'
+      : lastResult.data.exit_code !== 0
+        ? `Process exited with code ${lastResult.data.exit_code}`
+        : null
+    : null;
   return (
-    <div className={`run-panel ${className}`} data-testid="run-panel">
-      <div className="run-panel-toolbar" data-testid="run-panel-toolbar">
-        <div className="run-panel-controls-left">
-          <label htmlFor="language-select" className="run-panel-label">
-            Language:
-          </label>
-          <select
-            id="language-select"
-            className="language-select"
-            data-testid="language-select"
-            aria-label="Programming language"
-            value={selectedLanguage}
-            disabled={isRunning}
-            onChange={(e) => handleLanguageChange(e.target.value)}
-          >
-            <optgroup label="Supported (DR1)">
-              {DR1_LANGUAGES.map((lang) => (
-                <option key={lang.id} value={lang.id}>
-                  {lang.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Future Languages">
-              {ALL_LANGUAGE_OPTIONS.filter((l) => !l.available).map((lang) => (
-                <option key={lang.id} value={lang.id} disabled>
-                  {lang.label} (not available yet)
-                </option>
-              ))}
-            </optgroup>
-          </select>
-
+    <section
+      className={`run-panel ${className} ${collapsed ? 'is-collapsed' : ''}`.trim()}
+      data-testid="run-panel"
+      aria-label="Run controls"
+    >
+      {/* Compact toolbar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          minHeight: 40,
+        }}
+      >
+        <div className="seg" role="tablist" aria-label="Console view" style={{ flex: 1 }}>
           <button
             type="button"
-            className={`run-button ${isRunning ? 'running' : ''}`}
-            data-testid="run-button"
-            onClick={handleRun}
-            disabled={isRunning || disabled}
-            title={runButtonTitle}
-            aria-busy={isRunning}
+            role="tab"
+            aria-pressed={tab === 'output'}
+            onClick={() => {
+              setTab('output');
+              setCollapsed(false);
+            }}
           >
-            {isRunning ? (
-              <>
-                <span className="run-spinner" aria-hidden="true" />
-                <span>Running...</span>
-              </>
-            ) : (
-              <>
-                <span aria-hidden="true">▶</span>
-                <span>Run</span>
-              </>
-            )}
+            Output
           </button>
 
           <button
             type="button"
-            className={`stdin-toggle-button ${showStdin ? 'active' : ''}`}
+            role="tab"
             data-testid="stdin-toggle-button"
-            onClick={() => setShowStdin((prev) => !prev)}
-            disabled={isRunning}
-            aria-expanded={showStdin}
-            aria-controls="stdin-section"
-            title="Toggle standard input (stdin)"
+            aria-pressed={tab === 'input'}
+            onClick={() => {
+              setTab('input');
+              setCollapsed(false);
+            }}
           >
-            <span>Input (stdin)</span>
-            <span aria-hidden="true">{showStdin ? ' ▲' : ' ▼'}</span>
+            Input
           </button>
         </div>
 
-        {statusMessage && (
-          <div
-            className={`run-status-banner status-${statusType}`}
-            data-testid="run-status-banner"
-            role={statusType === 'error' ? 'alert' : 'status'}
-          >
-            {statusType === 'error' && <span aria-hidden="true">⚠️ </span>}
-            {statusType === 'success' && <span aria-hidden="true">✓ </span>}
-            <span>{statusMessage}</span>
-          </div>
-        )}
+        <select
+          data-testid="language-select"
+          aria-label="Run language"
+          value={language}
+          disabled={running}
+          onChange={(e) => {
+            const next = e.target.value as SupportedLanguage;
+            setLanguage(next);
+            onLanguageChange?.(next);
+          }}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.value} value={l.value} disabled={l.disabled}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          className="run-btn"
+          data-testid="run-button"
+          onClick={handleRun}
+          disabled={disabled || running}
+          title={disabled ? disabledReason : undefined}
+        >
+          {running ? 'Running...' : '▶ Run'}
+        </button>
       </div>
 
-      {showStdin && (
-        <div id="stdin-section" className="run-stdin-container" data-testid="run-stdin-container">
-          <label htmlFor="stdin-input" className="stdin-label">
-            Program standard input (stdin):
-          </label>
-          <textarea
-            id="stdin-input"
-            className="stdin-textarea"
-            data-testid="stdin-textarea"
-            placeholder="Type standard input passed to your program..."
-            rows={3}
-            value={stdin}
-            onChange={(e) => setStdin(e.target.value)}
-            disabled={isRunning}
-          />
+      {/* Console content */}
+      {!collapsed && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            marginTop: 10,
+          }}
+        >
+          {tab === 'input' ? (
+            <>
+              <textarea
+                id="run-stdin-input"
+                data-testid="stdin-textarea"
+                className="field mono"
+                style={{ height: 120, padding: 12, resize: 'vertical' }}
+                value={stdin}
+                onChange={(e) => setStdin(e.target.value)}
+                placeholder="Type standard input passed to your program..."
+              />
+            </>
+          ) : (
+            <>
+              {statusText && (
+                <div
+                  className="run-output-notice analysis-fallback-notice"
+                  data-testid="run-status-banner"
+                  role="alert"
+                >
+                  {statusText}
+                </div>
+              )}
+
+              {children ? (
+                children
+              ) : lastResult?.ok ? (
+                <>
+                  {lastResult.data.stdout && (
+                    <pre className="output-text" data-testid="run-stdout">
+                      {lastResult.data.stdout}
+                    </pre>
+                  )}
+
+                  {lastResult.data.stderr && (
+                    <pre
+                      className="output-text"
+                      data-testid="run-stderr"
+                      style={{ color: 'var(--danger)' }}
+                    >
+                      {lastResult.data.stderr}
+                    </pre>
+                  )}
+                </>
+              ) : (
+                <p
+                  className="run-output-empty"
+                  style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}
+                >
+                  Press Run. Everyone in the room sees the result here.
+                </p>
+              )}
+            </>
+          )}
         </div>
       )}
 
-      {/* Reserved container for Het's output panel (feature/T-11-run-panel-output) */}
-      <div className="run-output-slot" data-testid="run-output-slot">
-        {children ? (
-          children
-        ) : lastResult && lastResult.ok ? (
-          <div className="run-output-preview" data-testid="run-output-preview">
-            {lastResult.data.stdout && (
-              <div className="output-section stdout-section">
-                <div className="output-section-header">stdout:</div>
-                <pre className="output-text stdout-text" data-testid="run-stdout">
-                  {lastResult.data.stdout}
-                </pre>
-              </div>
-            )}
-            {lastResult.data.stderr && (
-              <div className="output-section stderr-section">
-                <div className="output-section-header">stderr:</div>
-                <pre className="output-text stderr-text" data-testid="run-stderr">
-                  {lastResult.data.stderr}
-                </pre>
-              </div>
-            )}
-            {!lastResult.data.stdout && !lastResult.data.stderr && (
-              <div className="output-empty">(No output generated)</div>
-            )}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
+      {disabled && disabledReason && (
+        <p className="run-panel-label" role="status" style={{ margin: 0 }}>
+          {disabledReason}
+        </p>
+      )}
+    </section>
+  );
+
 }
+
+export default RunPanel;
