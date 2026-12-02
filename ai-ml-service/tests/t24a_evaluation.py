@@ -26,7 +26,7 @@ from uuid import NAMESPACE_URL, uuid5
 PROG_CONSTANT = """import sys
 n = int(sys.stdin.read().strip() or "100")
 s = 0
-for i in range(6000000):
+for i in range(13000000):
     s += (i & 3)
 print(s)
 """
@@ -130,19 +130,15 @@ time.sleep(0.16)
 print(f"res:{n}")
 """
 
-PROG_FIX_NOISE_ORIG = """import sys
+PROG_FIX_NOISE_ORIG = """import sys, time
 n = int(sys.stdin.read().strip() or "100")
-s = 0
-for i in range(6000000):
-    s += (i & 3)
+time.sleep(1.500)
 print(f"res:{n}")
 """
 
-PROG_FIX_NOISE_MARGIN = """import sys
+PROG_FIX_NOISE_MARGIN = """import sys, time
 n = int(sys.stdin.read().strip() or "100")
-s = 0
-for i in range(5940000):
-    s += (i & 3)
+time.sleep(1.490)
 print(f"res:{n}")
 """
 
@@ -541,6 +537,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_PRINT,
             PROG_FIX_FAST_PRINT,
             100,
+            3,
             True,
             "verified=True, speedup > 5.0%",
             lambda ai: (
@@ -558,6 +555,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_PRINT,
             PROG_FIX_SLOWER_PRINT,
             100,
+            3,
             False,
             "verified=False, speedup=None, slower reason",
             lambda ai: (
@@ -568,10 +566,11 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
         ),
         (
             "t1_fix_not_verified_noise_margin",
-            "6M ops orig vs 5.94M ops fix (~1.0% nominal speedup, inside 5.0% noise margin)",
+            "1.50s orig vs 1.49s fix (repeats=2, ~0.7% nominal speedup, < 5.0% margin even across 50ms poll)",
             PROG_FIX_NOISE_ORIG,
             PROG_FIX_NOISE_MARGIN,
             100,
+            2,
             False,
             "verified=False, speedup=None, within 5.0% noise margin (or jitter-slower)",
             lambda ai: (
@@ -589,6 +588,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_PRINT,
             PROG_FIX_COMPILE_ERROR,
             100,
+            3,
             False,
             "verified=False with compile/execution failure reason",
             lambda ai: (
@@ -602,6 +602,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_SILENT,
             PROG_FIX_COMPILE_ERROR,
             100,
+            3,
             False,
             "verified=False (non-compiling fix never verified)",
             lambda ai: ai.get("verified") is False,
@@ -612,6 +613,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_PRINT,
             PROG_FIX_WRONG_OUTPUT,
             100,
+            3,
             False,
             "verified=False, reason='Output mismatch on input ...'",
             lambda ai: (
@@ -626,6 +628,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             PROG_FIX_ORIG_SLOW_PRINT,
             PROG_FIX_FAST_PRINT,
             100,
+            3,
             True,
             "ai_step.error_code=AI_DISABLED, suggested_fix=None, verified=True",
             lambda ai: (
@@ -638,7 +641,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
     ]
 
     out: dict[str, Callable[[], dict[str, Any]]] = {}
-    for cid, desc, orig, patch, base_n, _exp_v, exp_str, check_fn in specs:
+    for cid, desc, orig, patch, base_n, repeats, _exp_v, exp_str, check_fn in specs:
         consent_flag = cid == "t1_fix_ai_disabled_no_ai_call"
         def make_fn(
             _cid=cid,
@@ -646,6 +649,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
             _orig=orig,
             _patch=patch,
             _base_n=base_n,
+            _repeats=repeats,
             _consent=consent_flag,
             _exp_str=exp_str,
             _check_fn=check_fn,
@@ -656,6 +660,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
                     _cid,
                     _orig,
                     base_input_size=_base_n,
+                    repeats=_repeats,
                     suggested_patch=_patch,
                     consent=_consent,
                     ai_enabled=False,
@@ -905,7 +910,7 @@ def build_docker_cases(base_url: str, exec_url: str, token: str, sha: str) -> di
         ("t1_growth_linear", "O(n)", ("O(n)",), PROG_LINEAR, 100, 3, False, True, 5000),
         ("t1_growth_nlogn", "O(n log n)", ("O(n log n)",), PROG_NLOGN, 4, 3, False, True, 200),
         ("t1_growth_nlogn_base100", "O(n log n) @ n=100", ("O(n)", "O(n log n)"), PROG_NLOGN_BASE100, 100, 3, False, True, 2000),
-        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 100, 3, False, True, 2000),
+        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 115, 3, False, True, 2000),
         ("t1_growth_cubic", "O(n^3)", ("O(n^3)",), PROG_CUBIC, 50, 2, False, True, 500),
     ]
     for cid, tcls, ecls, code, bn, rep, lnr, chk, mchk in growth_specs:
