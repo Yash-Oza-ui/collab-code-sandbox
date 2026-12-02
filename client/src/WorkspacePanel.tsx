@@ -29,6 +29,9 @@ export interface WorkspacePanelProps {
   isCreating?: boolean
   roster?: Array<{ member_id: string; display_name: string; role: string }>
   myMemberId?: string | null
+  sidebarMode?: boolean
+  hidePendingPanel?: boolean
+  memberColorMap?: Record<string, string>
 }
 
 export default function WorkspacePanel({
@@ -57,9 +60,13 @@ export default function WorkspacePanel({
   myMemberId,
   onSaveModule,
   savingModuleId,
+  sidebarMode = false,
+  hidePendingPanel = false,
+  memberColorMap,
 }: WorkspacePanelProps) {
   const [newModuleName, setNewModuleName] = useState('')
   const [requestModuleName, setRequestModuleName] = useState('')
+  const [isAddOpen, setIsAddOpen] = useState(false)
   const [selectedOwners, setSelectedOwners] = useState<Record<string, string>>({})
   const [expandedWriters, setExpandedWriters] = useState<Record<string, boolean>>({})
   const [ownerAction, setOwnerAction] = useState<{
@@ -80,6 +87,7 @@ export default function WorkspacePanel({
     if (!trimmed || !onCreateModule || isCreating) return
     void Promise.resolve(onCreateModule(trimmed)).then(() => {
       setNewModuleName('')
+      setIsAddOpen(false)
     })
   }
 
@@ -93,6 +101,7 @@ export default function WorkspacePanel({
     if (!trimmed || !handler || isCreating) return
     void Promise.resolve(handler(trimmed)).then(() => {
       setRequestModuleName('')
+      setIsAddOpen(false)
     })
   }
 
@@ -109,11 +118,12 @@ export default function WorkspacePanel({
 
   return (
     <section
-      className="room-workspace-panel"
+      className={`room-workspace-panel${sidebarMode ? ' open-modules-sidebar' : ''}`}
       aria-label="Workspace modules"
       data-testid="workspace-panel"
       data-room-id={roomId}
     >
+      {sidebarMode && <strong className="open-modules-heading">Modules</strong>}
       <div className="workspace-header">
         <h3 data-testid="workspace-title">Workspace ({modules.length})</h3>
         {language && (
@@ -151,7 +161,7 @@ export default function WorkspacePanel({
               <li
                 key={m.module_id}
                 data-testid={`module-${m.module_id}`}
-                className={`workspace-module-item ${isActive ? 'active' : ''}`}
+                className={`workspace-module-item ${isActive ? 'active' : ''}${sidebarMode && hidePendingPanel && isHost && m.pending ? ' cc-visually-hidden' : ''}`}
               >
                 <div className="module-item-header">
                   <button
@@ -161,7 +171,16 @@ export default function WorkspacePanel({
                     onClick={() => onSelectModule(m.module_id)}
                     aria-current={isActive ? 'true' : undefined}
                   >
-                    <span className="module-name">{m.name}</span>
+                    {sidebarMode && (
+                      <span
+                        className="av sm"
+                        style={{ background: memberColorMap?.[m.owner_member_id] || '#2f5fe0' }}
+                        aria-hidden="true"
+                      >
+                        {(ownerName || '?')[0].toUpperCase()}
+                      </span>
+                    )}
+                    <span className="module-name mono">{m.name}</span>
                     {m.dirty && (
                       <span
                         className="module-dirty-dot"
@@ -169,7 +188,7 @@ export default function WorkspacePanel({
                         aria-label="Unsaved changes"
                         title="Unsaved changes"
                       >
-                        ●
+                        {sidebarMode ? '' : '●'}
                       </span>
                     )}
                     <span
@@ -183,7 +202,7 @@ export default function WorkspacePanel({
                         className="module-badge entry-badge"
                         data-testid={`entry-badge-${m.module_id}`}
                       >
-                        entry
+                        {sidebarMode ? 'Entry' : 'entry'}
                       </span>
                     )}
                     {m.pending && (
@@ -553,7 +572,7 @@ export default function WorkspacePanel({
       )}
 
       {/* Host Pending Requests Panel (US-40) */}
-      {isHost && (
+      {isHost && !hidePendingPanel && (
         <section
           className="workspace-pending-panel"
           data-testid="pending-requests-panel"
@@ -640,58 +659,74 @@ export default function WorkspacePanel({
 
       {/* Host Direct Creation Form */}
       {isHost && onCreateModule && (
-        <form
-          className="workspace-create-form"
-          data-testid="create-module-form"
-          onSubmit={handleCreateSubmit}
-        >
-          <input
-            type="text"
-            name="moduleName"
-            data-testid="new-module-name-input"
-            className="workspace-module-input"
-            placeholder={`e.g. main.${defaultExt}`}
-            value={newModuleName}
-            onChange={(e) => setNewModuleName(e.target.value)}
-            disabled={isCreating}
-          />
-          <button
-            type="submit"
-            data-testid="create-module-button"
-            className="workspace-create-button"
-            disabled={isCreating}
+        <>
+          {sidebarMode && (
+            <button type="button" className="btn quiet open-add-toggle" data-testid="toggle-new-module-button" onClick={() => setIsAddOpen((v) => !v)}>
+              {isAddOpen ? 'Cancel' : '+ New module'}
+            </button>
+          )}
+          <form
+            className={`workspace-create-form${sidebarMode && !isAddOpen ? ' is-collapsed' : ''}`}
+            data-testid="create-module-form"
+            onSubmit={handleCreateSubmit}
           >
-            {isCreating ? 'Creating...' : 'New Module'}
-          </button>
-        </form>
+            <input
+              type="text"
+              name="moduleName"
+              aria-label="New module name"
+              data-testid="new-module-name-input"
+              className="workspace-module-input open-field mono"
+              placeholder={sidebarMode ? `helpers.${defaultExt}` : `e.g. main.${defaultExt}`}
+              value={newModuleName}
+              onChange={(e) => setNewModuleName(e.target.value)}
+              disabled={isCreating}
+            />
+            <button
+              type="submit"
+              data-testid="create-module-button"
+              className="workspace-create-button btn open-add-submit"
+              disabled={isCreating}
+            >
+              {isCreating ? 'Creating...' : sidebarMode ? 'Add' : 'New Module'}
+            </button>
+          </form>
+        </>
       )}
 
       {/* Participant Request Form (US-40) */}
       {!isHost && !isObserver && (onRequestModule || onCreateModule) && (
-        <form
-          className="workspace-request-form"
-          data-testid="request-module-form"
-          onSubmit={handleRequestSubmit}
-        >
-          <input
-            type="text"
-            name="moduleName"
-            data-testid="request-module-input"
-            className="workspace-module-input"
-            placeholder={`e.g. solver.${defaultExt}`}
-            value={requestModuleName}
-            onChange={(e) => setRequestModuleName(e.target.value)}
-            disabled={isCreating}
-          />
-          <button
-            type="submit"
-            data-testid="request-module-button"
-            className="workspace-request-button"
-            disabled={isCreating}
+        <>
+          {sidebarMode && (
+            <button type="button" className="btn quiet open-add-toggle" data-testid="toggle-request-module-button" onClick={() => setIsAddOpen((v) => !v)}>
+              {isAddOpen ? 'Cancel' : '+ Request a module'}
+            </button>
+          )}
+          <form
+            className={`workspace-request-form${sidebarMode && !isAddOpen ? ' is-collapsed' : ''}`}
+            data-testid="request-module-form"
+            onSubmit={handleRequestSubmit}
           >
-            {isCreating ? 'Requesting...' : 'Request Module'}
-          </button>
-        </form>
+            <input
+              type="text"
+              name="moduleName"
+              aria-label="Request module name"
+              data-testid="request-module-input"
+              className="workspace-module-input open-field mono"
+              placeholder={sidebarMode ? `helpers.${defaultExt}` : `e.g. solver.${defaultExt}`}
+              value={requestModuleName}
+              onChange={(e) => setRequestModuleName(e.target.value)}
+              disabled={isCreating}
+            />
+            <button
+              type="submit"
+              data-testid="request-module-button"
+              className="workspace-request-button btn open-add-submit"
+              disabled={isCreating}
+            >
+              {isCreating ? 'Requesting...' : sidebarMode ? 'Send request' : 'Request Module'}
+            </button>
+          </form>
+        </>
       )}
 
       {/* Observer notice */}

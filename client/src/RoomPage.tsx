@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type { editor as MonacoEditor } from 'monaco-editor'
 import type { Awareness } from 'y-protocols/awareness'
@@ -6,6 +6,9 @@ import * as Y from 'yjs'
 import Editor from '@monaco-editor/react'
 import { MonacoBinding } from 'y-monaco'
 import PairRoomShell from './PairRoomShell'
+import OpenModuleDrawer from './OpenModuleDrawer'
+import InsightsView from './InsightsView'
+import RoomStatusCard, { type RoomEdgeKind } from './RoomStatusCard'
 import DisplayNamePrompt from './DisplayNamePrompt'
 import RunPanel from './RunPanel'
 import RunOutputPanel from './RunOutputPanel'
@@ -78,8 +81,8 @@ import {
 } from './auditLogApi'
 import { getRoomIdFromPath } from './roomId'
 import { useRoomDoc } from './roomDoc'
-import { getEntryFileName, parseRunResultFrame, runNotAllowedMessage, shareRun } from './runCode'
-import type { RunResponseData, SupportedLanguage } from './runCode'
+import { executeRun, getEntryFileName, parseRunResultFrame, runNotAllowedMessage, shareRun } from './runCode'
+import type { RunResponseData, SavedSource, SupportedLanguage } from './runCode'
 import {
   createZipBlob,
   triggerZipDownload,
@@ -175,6 +178,11 @@ const REMOVED_MESSAGE = 'The Host has removed you from this room.'
 const LINK_REGENERATED_MESSAGE =
   'The Host changed the room link. Ask the Host for the new link to rejoin.'
 
+function formatLanguageLabel(lang?: string): string {
+  const labels: Record<string, string> = { cpp: 'C++', javascript: 'JavaScript', java: 'Java', c: 'C', python: 'Python' }
+  return labels[(lang || 'python').toLowerCase()] ?? 'Python'
+}
+
 // Reads the room id from the URL (T-06 section 3.2: /room/{room_id}).
 // Manages the Y.Doc lifecycle inside effect setup/cleanup (T-01).
 // Manages the Yjs Awareness lifecycle and user presence colour assignment (US-05 / FR14).
@@ -195,9 +203,23 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const [displayName, setDisplayName] = useState<string | null>(null)
   const [userColor, setUserColor] = useState<string | null>(null)
   const [joinStatus, setJoinStatus] = useState<RoomJoinStatus>('prompt')
+  const [edgeKind, setEdgeKind] = useState<RoomEdgeKind | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
   const [serverError, setServerError] = useState<string | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
+  const [uiTheme, setUiTheme] = useState<'light' | 'dark'>(() =>
+    typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+  )
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const sync = () =>
+      setUiTheme(document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark')
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [])
   const [pendingName, setPendingName] = useState<string | null>(null)
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLanguage>('python')
   const [runOutput, setRunOutput] = useState<RunResponseData | null>(null)
@@ -622,6 +644,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   const targetDoc = getModuleDoc(entry.module_id)
                   bindEditorToDoc(targetDoc)
                   conn.switchDoc?.(entry.module_id, targetDoc)
+                  setDocError(null)
                 }
               }
             })
@@ -710,6 +733,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               }
             })
             if (!activeModuleIdRef.current && !msg.pending) {
+              setDocError(null)
               setActiveModuleId(msg.module_id)
               activeModuleIdRef.current = msg.module_id
               const targetDoc = getModuleDoc(msg.module_id)
@@ -783,14 +807,20 @@ export default function RoomPage(props: RoomPageProps = {}) {
           if (msg.reason === 'USER_BLOCKED') {
             // V2.18: the exact wording, and no retry (the socket layer already stopped).
             message = REMOVED_MESSAGE
+            setEdgeKind('removed')
           } else if (!message) {
             if (msg.reason === 'NAME_TAKEN') {
               message = `The display name "${pendingNameRef.current ?? ''}" is already taken in this room. Please choose another name.`
+              setEdgeKind(null)
             } else if (msg.reason === 'ROOM_FULL') {
               message = 'This room has reached maximum capacity.'
+              setEdgeKind('full')
             } else {
               message = `Join refused: ${msg.reason}`
+              setEdgeKind(null)
             }
+          } else {
+            setEdgeKind(msg.reason === 'ROOM_FULL' ? 'full' : null)
           }
           setServerError(message)
           setReconnecting(false)
@@ -802,6 +832,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
         },
         onJoinTimeout: () => {
           if (joinStatusRef.current === 'joining') {
+            setEdgeKind(null)
             setServerError('Join request timed out. The server did not respond. Please try again.')
             setJoinStatus('error')
             joinStatusRef.current = 'error'
@@ -809,6 +840,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
         },
         onError: () => {
           if (joinStatusRef.current !== 'joined' && joinStatusRef.current !== 'refused') {
+            setEdgeKind(joinStatusRef.current === 'prompt' ? 'connection' : null)
             setServerError('Failed to connect to the room server. Please check your network connection.')
             setJoinStatus('error')
             joinStatusRef.current = 'error'
@@ -819,6 +851,15 @@ export default function RoomPage(props: RoomPageProps = {}) {
             // None of these can ever succeed on a retry (V2.18); the socket layer has stopped.
             if (event.code === CLOSE_LINK_REGENERATED && regeneratingRef.current) return
             setReconnecting(false)
+            setEdgeKind(
+              event.code === CLOSE_REMOVED
+                ? 'removed'
+                : event.code === CLOSE_UNKNOWN_ROOM
+                  ? 'not_found'
+                  : event.code === CLOSE_LINK_REGENERATED
+                    ? 'link_changed'
+                    : 'closed',
+            )
             setServerError(
               event.code === CLOSE_REMOVED
                 ? REMOVED_MESSAGE
@@ -844,13 +885,18 @@ export default function RoomPage(props: RoomPageProps = {}) {
             let msg = 'Connection closed before joining the room.'
             if (event.code === 4404) {
               msg = 'Room not found (4404). Please verify the room link.'
+              setEdgeKind('not_found')
             } else if (event.code === 4410) {
               msg = 'This room has been closed.'
+              setEdgeKind('closed')
+            } else {
+              setEdgeKind(null)
             }
             setServerError(msg)
             setJoinStatus('error')
             joinStatusRef.current = 'error'
           } else if (joinStatusRef.current === 'prompt') {
+            setEdgeKind('connection')
             setServerError('Unable to connect to the room server. Please check your connection.')
             setJoinStatus('error')
             joinStatusRef.current = 'error'
@@ -861,7 +907,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
         },
         onDocClose: (event) => {
           if (event.code === 4405) {
-            setDocError('Document sync error (4405): unknown document or unregistered module.')
+            if (event.reason === 'No registered module document found for Open room') {
+              setDocError(null)
+            } else {
+              setDocError('Document sync error (4405): unknown document or unregistered module.')
+            }
           } else if (event.code === 4406) {
             setDocError('Document sync error (4406): document socket opened before room join.')
           } else if (event.code !== 1000) {
@@ -952,7 +1002,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
         delete (window as unknown as { awareness?: Awareness }).awareness
       }
     }
-  }, [roomId, isInvalidRoomId, docRef, externalAwarenessRef, propDocId, moduleDocs, resolveDocId, wsOptions, showRunResult, applyRole, resumeNameKey, updateActivePresence])
+  }, [roomId, isInvalidRoomId, docRef, externalAwarenessRef, propDocId, moduleDocs, resolveDocId, wsOptions, showRunResult, applyRole, resumeNameKey, updateActivePresence, retryNonce])
 
   // Keep presence updated in awareness whenever displayName and userColor are set or change
   useEffect(() => {
@@ -970,6 +1020,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
     if (joinStatus === 'joining') return
     setPendingName(name)
     pendingNameRef.current = name
+    setEdgeKind(null)
     setServerError(null)
     setDocError(null)
     setJoinStatus('joining')
@@ -1314,6 +1365,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
   const handleSelectModule = useCallback(
     (moduleId: string) => {
+      setDocError(null)
       setActiveModuleId(moduleId)
       activeModuleIdRef.current = moduleId
       const targetDoc = getModuleDoc(moduleId)
@@ -1357,6 +1409,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           return [...prev, res.data]
         })
         if (!activeModuleIdRef.current && !res.data.pending) {
+          setDocError(null)
           setActiveModuleId(res.data.module_id)
           activeModuleIdRef.current = res.data.module_id
           const targetDoc = getModuleDoc(res.data.module_id)
@@ -1755,6 +1808,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
     ok: boolean
     time: string
     detail: string
+    ms?: number
   }>>([])
   const [githubSession, setGithubSession] = useState<GitHubSessionState>({
     authenticated: false,
@@ -1942,38 +1996,108 @@ export default function RoomPage(props: RoomPageProps = {}) {
     getModuleDoc,
   ])
 
+  const [openRunning, setOpenRunning] = useState(false)
+  const [insightsOpen, setInsightsOpen] = useState(false)
+  const [openRunMenuOpen, setOpenRunMenuOpen] = useState(false)
+  const [openStdin, setOpenStdin] = useState('')
+  const [openUntickedIds, setOpenUntickedIds] = useState<Record<string, boolean>>({})
+  const [openRunError, setOpenRunError] = useState<string | null>(null)
+  const [pendingApproveOwners, setPendingApproveOwners] = useState<Record<string, string>>({})
+  const openRunMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!openRunMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (openRunMenuRef.current && !openRunMenuRef.current.contains(e.target as Node)) setOpenRunMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenRunMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [openRunMenuOpen])
+
+  const memberColorMap = useMemo(() => {
+    const map: Record<string, string> = {}
+    roster.forEach((m, idx) => {
+      map[m.member_id] = activePresence.find((p) => p.member.member_id === m.member_id)?.color ?? USER_COLORS[idx % USER_COLORS.length]
+    })
+    return map
+  }, [activePresence, roster])
+
+  const entryWorkspaceModule = approvedWorkspaceModules.find((m) => m.is_entry)
+  const nonEntryWorkspaceModules = approvedWorkspaceModules.filter((m) => !m.is_entry)
+  const pendingWorkspaceModules = workspaceModules.filter((m) => m.pending)
+
+  const handleOpenModeRun = useCallback(
+    async (target: 'entry' | 'module') => {
+      if (!roomId || runDisabled || openRunning) return
+      let savedSource: SavedSource
+      if (target === 'entry') {
+        if (!entryWorkspaceModule) { setOpenRunError('Set an entry file first.'); setOpenRunMenuOpen(false); return }
+        savedSource = {
+          kind: 'saved',
+          target: 'entry',
+          module_ids: [entryWorkspaceModule.module_id, ...nonEntryWorkspaceModules.filter((m) => !openUntickedIds[m.module_id]).map((m) => m.module_id)],
+        }
+      } else {
+        if (!activeModule || activeModule.pending) { setOpenRunError('Select a module first.'); setOpenRunMenuOpen(false); return }
+        savedSource = { kind: 'saved', target: 'module', module_id: activeModule.module_id }
+      }
+
+      setOpenRunMenuOpen(false)
+      setOpenRunError(null)
+      setOpenRunning(true)
+      try {
+        const result = await executeRun({
+          roomId,
+          savedSource,
+          language: (workspaceLanguage ?? currentLanguage ?? 'python') as SupportedLanguage,
+          stdin: openStdin,
+          sessionId: sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId(),
+          executionApiUrl: wsOptions?.executionApiUrl,
+          fetchFn: wsOptions?.fetchFn,
+        })
+        const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        if (result.ok) {
+          showRunResult(result.data)
+          const passed = !result.data.timed_out && !result.data.oom_killed && result.data.exit_code === 0
+          setRunHistory((prev) => [{
+            id: result.data.request_id, who: displayName || 'You', ok: passed, time,
+            detail: passed ? (result.data.stdout?.trim() || 'Passed (exit 0)') : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
+            ms: Math.round(result.data.execution_time_ms),
+          }, ...prev])
+        } else {
+          setOpenRunError(result.error || 'Execution failed')
+          setRunHistory((prev) => [{ id: String(Date.now()), who: displayName || 'You', ok: false, time, detail: result.error || 'Execution failed' }, ...prev])
+        }
+      } finally {
+        setOpenRunning(false)
+      }
+    },
+    [activeModule, currentLanguage, displayName, entryWorkspaceModule, nonEntryWorkspaceModules, openRunning, openStdin, openUntickedIds, roomId, runDisabled, showRunResult, workspaceLanguage, wsOptions?.executionApiUrl, wsOptions?.fetchFn, wsOptions?.sessionId],
+  )
+
   if (isInvalidRoomId) {
-    return (
-      <div className="room-page">
-        <header className="room-header">
-          {roomId ? `Room: ${roomId}` : 'No room id in the URL (expected /room/{room_id})'}
-        </header>
-        <div className="room-editor" style={{ position: 'relative' }}>
-          <div
-            role="alert"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              zIndex: 10,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: '#ffffff',
-              padding: '24px',
-              textAlign: 'center',
-            }}
-          >
-            <div>
-              <h2>Invalid room link</h2>
-              <p>Please check the room URL and try again.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
+    return <RoomStatusCard kind="invalid_link" onHome={() => navigate('/')} />
   }
 
   if (joinStatus !== 'joined') {
+    if (edgeKind) {
+      return (
+        <RoomStatusCard
+          kind={edgeKind}
+          message={serverError}
+          onHome={() => navigate('/')}
+          onRetry={() => {
+            setEdgeKind(null)
+            setServerError(null)
+            setJoinStatus('prompt')
+            joinStatusRef.current = 'prompt'
+            setRetryNonce((n) => n + 1)
+          }}
+        />
+      )
+    }
     return (
       <DisplayNamePrompt
         onSubmit={handleDisplayNameAccepted}
@@ -1984,11 +2108,51 @@ export default function RoomPage(props: RoomPageProps = {}) {
     )
   }
 
+  const isOpenMode = roomMode?.mode === 'open'
+  const activeOwnerName = activeModule ? (roster.find((p) => p.member_id === activeModule.owner_member_id)?.display_name || activeModule.owner_member_id) : ''
+  const activeAccessLabel = !activeModule ? '' : !isObserver && activeModule.owner_member_id === myMemberId ? 'Yours' : !isObserver && isModuleWriter ? `${activeOwnerName}'s, you can write` : `${activeOwnerName}'s, read only`
+  const canRunActiveStandalone = Boolean(activeModule && !activeModule.pending && activeModule.runnable !== false && (!entryWorkspaceModule || !activeModule.is_entry))
+  const firstPending = isOpenMode && isHost ? pendingWorkspaceModules[0] : undefined
+  const selectedPendingOwner = firstPending ? (pendingApproveOwners[firstPending.module_id] || firstPending.owner_member_id) : ''
+  const eligiblePendingOwners = firstPending ? roster.filter((p) => p.role.toLowerCase() !== 'observer') : []
+  const openPassed = Boolean(displayRunOutput && !displayRunOutput.timed_out && !displayRunOutput.oom_killed && displayRunOutput.exit_code === 0)
+  const openFailureModule = displayRunOutput?.failure
+    ? approvedWorkspaceModules.find((m) => m.module_id === displayRunOutput.failure?.module_id || m.name === displayRunOutput.failure?.name)
+    : undefined
+
+  const runOutputNode = displayRunOutput ? (
+    <RunOutputPanel
+      key={displayRunOutput.request_id}
+      result={displayRunOutput}
+      analysisResult={analysisResults[displayRunOutput.request_id] ?? null}
+      currentViewerMemberId={myMemberId ?? undefined}
+      onShareRun={async () => {
+        const sessionId = sessionIdRef.current
+        if (!sessionId || !displayRunOutput) return
+        const res = await shareRun({ executionApiUrl: wsOptions?.executionApiUrl, requestId: displayRunOutput.request_id, sessionId, fetchFn: wsOptions?.fetchFn })
+        if (!res.ok) throw new Error(res.error || 'Could not share run result')
+        setRunOutput((prev) => (prev && prev.request_id === displayRunOutput.request_id ? { ...prev, visibility: 'room' } : prev))
+      }}
+      onSaveTestCase={async (testCase) => {
+        const sessionId = sessionIdRef.current
+        if (!roomId || !sessionId) throw new Error('Not joined to a room')
+        const response = await (wsOptions?.fetchFn ?? fetch)(
+          `${config.platformApiUrl}/v1/rooms/${encodeURIComponent(roomId)}/saved-tests`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session-Id': sessionId }, body: JSON.stringify(testCase) },
+        )
+        if (!response.ok) throw new Error('Could not save test case')
+      }}
+    />
+  ) : null
+
   return (
     <>
-    <PairRoomShell
-      roomTitle={roomId ?? ''}
-      subtitle={roomMode?.mode === 'open' ? 'Open room' : 'Pair room'}
+      <div style={insightsOpen ? { display: 'none' } : { display: 'contents' }}>
+        <PairRoomShell
+          roomTitle={roomId ?? ''}
+          subtitle={isOpenMode ? `Open room, ${formatLanguageLabel(workspaceLanguage ?? currentLanguage)}` : 'Pair room'}
+          defaultDrawer={isOpenMode ? null : 'people'}
+          onOpenInsights={() => setInsightsOpen(true)}
       onLogoClick={() => navigate('/')}
       onInvite={() => void navigator.clipboard?.writeText(window.location.href)}
       onOpenLog={() => { if (!auditLogOpen) void handleToggleAuditLog(); }}
@@ -2043,49 +2207,122 @@ export default function RoomPage(props: RoomPageProps = {}) {
           </div>
         ) : null
       }
-      participants={roster.map((m, idx) => ({
-        id: m.member_id,
-        name: m.display_name,
-        color:
-          activePresence.find((p) => p.member.member_id === m.member_id)?.color ??
-          ['#2f5fe0', '#c2410c', '#0f7a55', '#7c3aed', '#db2777'][idx % 5],
-      }))}
+      participants={roster.map((m) => ({ id: m.member_id, name: m.display_name, color: memberColorMap[m.member_id] }))}
       onExportZip={joinStatus === 'joined' ? () => void handleExportZip() : undefined}
       exportDisabled={isOpenModeEmpty}
       exportTitle={
         isOpenModeEmpty
           ? 'No modules to export'
-          : roomMode?.mode === 'open'
+          : isOpenMode
             ? 'Exports the live text as you see it now; the saved version may be older.'
             : 'Export the room file as a zip archive'
       }
       isExporting={isExporting}
+      modulesPane={
+        isOpenMode ? (
+          <WorkspacePanel
+            roomId={roomId || ''}
+            isHost={isHost}
+            isObserver={isObserver}
+            language={workspaceLanguage}
+            modules={workspaceModules}
+            activeModuleId={activeModuleId}
+            onSelectModule={handleSelectModule}
+            onCreateModule={handleCreateModule}
+            onRequestModule={handleRequestModule}
+            onApproveModule={handleApproveModule}
+            onDeclineModule={handleDeclineModule}
+            onToggleRunnable={handleToggleRunnable}
+            onSetEntry={handleSetEntry}
+            onGrantWriteAccess={handleGrantWriteAccess}
+            onRevokeWriteAccess={handleRevokeWriteAccess}
+            onRenameModule={handleRenameModule}
+            onDeleteModule={handleDeleteModule}
+            onTransferModule={handleTransferModule}
+            creationError={workspaceError}
+            isCreating={isCreatingModule}
+            roster={roster}
+            myMemberId={myMemberId}
+            onSaveModule={handleSaveModule}
+            savingModuleId={savingModuleId}
+            sidebarMode
+            hidePendingPanel={isHost}
+            memberColorMap={memberColorMap}
+          />
+        ) : undefined
+      }
+      modulePane={
+        isOpenMode ? (
+          <OpenModuleDrawer
+            key={activeModule?.module_id ?? 'none'}
+            module={activeModule}
+            language={workspaceLanguage}
+            isHost={isHost}
+            isObserver={isObserver}
+            myMemberId={myMemberId}
+            roster={roster}
+            memberColorMap={memberColorMap}
+            onGrantWriteAccess={handleGrantWriteAccess}
+            onRevokeWriteAccess={handleRevokeWriteAccess}
+            onToggleRunnable={handleToggleRunnable}
+            onSetEntry={handleSetEntry}
+            onRenameModule={handleRenameModule}
+            onTransferModule={handleTransferModule}
+            onDeleteModule={handleDeleteModule}
+            error={workspaceError}
+          />
+        ) : undefined
+      }
       historyPane={
         runHistory.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>No runs yet in this session.</p>
+          isOpenMode ? (
+            <div style={{ padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
+              <strong style={{ display: 'block' }}>No runs yet</strong>
+              <div style={{ fontSize: 13, color: 'var(--muted)' }}>Your runs will be listed here.</div>
+            </div>
+          ) : (
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>No runs yet in this session.</p>
+          )
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: isOpenMode ? 0 : 8 }}>
             {runHistory.map((h) => (
               <div
                 key={h.id}
-                style={{
-                  padding: 12,
-                  borderRadius: 14,
-                  background: h.ok ? 'var(--soft)' : 'var(--dangersoft)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                }}
+                style={
+                  isOpenMode
+                    ? { padding: '10px 0', borderBottom: '1px solid var(--line)' }
+                    : {
+                        padding: 12,
+                        borderRadius: 14,
+                        background: h.ok ? 'var(--soft)' : 'var(--dangersoft)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }
+                }
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                  <strong>{h.who}</strong>
-                  <span style={{ fontWeight: 700, color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
-                    {h.ok ? 'Passed' : 'Failed'} · {h.time}
-                  </span>
-                </div>
-                <pre className="mono" style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
-                  {h.detail}
-                </pre>
+                {isOpenMode ? (
+                  <>
+                    <strong style={{ color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
+                      {h.ok ? 'Passed' : 'Failed'}{h.detail ? ` — ${h.detail}` : ''}
+                    </strong>
+                    <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+                      {h.who} · {h.time}{typeof h.ms === 'number' ? ` · ${h.ms} ms` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <strong>{h.who}</strong>
+                      <span style={{ fontWeight: 700, color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
+                        {h.ok ? 'Passed' : 'Failed'} · {h.time}
+                      </span>
+                    </div>
+                    <pre className="mono" style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                      {h.detail}
+                    </pre>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -2123,44 +2360,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
         ) : null
       }
       codePane={
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          {reconnecting && <div role="status" aria-live="polite">Reconnecting to room...</div>}
-          {roomMode?.mode === 'open' && (
-            <WorkspacePanel
-              roomId={roomId || ''}
-              isHost={isHost}
-              isObserver={isObserver}
-              language={workspaceLanguage}
-              modules={workspaceModules}
-              activeModuleId={activeModuleId}
-              onSelectModule={handleSelectModule}
-              onCreateModule={handleCreateModule}
-              onRequestModule={handleRequestModule}
-              onApproveModule={handleApproveModule}
-              onDeclineModule={handleDeclineModule}
-              onToggleRunnable={handleToggleRunnable}
-              onSetEntry={handleSetEntry}
-              onGrantWriteAccess={handleGrantWriteAccess}
-              onRevokeWriteAccess={handleRevokeWriteAccess}
-              onRenameModule={handleRenameModule}
-              onDeleteModule={handleDeleteModule}
-              onTransferModule={handleTransferModule}
-              creationError={workspaceError}
-              isCreating={isCreatingModule}
-              roster={roster}
-              myMemberId={myMemberId}
-              onSaveModule={handleSaveModule}
-              savingModuleId={savingModuleId}
-            />
-          )}
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {reconnecting && <RoomStatusCard kind="reconnecting" variant="banner" />}
           {docError && (
             <span
               className="room-doc-error-badge"
@@ -2171,89 +2372,198 @@ export default function RoomPage(props: RoomPageProps = {}) {
               ⚠️ {docError}
             </span>
           )}
-          <div className="editor-wrap">
+          <div className={`editor-wrap${isOpenMode ? ' open-editor-wrap' : ''}`} style={{ position: 'relative' }}>
             <div className="editor-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong className="mono" style={{ color: '#fff' }}>
-                  {roomMode?.mode === 'open' ? activeModuleId || 'main.py' : 'main.py'}
-                </strong>
-                <select
-                  aria-label="Language"
-                  value={currentLanguage}
-                  onChange={(e) => setCurrentLanguage(e.target.value as typeof currentLanguage)}
-                  style={{
-                    background: '#2b2345',
-                    color: '#fff',
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    borderRadius: 8,
-                    padding: '4px 10px',
-                    fontSize: 12.5,
-                  }}
-                >
-                  <option value="python">Python</option>
-                  <option value="cpp">C++</option>
-                  <option value="c">C</option>
-                  <option value="java">Java</option>
-                  <option value="javascript">JavaScript</option>
-                </select>
-              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {activePresence
+                <strong className="mono" style={{ color: isOpenMode ? 'var(--text)' : '#fff' }}>
+                  {isOpenMode ? activeModule?.name ?? getEntryFileName(workspaceLanguage ?? currentLanguage) : 'main.py'}
+                </strong>
+                {isOpenMode ? (
+                  activeModule && (
+                    <span className="open-editor-access">
+                      <span className="av sm" style={{ background: memberColorMap[activeModule.owner_member_id] || '#5740d9' }} aria-hidden="true">
+                        {(activeOwnerName || '?')[0].toUpperCase()}
+                      </span>
+                      <span>{activeAccessLabel}</span>
+                    </span>
+                  )
+                ) : (
+                  <select
+                    aria-label="Language"
+                    value={currentLanguage}
+                    onChange={(e) => setCurrentLanguage(e.target.value as typeof currentLanguage)}
+                    style={{
+                      background: '#2b2345',
+                      color: '#fff',
+                      border: '1px solid rgba(255,255,255,0.14)',
+                      borderRadius: 8,
+                      padding: '4px 10px',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <option value="python">Python</option>
+                    <option value="cpp">C++</option>
+                    <option value="c">C</option>
+                    <option value="java">Java</option>
+                    <option value="javascript">JavaScript</option>
+                  </select>
+                )}
+                {isOpenMode && activePresence
                   .filter(({ member }) => member.member_id !== myMemberId)
                   .map(({ member, color }) => (
-                    <span
-                      key={member.member_id}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '2px 9px',
-                        borderRadius: 999,
-                        backgroundColor: `${color}24`,
-                        border: `1px solid ${color}`,
-                        color: '#f6f3ff',
-                        fontSize: 12,
-                        fontWeight: 600,
-                      }}
-                    >
+                    <span key={member.member_id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 9px', borderRadius: 999, backgroundColor: `${color}24`, border: `1px solid ${color}`, color: '#f6f3ff', fontSize: 12, fontWeight: 600 }}>
                       <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
                       {member.display_name}
                     </span>
                   ))}
+              </div>
+              {isOpenMode ? (
+                <div className="open-editor-actions" ref={openRunMenuRef}>
+                  {activeModuleId && (
+                    <span className={`room-edit-status-badge cc-visually-hidden ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`} data-testid="room-edit-status-badge">
+                      {!isEditorReadOnly ? 'You can edit' : 'Read only'}
+                    </span>
+                  )}
+                  {!isObserver && isModuleWriter && activeModule && !activeModule.pending && (
+                    <button
+                      type="button"
+                      className={`btn editor-save-pill ${activeModule.dirty ? 'is-dirty' : 'is-clean'}`}
+                      data-testid="editor-save-button"
+                      disabled={!activeModule.dirty || savingModuleId === activeModule.module_id}
+                      onClick={() => void handleSaveModule(activeModule.module_id)}
+                    >
+                      {savingModuleId === activeModule.module_id ? 'Saving...' : activeModule.dirty ? 'Save' : 'Saved'}
+                    </button>
+                  )}
+                  <div className="open-run-split">
+                    <button
+                      type="button"
+                      className="open-run-main"
+                      data-testid="open-run-button"
+                      disabled={runDisabled || openRunning || approvedWorkspaceModules.length === 0}
+                      onClick={() => void handleOpenModeRun('entry')}
+                    >
+                      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z" fill="currentColor" /></svg>
+                      <span>{openRunning ? 'Running' : 'Run'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="open-run-caret"
+                      data-testid="open-run-menu-toggle"
+                      aria-label="Choose what to run"
+                      aria-expanded={openRunMenuOpen}
+                      disabled={runDisabled || approvedWorkspaceModules.length === 0}
+                      onClick={() => setOpenRunMenuOpen((v) => !v)}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5l4 4 4-4" /></svg>
+                    </button>
+                  </div>
+                  {openRunMenuOpen && (
+                    <div className="open-run-dropdown" data-testid="open-run-dropdown" role="dialog" aria-label="Run options">
+                      {entryWorkspaceModule ? (
+                        <>
+                          <strong style={{ fontSize: 13 }}>Run <span className="mono">{entryWorkspaceModule.name}</span> with</strong>
+                          {nonEntryWorkspaceModules.map((mod) => (
+                            <label key={mod.module_id} className="open-run-mod-row">
+                              <input
+                                type="checkbox"
+                                checked={!openUntickedIds[mod.module_id]}
+                                onChange={() => setOpenUntickedIds((p) => ({ ...p, [mod.module_id]: !p[mod.module_id] }))}
+                              />
+                              <span className="mono" style={{ fontSize: 13.5, flex: 1 }}>{mod.name}</span>
+                            </label>
+                          ))}
+                        </>
+                      ) : (
+                        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>No entry file set yet.</p>
+                      )}
+                      {canRunActiveStandalone && activeModule && (
+                        <button type="button" className="btn tonal" data-testid="open-run-only-active" style={{ width: '100%', height: 36, marginTop: 8 }} disabled={openRunning} onClick={() => void handleOpenModeRun('module')}>
+                          Run only {activeModule.name}
+                        </button>
+                      )}
+                      <div className="open-run-stdin-block">
+                        <label htmlFor="open-run-stdin" style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>Program input (stdin)</label>
+                        <textarea id="open-run-stdin" data-testid="open-stdin-textarea" className="open-run-stdin mono" rows={2} placeholder="Optional input lines..." value={openStdin} onChange={(e) => setOpenStdin(e.target.value)} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  {activePresence
+                    .filter(({ member }) => member.member_id !== myMemberId)
+                    .map(({ member, color }) => (
+                      <span
+                        key={member.member_id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '2px 9px',
+                          borderRadius: 999,
+                          backgroundColor: `${color}24`,
+                          border: `1px solid ${color}`,
+                          color: '#f6f3ff',
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
+                        {member.display_name}
+                      </span>
+                    ))}
 
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: !isEditorReadOnly ? '#34d399' : '#a59bc2', fontWeight: 600 }}>
-                  <span aria-hidden="true">●</span>
-                  {(roomMode?.mode === 'pair' || (roomMode?.mode === 'open' && activeModuleId)) && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: !isEditorReadOnly ? '#34d399' : '#a59bc2', fontWeight: 600 }}>
+                    <span aria-hidden="true">●</span>
                     <span
                       className={`room-edit-status-badge ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`}
                       data-testid="room-edit-status-badge"
                     >
                       {!isEditorReadOnly ? 'You can edit' : 'Read only'}
                     </span>
-                  )}
-                </span>
-              </div>
+                  </span>
+                </div>
+              )}
             </div>
             <div className="room-editor">
               <Editor
                 height="100%"
-                theme="velvet-dark"
+                theme={isOpenMode && uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
                 beforeMount={(monaco) => {
                   monaco.editor.defineTheme('velvet-dark', {
                     base: 'vs-dark',
                     inherit: true,
                     rules: [],
                     colors: {
-                      'editor.background': '#171326',
+                      'editor.background': isOpenMode ? '#161224' : '#171326',
                       'editorLineNumber.foreground': '#6f658f',
                       'editorLineNumber.activeForeground': '#c9bfe6',
+                    },
+                  });
+                  monaco.editor.defineTheme('velvet-light', {
+                    base: 'vs',
+                    inherit: true,
+                    rules: [],
+                    colors: {
+                      'editor.background': '#f8f5fe',
+                      'editorLineNumber.foreground': '#8e84ad',
+                      'editorLineNumber.activeForeground': '#171126',
                     },
                   });
                 }}
                 language={currentLanguage}
                 defaultLanguage="python"
                 defaultValue=""
-                options={{ readOnly: isEditorReadOnly }}
+                options={{
+                  readOnly: isEditorReadOnly,
+                  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                  fontSize: isOpenMode ? 15 : 14,
+                  lineHeight: isOpenMode ? 28 : 22,
+                  fontLigatures: false,
+                  minimap: { enabled: false },
+                  padding: { top: 8, bottom: 16 },
+                }}
                 onMount={(editor: MonacoEditor.IStandaloneCodeEditor) => {
                   editorRef.current = editor
                   editor.updateOptions({ readOnly: isEditorReadOnly })
@@ -2262,98 +2572,144 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 }}
               />
             </div>
+            {firstPending && (
+              <div className="open-pending-overlay">
+                <div role="alertdialog" aria-label="Module request" className="pending-request-toast" data-testid={`floating-pending-${firstPending.module_id}`}>
+                  <span className="av" style={{ background: memberColorMap[firstPending.owner_member_id] || '#a21caf' }} aria-hidden="true">
+                    {(roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || '?')[0].toUpperCase()}
+                  </span>
+                  <span style={{ fontSize: 13.5 }}>
+                    <strong>{roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || firstPending.owner_member_id}</strong> wants a module <span className="mono">{firstPending.name}</span>
+                  </span>
+                  {eligiblePendingOwners.length > 0 && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                      Owner
+                      <select
+                        className="open-field"
+                        style={{ height: 34, width: 'auto' }}
+                        aria-label="Assign owner"
+                        value={selectedPendingOwner}
+                        onChange={(e) => setPendingApproveOwners((p) => ({ ...p, [firstPending.module_id]: e.target.value }))}
+                      >
+                        {eligiblePendingOwners.map((o) => <option key={o.member_id} value={o.member_id}>{o.display_name}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <button type="button" className="btn primary" style={{ height: 34, fontSize: 13.5, borderRadius: 10 }} data-testid={`floating-approve-${firstPending.module_id}`} onClick={() => void handleApproveModule(firstPending.module_id, selectedPendingOwner)}>
+                    Approve
+                  </button>
+                  <button type="button" className="btn quiet" style={{ height: 34, padding: '0 10px' }} data-testid={`floating-decline-${firstPending.module_id}`} onClick={() => void handleDeclineModule(firstPending.module_id)}>
+                    Not now
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       }
       outputPane={
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {runDisabledReason && (
-            <p data-testid="run-disabled-reason" role="status">
-              {runDisabledReason}
-            </p>
-          )}
-          <RunPanel
-            roomId={roomId || ''}
-            onRunComplete={(result) => {
-              const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-              if (result.ok) {
-                showRunResult(result.data)
-                const passed = result.data.exit_code === 0
-                setRunHistory((prev) => [
-                  {
-                    id: result.data.request_id,
-                    who: displayName || 'You',
-                    ok: passed,
-                    time,
-                    detail: passed
-                      ? (result.data.stdout?.trim() || 'Passed (exit 0)')
-                      : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
-                  },
-                  ...prev,
-                ])
-              } else {
-                setRunHistory((prev) => [
-                  {
-                    id: String(Date.now()),
-                    who: displayName || 'You',
-                    ok: false,
-                    time,
-                    detail: result.error || 'Execution failed',
-                  },
-                  ...prev,
-                ])
-              }
-            }}
-            getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
-            initialLanguage={currentLanguage}
-            onLanguageChange={(lang) => setCurrentLanguage(lang)}
-            executionApiUrl={wsOptions?.executionApiUrl}
-            fetchFn={wsOptions?.fetchFn}
-            disabled={runDisabled}
-            disabledReason={runDisabledReason}
-          >
-            {displayRunOutput ? (
-              <RunOutputPanel
-                key={displayRunOutput.request_id}
-                result={displayRunOutput}
-                analysisResult={analysisResults[displayRunOutput.request_id] ?? null}
-                currentViewerMemberId={myMemberId ?? undefined}
-                onShareRun={async () => {
-                  const sessionId = sessionIdRef.current
-                  if (!sessionId || !displayRunOutput) return
-                  const res = await shareRun({
-                    executionApiUrl: wsOptions?.executionApiUrl,
-                    requestId: displayRunOutput.request_id,
-                    sessionId,
-                    fetchFn: wsOptions?.fetchFn,
-                  })
-                  if (!res.ok) {
-                    throw new Error(res.error || 'Could not share run result')
-                  }
-                  setRunOutput((prev) => (prev && prev.request_id === displayRunOutput.request_id ? { ...prev, visibility: 'room' } : prev))
-                }}
-                onSaveTestCase={async (testCase) => {
-                  const sessionId = sessionIdRef.current
-                  if (!roomId || !sessionId) throw new Error('Not joined to a room')
-                  const response = await (wsOptions?.fetchFn ?? fetch)(
-                    `${config.platformApiUrl}/v1/rooms/${encodeURIComponent(roomId)}/saved-tests`,
+        isOpenMode ? (
+          <section className="open-output-card" aria-label="Console" aria-live="polite">
+            <div className="open-output-head">
+              <strong>Output</strong>
+              {displayRunOutput ? (
+                <span className={`open-output-pill ${openPassed ? 'is-pass' : 'is-fail'}`}>
+                  {displayRunOutput.timed_out ? 'Timed out' : displayRunOutput.oom_killed ? 'Out of memory' : openPassed ? 'Passed, exit 0' : `Failed, exit ${displayRunOutput.exit_code}`}
+                </span>
+              ) : openRunError ? (
+                <span className="open-output-pill is-fail">Run blocked</span>
+              ) : null}
+            </div>
+            <div className="open-output-body">
+              {runDisabledReason && <p data-testid="run-disabled-reason" role="status" style={{ margin: '0 0 8px' }}>{runDisabledReason}</p>}
+              {openRunError && (/busy|too many runs|queue/i.test(openRunError) ? (
+                <RoomStatusCard kind="sandbox_busy" variant="banner" message={openRunError} />
+              ) : /only the host|observers cannot run|turned off/i.test(openRunError) ? (
+                <RoomStatusCard kind="run_locked" variant="banner" message={openRunError} />
+              ) : (
+                <p className="open-run-error-banner" data-testid="open-run-error" role="alert">{openRunError}</p>
+              ))}
+              {openRunning ? (
+                <span style={{ color: '#a9a4cc' }}>Running saved versions in a fresh container.</span>
+              ) : !displayRunOutput ? (
+                <span style={{ color: '#a9a4cc' }}>Runs use the last saved versions. Your result stays private until you share it.</span>
+              ) : (
+                <>
+                  {displayRunOutput.failure?.name && (
+                    <div className="open-failure-attribution">
+                      <span>
+                        The error is in <strong className="mono">{displayRunOutput.failure.name}</strong>
+                        {(displayRunOutput.failure.last_saved_by?.display_name ?? displayRunOutput.failure.owner?.display_name)
+                          ? `, owned and last saved by ${displayRunOutput.failure.last_saved_by?.display_name ?? displayRunOutput.failure.owner?.display_name}`
+                          : ''}.
+                      </span>
+                      {openFailureModule && (
+                        <button type="button" className="open-failure-jump" onClick={() => handleSelectModule(openFailureModule.module_id)}>Open it</button>
+                      )}
+                    </div>
+                  )}
+                  {runOutputNode}
+                </>
+              )}
+            </div>
+          </section>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {runDisabledReason && (
+              <p data-testid="run-disabled-reason" role="status">
+                {runDisabledReason}
+              </p>
+            )}
+            <RunPanel
+              roomId={roomId || ''}
+              onRunComplete={(result) => {
+                const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                if (result.ok) {
+                  showRunResult(result.data)
+                  const passed = result.data.exit_code === 0
+                  setRunHistory((prev) => [
                     {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', 'X-Session-Id': sessionId },
-                      body: JSON.stringify(testCase),
+                      id: result.data.request_id,
+                      who: displayName || 'You',
+                      ok: passed,
+                      time,
+                      detail: passed
+                        ? (result.data.stdout?.trim() || 'Passed (exit 0)')
+                        : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
+                      ms: Math.round(result.data.execution_time_ms),
                     },
-                  )
-                  if (!response.ok) throw new Error('Could not save test case')
-                }}
-              />
-            ) : null}
-          </RunPanel>
-        </div>
+                    ...prev,
+                  ])
+                } else {
+                  setRunHistory((prev) => [
+                    {
+                      id: String(Date.now()),
+                      who: displayName || 'You',
+                      ok: false,
+                      time,
+                      detail: result.error || 'Execution failed',
+                    },
+                    ...prev,
+                  ])
+                }
+              }}
+              getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
+              initialLanguage={currentLanguage}
+              onLanguageChange={(lang) => setCurrentLanguage(lang)}
+              executionApiUrl={wsOptions?.executionApiUrl}
+              fetchFn={wsOptions?.fetchFn}
+              disabled={runDisabled}
+              disabledReason={runDisabledReason}
+            >
+              {runOutputNode}
+            </RunPanel>
+          </div>
+        )
       }
       peoplePane={
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <section className="room-participants" aria-label="Room participants">
-            <h3>Participants ({roster.length})</h3>
+            <h3 className={isOpenMode ? 'cc-visually-hidden' : undefined}>Participants ({roster.length})</h3>
             {roster.length === 0 ? (
               <p>No participant information available.</p>
             ) : (
@@ -2366,33 +2722,63 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   const presenceColor =
                     activePresence.find((p) => p.member.member_id === member.member_id)?.color ??
                     ['#2f5fe0', '#c2410c', '#0f7a55', '#7c3aed', '#db2777'][idx % 5]
+                  const roleLabel = isOpenMode
+                    ? `${member.role[0].toUpperCase()}${member.role.slice(1).toLowerCase()}`
+                    : member.role
 
                   return (
                     <li
                       key={member.member_id}
                       data-testid={`participant-${member.member_id}`}
-                      style={{
-                        padding: 12,
-                        borderRadius: 14,
-                        background: 'var(--soft)',
-                        border: 0,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'stretch',
-                        gap: 8,
-                      }}
+                      style={
+                        isOpenMode
+                          ? {
+                              padding: '8px 0',
+                              background: 'transparent',
+                              border: 0,
+                              borderRadius: 0,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'stretch',
+                              gap: 8,
+                            }
+                          : {
+                              padding: 12,
+                              borderRadius: 14,
+                              background: 'var(--soft)',
+                              border: 0,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'stretch',
+                              gap: 8,
+                            }
+                      }
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: isOpenMode ? 12 : 8 }}>
                         <span className="av" style={{ background: presenceColor }} aria-hidden="true">
                           {(member.display_name || '?')[0].toUpperCase()}
                         </span>
-                        <strong>
-                          {member.display_name}
-                          {isSelf ? ' (You)' : ''}
-                        </strong>
-                        <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                          {member.role}
-                        </span>
+                        {isOpenMode ? (
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 600 }}>
+                              {member.display_name}
+                              {isSelf ? ' (you)' : ''}
+                            </div>
+                            <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+                              {roleLabel}{isMemberObserver ? ' · Read-only' : ''}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <strong>
+                              {member.display_name}
+                              {isSelf ? ' (You)' : ''}
+                            </strong>
+                            <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                              {roleLabel}
+                            </span>
+                          </>
+                        )}
 
                         {canShowActions && (
                           <button
@@ -2413,7 +2799,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         )}
                       </div>
 
-                      {isMemberObserver && (
+                      {!isOpenMode && isMemberObserver && (
                         <span style={{ fontSize: 12, color: 'var(--muted)' }}>Read-only</span>
                       )}
 
@@ -2514,7 +2900,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               </ul>
             )}
 
-            <div className="active-presence" data-testid="active-presence">
+            <div className={`active-presence${isOpenMode ? ' cc-visually-hidden' : ''}`} data-testid="active-presence">
               <h4>Active now ({activePresence.length})</h4>
               {activePresence.length === 0 ? (
                 <p>No active collaborators.</p>
@@ -2578,7 +2964,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
         <>
           <button
             type="button"
-            className="btn tonal"
+            className={isOpenMode ? 'btn tonal cc-visually-hidden' : 'btn tonal'}
             data-testid="audit-log-toggle"
             onClick={() => void handleToggleAuditLog()}
           >
@@ -2588,14 +2974,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
             {auditLogLoading && <p data-testid="audit-log-loading">Loading audit log...</p>}
             {auditLogError && <p role="alert" data-testid="audit-log-error">{auditLogError}</p>}
             {!auditLogLoading && !auditLogError && auditEntries.length === 0 && (
-              <p data-testid="audit-log-empty">No permission or role changes yet.</p>
+              <p data-testid="audit-log-empty" style={isOpenMode ? { margin: 0, color: 'var(--muted)', fontSize: 14 } : undefined}>
+                No permission or role changes yet.
+              </p>
             )}
             {auditEntries.length > 0 && (
               <ul className="audit-log-list" data-testid="audit-log-list">
                 {auditEntries.map((entry) => (
                   <li key={entry.id} data-testid={`audit-entry-${entry.id}`}>
                     <span className="audit-log-message">{formatAuditEntry(entry)}</span>
-                    <span className="audit-log-meta">
+                    <span className={`audit-log-meta${isOpenMode ? ' cc-visually-hidden' : ''}`}>
                       {' '}({entry.property}: {String(entry.old_value)} -&gt; {String(entry.new_value)})
                     </span>
                     {entry.timestamp && (
@@ -2668,7 +3056,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           )}
 
           {/* Preserved metadata & error hooks for tests */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+          <div className={isOpenMode ? 'cc-visually-hidden' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
             {roomMode && (
               <span className="room-mode-badge" data-testid="room-mode-badge">
                 {roomMode.mode === 'pair' ? 'Pair' : 'Open'}{roomMode.detail ? ` · ${roomMode.detail}` : ''}
@@ -2706,6 +3094,83 @@ export default function RoomPage(props: RoomPageProps = {}) {
         </div>
       }
     />
+      </div>
+      {insightsOpen && (
+        <InsightsView
+          roomId={roomId || ''}
+          language={isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage}
+          getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
+          stdin={openStdin}
+          roomAiEnabled={roomAiEnabled}
+          activeRun={displayRunOutput}
+          analysisResults={analysisResults}
+          runDurationsMs={runHistory.map((r) => r.ms).filter((x): x is number => typeof x === 'number')}
+          executionApiUrl={wsOptions?.executionApiUrl}
+          fetchFn={wsOptions?.fetchFn}
+          getSessionId={() => sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()}
+          onBack={() => setInsightsOpen(false)}
+          onRunSlowdownCheck={async (consent) => {
+            const sid = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
+            if (!roomId || !sid) throw new Error('Not joined to a room')
+            const lang = isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage
+            const res = await executeRun(
+              isOpenMode
+                ? {
+                    roomId,
+                    savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
+                    language: lang,
+                    stdin: openStdin,
+                    task: 'slowdown',
+                    consent,
+                    sessionId: sid,
+                    executionApiUrl: wsOptions?.executionApiUrl,
+                    fetchFn: wsOptions?.fetchFn,
+                  }
+                : {
+                    roomId,
+                    code: getActiveDoc()?.getText('monaco').toString() ?? '',
+                    language: lang,
+                    stdin: openStdin,
+                    task: 'slowdown',
+                    consent,
+                    sessionId: sid,
+                    executionApiUrl: wsOptions?.executionApiUrl,
+                    fetchFn: wsOptions?.fetchFn,
+                  },
+            )
+            if (!res.ok) throw new Error(res.error)
+            showRunResult(res.data)
+          }}
+          onVerifyFixInSandbox={async (fixedCode) => {
+            if (isOpenMode) {
+              return { ok: false, message: 'Apply the fix to a saved module in your Open room and press Run to measure it.' }
+            }
+            const sid = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
+            if (!roomId || !sid) return { ok: false, message: 'Not joined to a room.' }
+            const res = await executeRun({
+              roomId,
+              code: fixedCode,
+              language: currentLanguage,
+              stdin: openStdin,
+              sessionId: sid,
+              executionApiUrl: wsOptions?.executionApiUrl,
+              fetchFn: wsOptions?.fetchFn,
+            })
+            return res.ok
+              ? { ok: res.data.exit_code === 0, ms: res.data.execution_time_ms, message: res.data.exit_code === 0 ? undefined : `Exited with code ${res.data.exit_code}` }
+              : { ok: false, message: res.error }
+          }}
+          onSaveTestCase={async (testCase) => {
+            const sessionId = sessionIdRef.current
+            if (!roomId || !sessionId) throw new Error('Not joined to a room')
+            const response = await (wsOptions?.fetchFn ?? fetch)(
+              `${config.platformApiUrl}/v1/rooms/${encodeURIComponent(roomId)}/saved-tests`,
+              { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session-Id': sessionId }, body: JSON.stringify(testCase) },
+            )
+            if (!response.ok) throw new Error('Could not save test case')
+          }}
+        />
+      )}
     <GitHubImportModal
       key={importModalKey}
       open={importModalOpen}

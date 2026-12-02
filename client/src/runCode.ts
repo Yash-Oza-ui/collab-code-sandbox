@@ -105,13 +105,19 @@ export interface InlineSource {
   entry: string
 }
 
+export type SavedSource =
+  | { kind: 'saved'; target: 'entry'; module_ids: string[] | 'all' }
+  | { kind: 'saved'; target: 'module'; module_id: string }
+
 export interface RunRequestPayload {
   request_id: string
   room_id: string
   session_id: string
   language: string
   stdin?: string
-  source: InlineSource
+  task?: string
+  consent?: boolean
+  source: InlineSource | SavedSource
 }
 
 export interface RunnerMemberInfo {
@@ -191,9 +197,12 @@ export type RunResult =
 
 export interface ExecuteRunOptions {
   roomId: string
-  code: string
+  code?: string
+  savedSource?: SavedSource
   language: string
   stdin?: string
+  task?: string
+  consent?: boolean
   sessionId?: string
   executionApiUrl?: string
   fetchFn?: typeof fetch
@@ -451,8 +460,11 @@ export async function executeRun(options: ExecuteRunOptions): Promise<RunResult>
   const {
     roomId,
     code,
+    savedSource,
     language,
     stdin = '',
+    task,
+    consent,
     sessionId = getSessionId(),
     executionApiUrl = config.executionApiUrl,
     fetchFn = (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch),
@@ -486,14 +498,11 @@ export async function executeRun(options: ExecuteRunOptions): Promise<RunResult>
     session_id: sessionId,
     language: language.toLowerCase(),
     stdin: stdin || '',
-    source: {
+    ...(task ? { task } : {}),
+    ...(typeof consent === 'boolean' ? { consent } : {}),
+    source: savedSource ?? {
       kind: 'inline',
-      files: [
-        {
-          name: fileName,
-          content: code,
-        },
-      ],
+      files: [{ name: fileName, content: code ?? '' }],
       entry: fileName,
     },
   }
