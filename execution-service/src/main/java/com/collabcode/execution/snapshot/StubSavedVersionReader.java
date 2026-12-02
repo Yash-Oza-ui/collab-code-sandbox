@@ -71,9 +71,7 @@ public class StubSavedVersionReader implements SavedVersionReader {
                     ada,
                     "2026-11-01T10:12:04.118Z"
             );
-            SnapshotResult snap = new SnapshotResult(roomId, "main.py", List.of(mod));
-            snap.setWorkspace_modules(List.of(mod));
-            return snap;
+            return new SnapshotResult(roomId, "main.py", List.of(mod));
         }
 
         // target: "entry"
@@ -144,15 +142,7 @@ public class StubSavedVersionReader implements SavedVersionReader {
             modules.add(0, mainMod);
         }
 
-        SnapshotResult snap = new SnapshotResult(roomId, "main.py", modules);
-        List<SnapshotModule> allWorkspace = new ArrayList<>(List.of(mainMod, helperMod));
-        for (SnapshotModule m : modules) {
-            if (allWorkspace.stream().noneMatch(w -> w.getModule_id().equals(m.getModule_id()))) {
-                allWorkspace.add(m);
-            }
-        }
-        snap.setWorkspace_modules(allWorkspace);
-        return snap;
+        return new SnapshotResult(roomId, "main.py", modules);
     }
 }
 

@@ -68,6 +68,7 @@ public class FailureAttributor {
 
         // Collect all candidate modules in the workspace
         Map<String, SnapshotModule> workspaceByName = new LinkedHashMap<>();
+        Map<String, SnapshotModule> runModulesByName = new LinkedHashMap<>();
 
         // 1. Collect modules already in snapshot (included in run or preloaded workspace modules)
         if (snapshot != null && snapshot.getWorkspace_modules() != null) {
@@ -82,20 +83,15 @@ public class FailureAttributor {
             for (SnapshotModule m : snapshot.getModules()) {
                 if (m != null && m.getName() != null && !m.getName().isBlank()) {
                     workspaceByName.put(m.getName(), m);
+                    runModulesByName.put(m.getName(), m);
                 }
             }
         }
 
-        // 2. Parse failing module name deterministically from output
-        Optional<String> failingModuleNameOpt = FailureParser.parseFailingModule(
-                language,
-                result.getStdout(),
-                result.getStderr(),
-                workspaceByName.keySet()
-        );
-
-        // 3. If no module from the snapshot matched, check workspace lookup for unselected modules (US-48)
-        if (failingModuleNameOpt.isEmpty() && workspaceModuleLookup != null && roomId != null && !roomId.isBlank()) {
+        // 2. Always consult WorkspaceModuleLookup so unselected or never-saved workspace modules
+        //    resolve before missing-module errors fall back to the importing frame.
+        //    (Note: SnapshotResult defaults getWorkspace_modules() to getModules() when omitted.)
+        if (workspaceModuleLookup != null && roomId != null && !roomId.isBlank()) {
             try {
                 List<SnapshotModule> lookedUp = workspaceModuleLookup.lookupModules(roomId);
                 if (lookedUp != null) {
@@ -105,16 +101,18 @@ public class FailureAttributor {
                         }
                     }
                 }
-                failingModuleNameOpt = FailureParser.parseFailingModule(
-                        language,
-                        result.getStdout(),
-                        result.getStderr(),
-                        workspaceByName.keySet()
-                );
             } catch (Exception ignored) {
                 // Fail closed / gracefully to existing candidates
             }
         }
+
+        // 3. Parse failing module name deterministically from output across all workspace candidates
+        Optional<String> failingModuleNameOpt = FailureParser.parseFailingModule(
+                language,
+                result.getStdout(),
+                result.getStderr(),
+                workspaceByName.keySet()
+        );
 
         if (failingModuleNameOpt.isEmpty()) {
             // Check if ExecutionResult explicitly named a module (e.g. fallback from runner)
@@ -139,18 +137,8 @@ public class FailureAttributor {
 
         // Last saver: the saved_by of the saved version in the snapshot that was run;
         // for a module not in the run snapshot, it is the module's latest saved version, or null if never saved (AC6)
-        MemberInfo lastSavedBy = null;
-        if (snapshot != null && snapshot.getModules() != null) {
-            for (SnapshotModule runMod : snapshot.getModules()) {
-                if (runMod.getName().equals(failingModuleName)) {
-                    lastSavedBy = runMod.getSaved_by();
-                    break;
-                }
-            }
-        }
-        if (lastSavedBy == null) {
-            lastSavedBy = matched.getSaved_by();
-        }
+        SnapshotModule runMod = runModulesByName.get(failingModuleName);
+        MemberInfo lastSavedBy = (runMod != null) ? runMod.getSaved_by() : matched.getSaved_by();
 
         return new FailureInfo(matched.getModule_id(), matched.getName(), owner, lastSavedBy);
     }

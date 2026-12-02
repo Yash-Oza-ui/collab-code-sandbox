@@ -128,6 +128,58 @@ class FailureAttributorTest {
     }
 
     @Test
+    @DisplayName("Unselected module not in snapshot is resolved via WorkspaceModuleLookup with owner and last_saved_by")
+    void unselectedModule_resolvedViaWorkspaceLookupService() {
+        FailureAttributor lookupAttributor = new FailureAttributor(
+                roomId -> List.of(mainMod, helperMod, unselectedMod)
+        );
+        String stderr = """
+                Traceback (most recent call last):
+                  File "main.py", line 1, in <module>
+                    from helper import add
+                ModuleNotFoundError: No module named 'helper'
+                """;
+        ExecutionResult failure = new ExecutionResult("", stderr, 1, 20.0, 5.0, false, false, "non_zero_exit", false, null);
+        SnapshotResult snap = new SnapshotResult("room-1", "main.py", List.of(mainMod));
+        SavedSource source = new SavedSource("saved", "entry", List.of("mod_main"), null);
+
+        FailureInfo res = lookupAttributor.attributeFailure("room-1", "python", failure, snap, source);
+        assertThat(res).isNotNull();
+        assertThat(res.getModule_id()).isEqualTo("mod_helper");
+        assertThat(res.getName()).isEqualTo("helper.py");
+        assertThat(res.getOwner().getMember_id()).isEqualTo("m_ada");
+        assertThat(res.getOwner().getDisplay_name()).isEqualTo("Ada");
+        assertThat(res.getLast_saved_by().getMember_id()).isEqualTo("m_lin");
+        assertThat(res.getLast_saved_by().getDisplay_name()).isEqualTo("Lin");
+    }
+
+    @Test
+    @DisplayName("Unselected never-saved module resolved via WorkspaceModuleLookup keeps last_saved_by: null")
+    void unselectedNeverSavedModule_resolvedViaWorkspaceLookupWithNullLastSavedBy() {
+        SnapshotModule unsaved = new SnapshotModule("mod_unsaved", "unsaved.py", "", 0, bob, null, null);
+        FailureAttributor lookupAttributor = new FailureAttributor(
+                roomId -> List.of(mainMod, unsaved)
+        );
+        String stderr = """
+                Traceback (most recent call last):
+                  File "main.py", line 1, in <module>
+                    import unsaved
+                ModuleNotFoundError: No module named 'unsaved'
+                """;
+        ExecutionResult failure = new ExecutionResult("", stderr, 1, 20.0, 5.0, false, false, "non_zero_exit", false, null);
+        SnapshotResult snap = new SnapshotResult("room-1", "main.py", List.of(mainMod));
+        SavedSource source = new SavedSource("saved", "entry", List.of("mod_main"), null);
+
+        FailureInfo res = lookupAttributor.attributeFailure("room-1", "python", failure, snap, source);
+        assertThat(res).isNotNull();
+        assertThat(res.getModule_id()).isEqualTo("mod_unsaved");
+        assertThat(res.getName()).isEqualTo("unsaved.py");
+        assertThat(res.getOwner().getMember_id()).isEqualTo("m_bob");
+        assertThat(res.getOwner().getDisplay_name()).isEqualTo("Bob");
+        assertThat(res.getLast_saved_by()).isNull();
+    }
+
+    @Test
     @DisplayName("Module that was never saved has last_saved_by: null")
     void neverSavedModule_hasNullLastSavedBy() {
         SnapshotModule unsaved = new SnapshotModule("mod_unsaved", "unsaved.py", "", 0, bob, null, null);

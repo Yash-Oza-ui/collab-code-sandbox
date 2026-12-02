@@ -604,7 +604,16 @@ public class InternalMessageController {
                 ownerMap.put("display_name", owner != null ? owner.getDisplayName() : rec.ownerMemberId());
                 m.put("owner", ownerMap);
 
-                m.put("last_saved_by", null);
+                if (rec.savedByMemberId() != null || rec.savedByDisplayName() != null) {
+                    Map<String, String> lastSavedBy = new LinkedHashMap<>();
+                    lastSavedBy.put("member_id", rec.savedByMemberId());
+                    lastSavedBy.put("display_name",
+                            rec.savedByDisplayName() != null ? rec.savedByDisplayName() : rec.savedByMemberId());
+                    m.put("last_saved_by", lastSavedBy);
+                } else {
+                    m.put("last_saved_by", null);
+                }
+                m.put("saved_at", rec.savedAt() != null ? rec.savedAt().toString() : null);
                 moduleList.add(m);
             }
         }

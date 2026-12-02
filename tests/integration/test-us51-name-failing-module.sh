@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Integration test for US-51 / FR28 failing module attribution.
-# Verifies that failed Open mode runs name the failing module, its owner and last saver in 'failure',
-# and that success, Pair mode, and timeouts return failure: null.
+# Verifies that:
+#   - Pair mode failed runs keep failure: null
+#   - Failed Open mode runs name the failing module, owner, and last_saved_by (both all-modules and unselected module paths)
+#   - Successful Open mode runs keep failure: null
+#   - Live sync-service GET /internal/rooms/{roomId}/modules returns actual last_saved_by when saved and null when never saved
 set -uo pipefail
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$dir/lib.sh"
@@ -34,6 +37,13 @@ elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
 else
   fail "us51-name-failing-module" "Missing required JSON validator (node or python must be installed)"
   exit 1
+fi
+
+PYTHON_BIN=""
+if command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1 && python --version >/dev/null 2>&1; then
+  PYTHON_BIN="python"
 fi
 
 validate_failed_open_json() {
@@ -185,7 +195,7 @@ if [ "$pair_check" != "OK" ]; then
 fi
 pass "execution-service" "US-51 Pair mode failed run returns failure: null"
 
-# 2. Failed Open mode run names the failing module, owner, and last saver (Decision 9)
+# 2. Failed Open mode run (module_ids: "all") names failing module, owner, and last saver (Decision 9)
 open_fail_payload='{
   "request_id": "d7a2f5c8-1e39-4b60-a4c2-9f8e1d7b3a06",
   "room_id": "room-open-failing",
@@ -213,9 +223,40 @@ if [ "$open_check" != "OK" ]; then
   fail "us51-name-failing-module" "Open mode failure validation failed: $open_check (resp: $open_resp)"
   exit 1
 fi
-pass "execution-service" "US-51 Open mode failing run names module (helper.py), owner (Ada), and last_saved_by (Lin)"
+pass "execution-service" "US-51 Open mode failing run (all) names module (helper.py), owner (Ada), and last_saved_by (Lin)"
 
-# 3. Successful Open mode run keeps failure: null
+# 3. Failed Open mode run where failing module (helper.py) is NOT selected in the run
+# Selecting only main.py triggers ModuleNotFoundError: No module named 'helper' -> resolved via WorkspaceModuleLookup
+open_unselected_payload='{
+  "request_id": "d7a2f5c8-1e39-4b60-a4c2-9f8e1d7b3a08",
+  "room_id": "room-open-01",
+  "session_id": "7c1e4a52-3b0d-4f6a-9a2e-8d5f1b6c3e90",
+  "language": "python",
+  "source": {
+    "kind": "saved",
+    "target": "entry",
+    "module_ids": ["mod_9Qx7mBvA2nR0"]
+  }
+}'
+
+open_unselected_raw="$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "$endpoint" \
+  -H "Content-Type: application/json" \
+  -d "$open_unselected_payload")"
+open_unselected_status="${open_unselected_raw##*HTTP_STATUS:}"
+open_unselected_resp="${open_unselected_raw%$'\nHTTP_STATUS:'*}"
+if [ "$open_unselected_status" != "200" ]; then
+  fail "us51-name-failing-module" "Open mode unselected failing run expected 200, got $open_unselected_status (resp: $open_unselected_resp)"
+  exit 1
+fi
+
+open_unselected_check="$(validate_failed_open_json "$open_unselected_resp" "helper.py" "Ada" "Lin")"
+if [ "$open_unselected_check" != "OK" ]; then
+  fail "us51-name-failing-module" "Open mode unselected failing module validation failed: $open_unselected_check (resp: $open_unselected_resp)"
+  exit 1
+fi
+pass "execution-service" "US-51 Open mode unselected failing module names helper.py, owner (Ada), and last_saved_by (Lin)"
+
+# 4. Successful Open mode run keeps failure: null
 open_ok_payload='{
   "request_id": "d7a2f5c8-1e39-4b60-a4c2-9f8e1d7b3a07",
   "room_id": "room-open-01",
@@ -243,6 +284,172 @@ if [ "$open_ok_check" != "OK" ]; then
   fail "us51-name-failing-module" "Open mode success failure validation failed: $open_ok_check (resp: $open_ok_resp)"
   exit 1
 fi
+pass "execution-service" "US-51 Open mode successful run returns failure: null"
 
-pass "execution-service" "US-51 failing module attribution in Open mode and Pair mode failure null verified"
+# 5. Live sync-service verification: GET /internal/rooms/{roomId}/modules returns actual last_saved_by (and null when never saved)
+if service_present "sync-service" && [ -n "$PYTHON_BIN" ]; then
+  SYNC_URL="${SYNC_SERVICE_URL:-$(service_url sync-service)}"
+  sync_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$SYNC_URL/actuator/health" 2>/dev/null || echo "000")"
+  if [ "$sync_health" = "200" ]; then
+    ROOT="$(cd "$dir/../.." && pwd)"
+    if [ -z "${INTERNAL_API_TOKEN:-}" ] && [ -f "$ROOT/.env" ]; then
+      INTERNAL_API_TOKEN="$(sed -n 's/^INTERNAL_API_TOKEN=//p' "$ROOT/.env" | tail -n 1 | tr -d '\r"'"'"'')"
+    fi
+    INTERNAL_API_TOKEN="${INTERNAL_API_TOKEN:-test-only-integration-token-fixture}"
+
+    live_check="$("$PYTHON_BIN" - "$SYNC_URL" "$INTERNAL_API_TOKEN" "$endpoint" "${EXECUTION_SPRING_PROFILES-stub-permissions}" <<'PYEOF' 2>&1
+import base64, json, os, socket, struct, sys, urllib.error, urllib.parse, urllib.request, uuid
+
+sync_url, internal_token, run_endpoint, exec_profiles = sys.argv[1:5]
+parsed = urllib.parse.urlparse(sync_url)
+host = parsed.hostname or "127.0.0.1"
+port = parsed.port or 8081
+
+def http(method, url, body=None, headers=None):
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode("utf-8"))
+
+def _read_exact(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise EOFError("WebSocket closed")
+        buf.extend(chunk)
+    return bytes(buf)
+
+def ws_join(room_id, session_id, name, owner_token=None):
+    sock = socket.create_connection((host, port), timeout=5)
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    path = f"/ws/rooms/{room_id}?session_id={session_id}"
+    req = (
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {host}:{port}\r\n"
+        f"Origin: http://localhost:3000\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii")
+    sock.sendall(req)
+    resp = b""
+    while b"\r\n\r\n" not in resp:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise EOFError("WS handshake failed")
+        resp += chunk
+    if b"101 " not in resp.split(b"\r\n", 1)[0]:
+        raise RuntimeError(f"Expected 101, got {resp!r}")
+    msg = {"type": "join", "display_name": name}
+    if owner_token:
+        msg["owner_token"] = owner_token
+    payload = json.dumps(msg).encode("utf-8")
+    mask = os.urandom(4)
+    hdr = bytearray([0x81])
+    if len(payload) < 126:
+        hdr.append(0x80 | len(payload))
+    else:
+        hdr.append(0x80 | 126)
+        hdr.extend(struct.pack("!H", len(payload)))
+    hdr.extend(mask)
+    sock.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+    extra = resp.split(b"\r\n\r\n", 1)[1]
+    def read_bytes(n):
+        nonlocal extra
+        while len(extra) < n:
+            extra += _read_exact(sock, n - len(extra))
+        out, extra = extra[:n], extra[n:]
+        return out
+    while True:
+        b1, b2 = read_bytes(2)
+        plen = b2 & 0x7F
+        if plen == 126:
+            plen = struct.unpack("!H", read_bytes(2))[0]
+        elif plen == 127:
+            plen = struct.unpack("!Q", read_bytes(8))[0]
+        frame_bytes = read_bytes(plen)
+        if (b1 & 0x0F) == 0x1:
+            frame = json.loads(frame_bytes.decode("utf-8"))
+            if frame.get("type") == "joined":
+                return sock, frame["member_id"]
+
+st, room = http("POST", f"{sync_url}/v1/rooms", {"mode": "open", "language": "python"})
+assert st == 201, (st, room)
+room_id = room["room_id"]
+owner_token = room["owner_token"]
+ada_sess = str(uuid.uuid4())
+lin_sess = str(uuid.uuid4())
+
+ws_ada, ada_id = ws_join(room_id, ada_sess, "Ada", owner_token)
+ws_lin, lin_id = ws_join(room_id, lin_sess, "Lin")
+try:
+    st, main_m = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules", {"name": "main.py"}, {"X-Session-Id": ada_sess, "X-Owner-Token": owner_token})
+    assert st in (200, 201, 202), (st, main_m)
+    main_id = main_m["module_id"]
+
+    st, helper_m = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules", {"name": "helper.py"}, {"X-Session-Id": ada_sess, "X-Owner-Token": owner_token})
+    assert st in (200, 201, 202), (st, helper_m)
+    helper_id = helper_m["module_id"]
+
+    st, unsaved_m = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules", {"name": "unsaved.py"}, {"X-Session-Id": ada_sess, "X-Owner-Token": owner_token})
+    assert st in (200, 201, 202), (st, unsaved_m)
+    unsaved_id = unsaved_m["module_id"]
+
+    st, _ = http("PATCH", f"{sync_url}/v1/rooms/{room_id}/modules/{main_id}", {"is_entry": True}, {"X-Session-Id": ada_sess, "X-Owner-Token": owner_token})
+    assert st == 200
+    st, _ = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules/{helper_id}/writers", {"member_id": lin_id}, {"X-Session-Id": ada_sess, "X-Owner-Token": owner_token})
+    assert st == 200
+    st, _ = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules/{main_id}/save", {"text": "from helper import add\nprint(add(2, 3))\n"}, {"X-Session-Id": ada_sess})
+    assert st == 200
+    st, _ = http("POST", f"{sync_url}/v1/rooms/{room_id}/modules/{helper_id}/save", {"text": "def add(a, b):\n    return a + b\n"}, {"X-Session-Id": lin_sess})
+    assert st == 200
+
+    st, mod_lookup = http("GET", f"{sync_url}/internal/rooms/{room_id}/modules", headers={"X-Internal-Token": internal_token})
+    assert st == 200, (st, mod_lookup)
+    by_id = {m["module_id"]: m for m in mod_lookup.get("modules", [])}
+    h = by_id[helper_id]
+    assert h["owner"]["display_name"] == "Ada", h
+    assert isinstance(h["last_saved_by"], dict), h
+    assert h["last_saved_by"]["member_id"] == lin_id, h
+    assert h["last_saved_by"]["display_name"] == "Lin", h
+    u = by_id[unsaved_id]
+    assert u["last_saved_by"] is None, u
+
+    if "stub-permissions" not in exec_profiles:
+        st, run_res = http("POST", run_endpoint, {
+            "request_id": str(uuid.uuid4()),
+            "room_id": room_id,
+            "session_id": ada_sess,
+            "language": "python",
+            "source": {"kind": "saved", "target": "entry", "module_ids": [main_id]},
+        })
+        assert st == 200, (st, run_res)
+        f = run_res.get("failure")
+        assert isinstance(f, dict), run_res
+        assert f["name"] == "helper.py", f
+        assert f["owner"]["display_name"] == "Ada", f
+        assert f["last_saved_by"]["display_name"] == "Lin", f
+    print("OK")
+finally:
+    ws_lin.close()
+    ws_ada.close()
+PYEOF
+    )"
+    if [ "$(printf '%s' "$live_check" | tr -d '\r')" != "OK" ]; then
+      fail "us51-name-failing-module" "Live sync-service internal modules last_saved_by check failed: $live_check"
+      exit 1
+    fi
+    pass "sync-service" "US-51 internal modules lookup returns actual last_saved_by (Lin) and null for never-saved module"
+  fi
+fi
+
+pass "execution-service" "US-51 failing module attribution in Open mode (selected & unselected) and Pair mode verified"
 exit 0
