@@ -105,7 +105,7 @@ payload_noise='{
   "consent": true,
   "ai_enabled": true,
   "code": "import sys\nn = int(sys.stdin.read().strip() or \"100\")\nprint(f\"res:{n}\")",
-  "suggested_patch": "import sys\nn = int(sys.stdin.read().strip() or \"100\")\nprint(f\"res:{n}\")"
+  "suggested_patch": "import sys, time\nn = int(sys.stdin.read().strip() or \"100\")\ntime.sleep(0.05)\nprint(f\"res:{n}\")"
 }'
 
 resp_noise="$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "$base/v1/analyses/complexity" \
