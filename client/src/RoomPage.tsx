@@ -1833,13 +1833,13 @@ export default function RoomPage(props: RoomPageProps = {}) {
     }
   }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
 
-  const handleOpenImportModal = useCallback(() => {
+  const handleOpenImportModal = () => {
     const targetDoc = getActiveDoc() ?? docRef.current
     setImportHasExistingText((targetDoc?.getText('monaco').toString() ?? '').trim().length > 0)
     setImportError(null)
     setImportModalKey((k) => k + 1)
     setImportModalOpen(true)
-  }, [docRef, getActiveDoc])
+  }
 
   const handleSubmitGitHubImport = useCallback(
     async (payload: GitHubImportSubmitPayload) => {
