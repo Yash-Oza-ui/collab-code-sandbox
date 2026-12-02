@@ -63,6 +63,20 @@ public class RoomService {
      */
     public synchronized JoinOutcome join(String roomId, String sessionId,
                                          String displayName, String ownerToken) {
+        return join(roomId, sessionId, displayName, ownerToken, false);
+    }
+
+    /**
+     * Apply a join, optionally requiring the Host to be in a Pair room first.
+     *
+     * <p>With {@code requireHost} set, a new joiner without the owner token is refused with
+     * {@code HOST_NOT_PRESENT} in a Pair room until the Host has joined. The control socket
+     * uses this; the plain overload above never applies the rule, so server-side callers
+     * (and unit tests) that build a roster directly are not affected.
+     */
+    public synchronized JoinOutcome join(String roomId, String sessionId,
+                                         String displayName, String ownerToken,
+                                         boolean requireHost) {
         Room room = store.get(roomId);
         if (room == null || room.isClosed()) {
             return JoinOutcome.refused("ROOM_CLOSED");
@@ -82,7 +96,8 @@ public class RoomService {
         }
         // Pair mode: nobody but the Host can enter while the Host is not in the room.
         // A returning member (same session) was accepted above, so only new joiners wait.
-        if (room.getMode() == RoomMode.PAIR && !isOwner(room, ownerToken) && !hostIsPresent(room)) {
+        if (requireHost && room.getMode() == RoomMode.PAIR
+                && !isOwner(room, ownerToken) && !hostIsPresent(room)) {
             return JoinOutcome.refused("HOST_NOT_PRESENT");
         }
 
@@ -331,15 +346,8 @@ public class RoomService {
 
     // ----- helpers -----
 
-    /**
-     * Whether a Host is in the room. With the departure manager wired (the running
-     * service) this means a Host control socket is joined now; without it (plain unit
-     * tests) it falls back to a Host being on the roster.
-     */
+    /** Whether the room has a Host on its roster, that is, the Host has joined. */
     private boolean hostIsPresent(Room room) {
-        if (hostDepartures != null) {
-            return hostDepartures.isHostPresent(room.getRoomId());
-        }
         return room.getMembers().values().stream().anyMatch(m -> m.getRole() == Role.HOST);
     }
 

@@ -348,7 +348,7 @@ public class ControlHandler extends AbstractWebSocketHandler {
 
         String clientSessionId = (String) session.getAttributes().get(ATTR_SESSION_ID);
 
-        JoinOutcome outcome = roomService.join(roomId, clientSessionId, displayName, ownerToken);
+        JoinOutcome outcome = roomService.join(roomId, clientSessionId, displayName, ownerToken, true);
         if (!outcome.isJoined() && "ROOM_CLOSED".equals(outcome.getRefusedReason())) {
             session.close(new CloseStatus(CLOSE_ROOM_CLOSED, "Room is closed"));
             return;
