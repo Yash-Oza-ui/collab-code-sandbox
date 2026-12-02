@@ -3,6 +3,7 @@ package com.collabcode.execution.controller;
 import com.collabcode.execution.broadcast.RoomBroadcastService;
 import com.collabcode.execution.config.ExecutionLimitsProperties;
 import com.collabcode.execution.exception.*;
+import com.collabcode.execution.failure.FailureAttributor;
 import com.collabcode.execution.model.*;
 import com.collabcode.execution.permission.PermissionLookupResult;
 import com.collabcode.execution.permission.PermissionLookupService;
@@ -61,6 +62,7 @@ public class RunController {
     private final ExecutionLimitsProperties limitsProperties;
     private final com.collabcode.execution.analysis.AnalysisService analysisService;
     private final com.collabcode.execution.store.RunResultStore runResultStore;
+    private final FailureAttributor failureAttributor;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RunController(
@@ -71,7 +73,8 @@ public class RunController {
             SavedVersionReader savedVersionReader,
             ExecutionLimitsProperties limitsProperties,
             @org.springframework.beans.factory.annotation.Autowired(required = false) com.collabcode.execution.analysis.AnalysisService analysisService,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) com.collabcode.execution.store.RunResultStore runResultStore) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.collabcode.execution.store.RunResultStore runResultStore,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) FailureAttributor failureAttributor) {
         this.codeRunner = codeRunner;
         this.broadcastService = broadcastService;
         this.runQueueGate = runQueueGate;
@@ -80,6 +83,7 @@ public class RunController {
         this.limitsProperties = limitsProperties;
         this.analysisService = analysisService;
         this.runResultStore = runResultStore != null ? runResultStore : new com.collabcode.execution.store.RunResultStore();
+        this.failureAttributor = (failureAttributor != null) ? failureAttributor : new FailureAttributor(null);
     }
 
     public RunController(
@@ -90,7 +94,7 @@ public class RunController {
             SavedVersionReader savedVersionReader,
             ExecutionLimitsProperties limitsProperties,
             com.collabcode.execution.analysis.AnalysisService analysisService) {
-        this(codeRunner, broadcastService, runQueueGate, permissionLookupService, savedVersionReader, limitsProperties, analysisService, null);
+        this(codeRunner, broadcastService, runQueueGate, permissionLookupService, savedVersionReader, limitsProperties, analysisService, null, null);
     }
 
     public RunController(
@@ -100,7 +104,7 @@ public class RunController {
             PermissionLookupService permissionLookupService,
             SavedVersionReader savedVersionReader,
             ExecutionLimitsProperties limitsProperties) {
-        this(codeRunner, broadcastService, runQueueGate, permissionLookupService, savedVersionReader, limitsProperties, null, null);
+        this(codeRunner, broadcastService, runQueueGate, permissionLookupService, savedVersionReader, limitsProperties, null, null, null);
     }
 
     @PostMapping("/runs")
@@ -546,7 +550,13 @@ public class RunController {
 
         // Decision 9: failure (Open mode when failed and points to one module; null otherwise)
         if ("open".equals(mode) && snapshot != null && (result.getExitCode() != 0 || result.getFailureKind() != null)) {
-            FailureInfo failure = resolveFailure(result, snapshot, (SavedSource) req.getSource());
+            FailureInfo failure = failureAttributor.attributeFailure(
+                    req.getRoom_id(),
+                    req.getLanguage(),
+                    result,
+                    snapshot,
+                    (SavedSource) req.getSource()
+            );
             r.setFailure(failure);
         } else {
             r.setFailure(null);
@@ -571,65 +581,6 @@ public class RunController {
         r.setRunFiles(executedFileNames);
 
         return r;
-    }
-
-    private FailureInfo resolveFailure(ExecutionResult result, SnapshotResult snapshot, SavedSource source) {
-        if (result.isTimedOut()) {
-            return null; // Timeouts cannot be pinned to one module
-        }
-
-        List<SnapshotModule> modules = snapshot.getModules();
-        if (modules == null || modules.isEmpty()) {
-            return null;
-        }
-
-        // 1. If ExecutionResult explicitly named a failing module
-        String failingTarget = result.getFailingModule();
-        if (failingTarget != null) {
-            for (SnapshotModule m : modules) {
-                if (failingTarget.equalsIgnoreCase(m.getName()) || failingTarget.equals(m.getModule_id())) {
-                    return new FailureInfo(m.getModule_id(), m.getName(), m.getOwner(), m.getSaved_by());
-                }
-            }
-        }
-
-        // 2. If target was a single module, that module failed
-        if ("module".equals(source.getTarget()) && modules.size() == 1) {
-            SnapshotModule m = modules.get(0);
-            return new FailureInfo(m.getModule_id(), m.getName(), m.getOwner(), m.getSaved_by());
-        }
-
-        // 3. Pick the module whose name appears LAST in stderr (deepest traceback frame, V2.9).
-        //    If two modules tie on the same last-index, return null (ambiguous, V2.9 allows that).
-        String stderr = result.getStderr();
-        if (stderr != null && !stderr.isBlank()) {
-            SnapshotModule latestModule = null;
-            int latestIndex = -1;
-            boolean ambiguous = false;
-
-            for (SnapshotModule m : modules) {
-                int nameIdx = m.getName() != null ? stderr.lastIndexOf(m.getName()) : -1;
-                int idIdx = m.getModule_id() != null ? stderr.lastIndexOf(m.getModule_id()) : -1;
-                int maxIdx = Math.max(nameIdx, idIdx);
-
-                if (maxIdx >= 0) {
-                    if (maxIdx > latestIndex) {
-                        latestIndex = maxIdx;
-                        latestModule = m;
-                        ambiguous = false;
-                    } else if (maxIdx == latestIndex) {
-                        ambiguous = true;
-                    }
-                }
-            }
-
-            if (latestModule != null && !ambiguous) {
-                return new FailureInfo(latestModule.getModule_id(), latestModule.getName(),
-                        latestModule.getOwner(), latestModule.getSaved_by());
-            }
-        }
-
-        return null;
     }
 
     public static class UnsupportedLanguageException extends RuntimeException {
