@@ -111,7 +111,8 @@ a { color: inherit; text-decoration: none; }
 }
 .seg > button[aria-pressed="true"] { background: var(--brand); color: var(--onbrand); }
 .seg > button[aria-pressed="true"] svg { stroke: var(--onbrand) !important; }
-
+.seg > button:focus { outline: none; }
+.seg > button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 /* Screen 1: Create a Room */
 .display-name-screen { min-height: 100vh; width: 100%; background: var(--canvas); color: var(--text); }
 .create-app { display: flex; min-height: 100vh; }
@@ -191,27 +192,73 @@ a { color: inherit; text-decoration: none; }
   height: 32px; padding: 0 12px; border-radius: 10px;
   background: var(--brandsoft); color: var(--brand); font-size: 12.5px; font-weight: 600;
 }
-.cc-room-shell .room-participants button:hover { background: var(--brand); color: var(--onbrand); }
-
-.run-panel { display: flex; flex-direction: column; gap: 12px; }
-.run-panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.run-panel-controls-left { display: flex; align-items: center; gap: 10px; }
-.run-panel-label { font-size: 13px; font-weight: 600; color: var(--muted); }
-.run-panel-select, .run-panel-stdin {
-  font-family: var(--font-mono); font-size: 13px; color: var(--text);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+.participant-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-.run-panel-stdin { width: 100%; min-height: 72px; resize: vertical; }
+.cc-room-shell .room-participants button.participant-toggle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 700;
+}
+.cc-room-shell .room-participants button.participant-toggle:hover {
+  background: var(--brandsoft);
+  color: var(--brand);
+  border-color: var(--brand);
+}
+.participant-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.participant-actions.is-collapsed {
+  display: none;
+}
+.run-panel-stdin {
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+}
+.run-panel-stdin:focus {
+  border-color: var(--brand);
+}
 .output-text {
   margin: 0; padding: 12px; border-radius: 12px; background: var(--editor-bg);
   color: #f6f3ff; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap;
 }
 
+.cc-io-slot {
+  flex: none !important;
+  height: auto !important;
+}
 .cc-io-slot > div,
 .cc-io-slot .run-panel {
-  flex: 1;
+  flex: none;
+  height: auto;
   min-height: 0;
-  height: 100%;
+  overflow: hidden;
 }
 
 .cc-code-slot > div {
@@ -248,8 +295,6 @@ a { color: inherit; text-decoration: none; }
   color: var(--muted); font-size: 12px; font-weight: 700;
 }
 .rail-btn[aria-pressed="true"] { background: var(--brandsoft); color: var(--brand); }
-
-.run-btn,
 
 .room-mode-badge,
 .room-preset-badge,
@@ -666,9 +711,7 @@ a { color: inherit; text-decoration: none; }
     max-height: 100dvh;
     overflow: hidden;
   }
-  .cc-mobile-logo {
-    display: none !important;
-  }
+  .cc-mobile-logo { display: none; }
 }
 
 @media (max-width: 768px) {
@@ -689,7 +732,207 @@ a { color: inherit; text-decoration: none; }
   }
   .cc-phone-tabs > button { flex: 1; min-height: 40px; border-radius: 12px; color: var(--muted); font-weight: 700; font-size: 13.5px; }
   .cc-phone-tabs > button[aria-pressed="true"] { background: var(--brandsoft); color: var(--brand); border: 1px solid var(--brand); }
+  .cc-mobile-logo { display: inline-flex; align-items: center; }
 }
 .monaco-editor .iPadShowKeyboard {
   display: none !important;
+}
+
+/* US-29: Optional GitHub OAuth & Public Repository Import */
+.github-auth-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.github-user-badge {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-size: 0.825rem;
+  color: #1e293b;
+}
+
+.github-auth-button,
+.github-import-open-button {
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 0.825rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.github-import-open-button {
+  background: #24292f;
+  border-color: #24292f;
+  color: #ffffff;
+}
+
+.github-auth-button:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.github-import-open-button:hover:not(:disabled) {
+  background: #1b1f23;
+}
+
+.github-auth-error {
+  color: #dc2626;
+  font-size: 0.825rem;
+}
+
+.github-import-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 16px;
+}
+
+.github-import-dialog {
+  width: min(100%, 480px);
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
+}
+
+.github-import-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.github-import-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.github-import-close {
+  border: none;
+  background: transparent;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #64748b;
+}
+
+.github-import-subtitle {
+  margin: 0 0 12px;
+  font-size: 0.85rem;
+  color: #475569;
+}
+
+.github-import-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.github-import-tab {
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.github-import-tab.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.github-import-form {
+  display: grid;
+  gap: 12px;
+}
+
+.github-import-coords-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.github-import-field {
+  display: grid;
+  gap: 4px;
+}
+
+.github-import-field label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.github-import-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.github-import-confirm {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.875rem;
+}
+
+.github-import-confirm p {
+  margin: 0;
+}
+
+.github-import-error {
+  margin: 0;
+  color: #b91c1c;
+  font-size: 0.875rem;
+}
+
+.github-import-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.github-import-cancel,
+.github-import-submit {
+  padding: 7px 14px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.github-import-cancel {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+.github-import-submit {
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.github-import-submit:disabled,
+.github-import-cancel:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }

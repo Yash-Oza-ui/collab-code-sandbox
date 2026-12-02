@@ -222,3 +222,77 @@ fi
 
 pass ai-ml-service "output mismatch fails closed without verified label (US-66, FR36.3)"
 
+# 6. Test (Bug #264): Non-compiling fix against silent original code must NEVER verify
+payload_compile_silent='{
+  "request_id": "da9f8b76-1c0d-4f4a-5b67-456789abcdef",
+  "room_id": "room-us66-test",
+  "analysis_id": "ec0f9d87-2f1a-4e5b-6c78-456789abcdef",
+  "request_type": "complexity",
+  "language": "python",
+  "consent": false,
+  "ai_enabled": false,
+  "code": "import sys, time\nn = int(sys.stdin.read().strip() or \"100\")\ntime.sleep(0.08)",
+  "suggested_patch": "def broken(:"
+}'
+
+resp_compile_silent="$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "$base/v1/analyses/complexity" \
+  -H "Content-Type: application/json" \
+  -d "$payload_compile_silent")"
+
+status_compile_silent="$(echo "$resp_compile_silent" | grep 'HTTP_STATUS:' | cut -d':' -f2)"
+body_compile_silent="$(echo "$resp_compile_silent" | grep -v 'HTTP_STATUS:')"
+
+if [ "$status_compile_silent" != "200" ]; then
+  fail ai-ml-service "expected HTTP 200 on non-compiling fix payload, got $status_compile_silent. Body: $body_compile_silent"
+  exit 1
+fi
+
+if ! echo "$body_compile_silent" | grep -q '"verified":false'; then
+  fail ai-ml-service "Bug #264 regression: non-compiling fix on silent original returned verified:true! Body: $body_compile_silent"
+  exit 1
+fi
+
+if ! echo "$body_compile_silent" | grep -qi "compile"; then
+  fail ai-ml-service "expected compile failure reason for non-compiling fix, got: $body_compile_silent"
+  exit 1
+fi
+
+pass ai-ml-service "non-compiling fix against silent original fails closed with compile error (Bug #264)"
+
+# 7. Test (Bug #264): Crashing fix (non-zero exit) against silent original code must NOT verify
+payload_crash_silent='{
+  "request_id": "ea0f9b87-2c1d-4f5b-6c78-456789abcdef",
+  "room_id": "room-us66-test",
+  "analysis_id": "fd1f0e98-3f2b-4a6c-7d89-456789abcdef",
+  "request_type": "complexity",
+  "language": "python",
+  "consent": false,
+  "ai_enabled": false,
+  "code": "import sys, time\nn = int(sys.stdin.read().strip() or \"100\")\ntime.sleep(0.08)",
+  "suggested_patch": "raise RuntimeError(\"boom\")"
+}'
+
+resp_crash_silent="$(curl -s -w "\nHTTP_STATUS:%{http_code}" -X POST "$base/v1/analyses/complexity" \
+  -H "Content-Type: application/json" \
+  -d "$payload_crash_silent")"
+
+status_crash_silent="$(echo "$resp_crash_silent" | grep 'HTTP_STATUS:' | cut -d':' -f2)"
+body_crash_silent="$(echo "$resp_crash_silent" | grep -v 'HTTP_STATUS:')"
+
+if [ "$status_crash_silent" != "200" ]; then
+  fail ai-ml-service "expected HTTP 200 on crashing fix payload, got $status_crash_silent. Body: $body_crash_silent"
+  exit 1
+fi
+
+if ! echo "$body_crash_silent" | grep -q '"verified":false'; then
+  fail ai-ml-service "Bug #264 regression: crashing fix on silent original returned verified:true! Body: $body_crash_silent"
+  exit 1
+fi
+
+if ! echo "$body_crash_silent" | grep -qi "failed to compile or crashed"; then
+  fail ai-ml-service "expected crash/compile failure explanation, got: $body_crash_silent"
+  exit 1
+fi
+
+pass ai-ml-service "crashing fix against silent original fails closed with execution failure reason (Bug #264)"
+

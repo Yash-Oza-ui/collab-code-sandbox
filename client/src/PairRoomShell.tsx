@@ -22,6 +22,7 @@ export interface PairRoomShellProps {
   isExporting?: boolean;
   onLogoClick?: () => void;
   onOpenLog?: () => void;
+  topActions?: ReactNode;
   bannerPane?: ReactNode;
   codePane: ReactNode;
   outputPane: ReactNode;
@@ -42,6 +43,7 @@ export function PairRoomShell({
   isExporting = false,
   onLogoClick,
   onOpenLog,
+  topActions,
   bannerPane,
   codePane,
   outputPane,
@@ -184,7 +186,7 @@ export function PairRoomShell({
             type="button"
             className="cc-mobile-logo"
             onClick={onLogoClick}
-            style={{ display: 'inline-flex', alignItems: 'center' }}
+            aria-label="CollabCode"
           >
             <CollabCodeLogo variant="compact" size={26} />
           </button>
@@ -215,6 +217,7 @@ export function PairRoomShell({
           </span>
 
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {topActions}
             {participants.length > 0 && (
               <button
                 type="button"

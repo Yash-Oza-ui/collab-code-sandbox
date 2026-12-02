@@ -88,6 +88,15 @@ import {
 } from './exportZip'
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
+import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
+import {
+  fetchGitHubSession,
+  GITHUB_OAUTH_RETURN_KEY,
+  importGitHubFile,
+  logoutGitHub,
+  startGitHubLogin,
+  type GitHubSessionState,
+} from './githubApi'
 
 export interface RoomPageProps {
   /**
@@ -123,6 +132,8 @@ export interface RoomPageProps {
     joinTimeoutMs?: number
     executionApiUrl?: string
     fetchFn?: typeof fetch
+    githubFetchFn?: typeof fetch
+    navigateExternal?: (url: string) => void
   }
   /**
    * Opens another page (default: a full page load). Used after the Host regenerates the link
@@ -210,6 +221,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
   >([])
   const [roleChangeError, setRoleChangeError] = useState<string | null>(null)
   const [changingRoleFor, setChangingRoleFor] = useState<string | null>(null)
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null)
   const isObserver = role?.toLowerCase() === 'observer'
   // In Open mode, editing requires being the owner or in the writers set (US-43, FR22.2)
   const activeModule = workspaceModules.find((m) => m.module_id === activeModuleId)
@@ -1744,6 +1756,140 @@ export default function RoomPage(props: RoomPageProps = {}) {
     time: string
     detail: string
   }>>([])
+  const [githubSession, setGithubSession] = useState<GitHubSessionState>({
+    authenticated: false,
+    github_username: null,
+    avatar_url: null,
+  })
+  const [githubAuthBusy, setGithubAuthBusy] = useState(false)
+  const [githubAuthError, setGithubAuthError] = useState<string | null>(null)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importModalKey, setImportModalKey] = useState(0)
+  const [importHasExistingText, setImportHasExistingText] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
+
+  const canImportCode = !isObserver && !isEditorReadOnly
+
+  useEffect(() => {
+    if (joinStatus !== 'joined') return
+    let cancelled = false
+    const sessionFetch = wsOptions?.githubFetchFn ?? fetch
+    void fetchGitHubSession({
+      syncWsUrl: wsOptions?.syncWsUrl,
+      fetchFn: sessionFetch,
+    }).then((res) => {
+      if (!cancelled && res.ok) {
+        setGithubSession(res.data)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [joinStatus, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
+
+  const handleGitHubSignIn = useCallback(async () => {
+    setGithubAuthError(null)
+    setGithubAuthBusy(true)
+    try {
+      const res = await startGitHubLogin({
+        syncWsUrl: wsOptions?.syncWsUrl,
+        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+      })
+      if (!res.ok) {
+        setGithubAuthError(res.error)
+        return
+      }
+      try {
+        sessionStorage.setItem(
+          GITHUB_OAUTH_RETURN_KEY,
+          `${window.location.pathname}${window.location.search}`,
+        )
+      } catch {
+        // Storage may be disabled
+      }
+      const goExternal = wsOptions?.navigateExternal ?? ((url: string) => window.location.assign(url))
+      goExternal(res.data.authorization_url)
+    } finally {
+      setGithubAuthBusy(false)
+    }
+  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.navigateExternal, wsOptions?.syncWsUrl])
+
+  const handleGitHubSignOut = useCallback(async () => {
+    setGithubAuthError(null)
+    setGithubAuthBusy(true)
+    try {
+      const res = await logoutGitHub({
+        syncWsUrl: wsOptions?.syncWsUrl,
+        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+      })
+      if (!res.ok) {
+        setGithubAuthError(res.error)
+        return
+      }
+      setGithubSession(res.data)
+    } finally {
+      setGithubAuthBusy(false)
+    }
+  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
+
+  const handleOpenImportModal = () => {
+    const targetDoc = getActiveDoc() ?? docRef.current
+    setImportHasExistingText((targetDoc?.getText('monaco').toString() ?? '').trim().length > 0)
+    setImportError(null)
+    setImportModalKey((k) => k + 1)
+    setImportModalOpen(true)
+  }
+
+  const handleSubmitGitHubImport = useCallback(
+    async (payload: GitHubImportSubmitPayload) => {
+      const sessionId = sessionIdRef.current
+      if (!roomId || !sessionId || !canImportCode) {
+        setImportError('You do not have permission to import into this editor.')
+        return
+      }
+      setImportError(null)
+      setImportBusy(true)
+      try {
+        const res = await importGitHubFile(
+          {
+            roomId,
+            sessionId,
+            url: payload.url,
+            owner: payload.owner,
+            repo: payload.repo,
+            path: payload.path,
+            ref: payload.ref,
+            moduleId: roomMode?.mode === 'open' ? activeModuleIdRef.current ?? undefined : undefined,
+          },
+          {
+            syncWsUrl: wsOptions?.syncWsUrl,
+            fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
+          },
+        )
+        if (!res.ok) {
+          setImportError(res.error)
+          return
+        }
+        const targetDoc = getActiveDoc() ?? docRef.current
+        if (targetDoc) {
+          targetDoc.transact(() => {
+            const ytext = targetDoc.getText('monaco')
+            if (ytext.length > 0) {
+              ytext.delete(0, ytext.length)
+            }
+            if (res.data.content.length > 0) {
+              ytext.insert(0, res.data.content)
+            }
+          })
+        }
+        setImportModalOpen(false)
+      } finally {
+        setImportBusy(false)
+      }
+    },
+    [canImportCode, docRef, getActiveDoc, roomId, roomMode?.mode, wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl],
+  )
 
   const approvedWorkspaceModules = workspaceModules.filter((m) => !m.pending)
   const isOpenModeEmpty = roomMode?.mode === 'open' && approvedWorkspaceModules.length === 0
@@ -1839,12 +1985,64 @@ export default function RoomPage(props: RoomPageProps = {}) {
   }
 
   return (
+    <>
     <PairRoomShell
       roomTitle={roomId ?? ''}
       subtitle={roomMode?.mode === 'open' ? 'Open room' : 'Pair room'}
       onLogoClick={() => navigate('/')}
       onInvite={() => void navigator.clipboard?.writeText(window.location.href)}
       onOpenLog={() => { if (!auditLogOpen) void handleToggleAuditLog(); }}
+      topActions={
+        joinStatus === 'joined' ? (
+          <div className="github-auth-controls" data-testid="github-auth-controls">
+            {githubSession.authenticated && githubSession.github_username ? (
+              <>
+                <span className="github-user-badge" data-testid="github-user-badge">
+                  GitHub: @{githubSession.github_username}
+                </span>
+                <button
+                  type="button"
+                  className="github-auth-button"
+                  data-testid="github-logout-button"
+                  onClick={() => void handleGitHubSignOut()}
+                  disabled={githubAuthBusy}
+                >
+                  {githubAuthBusy ? 'Signing out...' : 'Sign out'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="github-auth-button"
+                data-testid="github-login-button"
+                onClick={() => void handleGitHubSignIn()}
+                disabled={githubAuthBusy}
+              >
+                {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
+              </button>
+            )}
+            {githubAuthError && (
+              <span
+                className="github-auth-error"
+                data-testid="github-auth-error"
+                role="alert"
+              >
+                {githubAuthError}
+              </span>
+            )}
+            {canImportCode && (
+              <button
+                type="button"
+                className="github-import-open-button"
+                data-testid="github-import-button"
+                onClick={handleOpenImportModal}
+              >
+                Import from GitHub
+              </button>
+            )}
+          </div>
+        ) : null
+      }
       participants={roster.map((m, idx) => ({
         id: m.member_id,
         name: m.display_name,
@@ -1962,6 +2160,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
               onSaveModule={handleSaveModule}
               savingModuleId={savingModuleId}
             />
+          )}
+          {docError && (
+            <span
+              className="room-doc-error-badge"
+              data-testid="room-doc-error"
+              role="alert"
+              style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}
+            >
+              ⚠️ {docError}
+            </span>
           )}
           <div className="editor-wrap">
             <div className="editor-bar">
@@ -2153,6 +2361,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 {roster.map((member, idx) => {
                   const isSelf = member.member_id === myMemberId
                   const isMemberObserver = member.role.toLowerCase() === 'observer'
+                  const isExpanded = expandedMemberId === member.member_id
+                  const canShowActions = isHost && !isSelf && member.role.toLowerCase() !== 'host'
                   const presenceColor =
                     activePresence.find((p) => p.member.member_id === member.member_id)?.color ??
                     ['#2f5fe0', '#c2410c', '#0f7a55', '#7c3aed', '#db2777'][idx % 5]
@@ -2183,91 +2393,109 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
                           {member.role}
                         </span>
+
+                        {canShowActions && (
+                          <button
+                            type="button"
+                            className="participant-toggle"
+                            aria-expanded={isExpanded}
+                            aria-label={
+                              isExpanded
+                                ? `Hide actions for ${member.display_name}`
+                                : `Show actions for ${member.display_name}`
+                            }
+                            onClick={() =>
+                              setExpandedMemberId((prev) => (prev === member.member_id ? null : member.member_id))
+                            }
+                          >
+                            {isExpanded ? '−' : '+'}
+                          </button>
+                        )}
                       </div>
 
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {role?.toLowerCase() === 'host' && !isSelf && !isMemberObserver && (
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                            onClick={() => void handleMakeObserver(member)}
-                            disabled={changingRoleFor === member.member_id}
-                          >
-                            {changingRoleFor === member.member_id ? 'Changing...' : 'Make Observer'}
-                          </button>
-                        )}
+                      {isMemberObserver && (
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Read-only</span>
+                      )}
 
-                        {isMemberObserver && (
-                          <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center' }}>Read-only</span>
-                        )}
-
-                        {roomMode?.mode === 'pair' && isHost && !isSelf && !isMemberObserver && member.role.toLowerCase() === 'participant' && (
-                          member.permissions?.can_edit ? (
-                            <button
-                              type="button"
-                              className="btn tonal"
-                              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`toggle-edit-access-${member.member_id}`}
-                              onClick={() => void handleToggleEditAccess(member, false)}
-                              disabled={changingEditFor === member.member_id}
-                            >
-                              {changingEditFor === member.member_id ? 'Changing...' : 'Revoke Edit'}
-                            </button>
-                          ) : (
+                      {canShowActions && (
+                        <div className={isExpanded ? 'participant-actions' : 'participant-actions is-collapsed'}>
+                          {role?.toLowerCase() === 'host' && !isMemberObserver && (
                             <button
                               type="button"
                               className="btn quiet"
                               style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`toggle-edit-access-${member.member_id}`}
-                              onClick={() => void handleToggleEditAccess(member, true)}
-                              disabled={changingEditFor === member.member_id}
+                              onClick={() => void handleMakeObserver(member)}
+                              disabled={changingRoleFor === member.member_id}
                             >
-                              {changingEditFor === member.member_id ? 'Changing...' : 'Grant Edit'}
+                              {changingRoleFor === member.member_id ? 'Changing...' : 'Make Observer'}
                             </button>
-                          )
-                        )}
+                          )}
 
-                        {isHost && !isSelf && !isMemberObserver && member.role.toLowerCase() !== 'host' && (
-                          member.permissions?.run_denied_reason === 'run_revoked' ? (
+                          {roomMode?.mode === 'pair' && !isMemberObserver && member.role.toLowerCase() === 'participant' && (
+                            member.permissions?.can_edit ? (
+                              <button
+                                type="button"
+                                className="btn tonal"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`toggle-edit-access-${member.member_id}`}
+                                onClick={() => void handleToggleEditAccess(member, false)}
+                                disabled={changingEditFor === member.member_id}
+                              >
+                                {changingEditFor === member.member_id ? 'Changing...' : 'Revoke Edit'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`toggle-edit-access-${member.member_id}`}
+                                onClick={() => void handleToggleEditAccess(member, true)}
+                                disabled={changingEditFor === member.member_id}
+                              >
+                                {changingEditFor === member.member_id ? 'Changing...' : 'Grant Edit'}
+                              </button>
+                            )
+                          )}
+
+                          {!isMemberObserver && (
+                            member.permissions?.run_denied_reason === 'run_revoked' ? (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`run-on-${member.member_id}`}
+                                onClick={() => void handleToggleMemberRun(member, true)}
+                                disabled={changingRunFor === member.member_id}
+                              >
+                                {changingRunFor === member.member_id ? 'Changing...' : 'Turn on Run'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`run-off-${member.member_id}`}
+                                onClick={() => void handleToggleMemberRun(member, false)}
+                                disabled={changingRunFor === member.member_id}
+                              >
+                                {changingRunFor === member.member_id ? 'Changing...' : 'Turn off Run'}
+                              </button>
+                            )
+                          )}
+
+                          {member.role.toLowerCase() === 'participant' && (
                             <button
                               type="button"
                               className="btn quiet"
                               style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`run-on-${member.member_id}`}
-                              onClick={() => void handleToggleMemberRun(member, true)}
-                              disabled={changingRunFor === member.member_id}
+                              data-testid={`make-host-${member.member_id}`}
+                              onClick={() => handleMakeHost(member)}
+                              disabled={busyHostAction !== null}
                             >
-                              {changingRunFor === member.member_id ? 'Changing...' : 'Turn on Run'}
+                              {busyHostAction === `make-host:${member.member_id}` ? 'Changing...' : 'Make Host'}
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn quiet"
-                              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`run-off-${member.member_id}`}
-                              onClick={() => void handleToggleMemberRun(member, false)}
-                              disabled={changingRunFor === member.member_id}
-                            >
-                              {changingRunFor === member.member_id ? 'Changing...' : 'Turn off Run'}
-                            </button>
-                          )
-                        )}
+                          )}
 
-                        {isHost && !isSelf && member.role.toLowerCase() === 'participant' && (
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                            data-testid={`make-host-${member.member_id}`}
-                            onClick={() => handleMakeHost(member)}
-                            disabled={busyHostAction !== null}
-                          >
-                            {busyHostAction === `make-host:${member.member_id}` ? 'Changing...' : 'Make Host'}
-                          </button>
-                        )}
-
-                        {isHost && !isSelf && member.role.toLowerCase() !== 'host' && (
                           <button
                             type="button"
                             className="btn danger-btn"
@@ -2278,8 +2506,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                           >
                             {busyHostAction === `remove:${member.member_id}` ? 'Removing...' : 'Remove'}
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </li>
                   )
                 })}
@@ -2478,5 +2706,23 @@ export default function RoomPage(props: RoomPageProps = {}) {
         </div>
       }
     />
+    <GitHubImportModal
+      key={importModalKey}
+      open={importModalOpen}
+      hasExistingText={importHasExistingText}
+      targetLabel={
+        roomMode?.mode === 'open'
+          ? activeModule?.name ?? 'Active module'
+          : getEntryFileName(currentLanguage)
+      }
+      busy={importBusy}
+      error={importError}
+      onClose={() => {
+        setImportModalOpen(false)
+        setImportError(null)
+      }}
+      onSubmit={handleSubmitGitHubImport}
+    />
+    </>
   )
 }

@@ -167,25 +167,6 @@ export function RunPanel({
         >
           {running ? 'Running...' : '▶ Run'}
         </button>
-
-        {/* Collapse / expand */}
-        <button
-          type="button"
-          className="btn quiet"
-          data-testid="run-panel-toggle"
-          aria-label={collapsed ? 'Expand run panel' : 'Collapse run panel'}
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed((value) => !value)}
-          title={collapsed ? 'Expand console' : 'Collapse console'}
-          style={{
-            width: 34,
-            height: 34,
-            padding: 0,
-            flexShrink: 0,
-          }}
-        >
-          {collapsed ? '▲' : '▼'}
-        </button>
       </div>
 
       {/* Console content */}
@@ -200,10 +181,6 @@ export function RunPanel({
         >
           {tab === 'input' ? (
             <>
-              <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                Program standard input (stdin) passed to your run.
-              </span>
-
               <textarea
                 id="run-stdin-input"
                 data-testid="stdin-textarea"
