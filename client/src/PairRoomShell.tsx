@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CollabCodeLogo } from './CollabCodeLogo';
 
 export type PhoneTab = 'code' | 'output' | 'people';
@@ -180,7 +180,12 @@ export function PairRoomShell({
         }}
       >
         <header className="room-top">
-          <button type="button" className="cc-mobile-logo" onClick={onLogoClick} style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="cc-mobile-logo"
+            onClick={onLogoClick}
+            style={{ display: 'inline-flex', alignItems: 'center' }}
+          >
             <CollabCodeLogo variant="compact" size={26} />
           </button>
           <strong
