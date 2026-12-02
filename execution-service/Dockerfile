@@ -2,27 +2,22 @@
 # Multi-stage build: compile with Maven, then run with a slim JRE image.
 # Java 21 (Temurin) – matches the Java version in pom.xml and CI (T-09).
 
-# ── Stage 1: build ──────────────────────────────────────────────────────────
-FROM eclipse-temurin:21-jdk-alpine AS build
+# ── Stage 1: build ────────────────────────────────────────────────────────────
+FROM maven:3.9-eclipse-temurin-21-alpine AS build
 
 WORKDIR /build
 
-# Ensure curl is available for Maven wrapper fallback
-RUN apk add --no-cache curl
-
-# Copy Maven wrapper and POM first (layer-cached until pom.xml changes).
-COPY mvnw mvnw.cmd ./
-COPY .mvn .mvn
+# Copy POM first (layer-cached until pom.xml changes).
 COPY pom.xml .
 
 # Download dependencies (cached unless pom.xml changes).
-RUN chmod +x mvnw && ./mvnw -B dependency:go-offline -q
+RUN mvn dependency:go-offline -q
 
 # Copy source and build.
 COPY src src
-RUN ./mvnw -B package -DskipTests -q
+RUN mvn -B package -DskipTests -q
 
-# ── Stage 2: run ─────────────────────────────────────────────────────────────
+# ── Stage 2: run ──────────────────────────────────────────────────────────────
 FROM eclipse-temurin:21-jre-alpine AS runtime
 
 RUN apk add --no-cache docker-cli

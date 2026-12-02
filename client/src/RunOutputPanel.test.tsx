@@ -440,4 +440,61 @@ describe('RunOutputPanel (T-11 / US-08)', () => {
       expect(errEl?.textContent).toBe('Could not share run result. Try again.')
     })
   })
+
+  describe('US-51 / FR28 failing module attribution', () => {
+    it('renders failing module name, owner display name and last saved by display name', async () => {
+      const c = await render({
+        ...base,
+        exit_code: 1,
+        failure_kind: 'non_zero_exit',
+        failure: {
+          module_id: 'mod_5Lm8Np2Qr4St',
+          name: 'helper.py',
+          owner: { member_id: 'm_7a3c9f', display_name: 'Ada' },
+          last_saved_by: { member_id: 'm_4b19d2', display_name: 'Lin' },
+        },
+      })
+
+      const failureEl = c.querySelector('[data-testid="run-output-failure"]')
+      expect(failureEl).not.toBeNull()
+      expect(text(c, 'run-failure-module-name')).toBe('helper.py')
+      expect(text(c, 'run-failure-owner')).toContain('Owner: Ada')
+      expect(text(c, 'run-failure-saver')).toContain('last saved by Lin')
+
+      // Member IDs must never be rendered in user-facing text (NFR8.2)
+      expect(c.textContent).not.toContain('m_7a3c9f')
+      expect(c.textContent).not.toContain('m_4b19d2')
+    })
+
+    it('renders cleanly when a failing module was never saved (last_saved_by: null)', async () => {
+      const c = await render({
+        ...base,
+        exit_code: 1,
+        failure_kind: 'non_zero_exit',
+        failure: {
+          module_id: 'mod_unsaved',
+          name: 'helper.py',
+          owner: { member_id: 'm_ada', display_name: 'Ada' },
+          last_saved_by: undefined,
+        },
+      })
+
+      expect(c.querySelector('[data-testid="run-output-failure"]')).not.toBeNull()
+      expect(text(c, 'run-failure-module-name')).toBe('helper.py')
+      expect(text(c, 'run-failure-owner')).toContain('Owner: Ada')
+      expect(c.querySelector('[data-testid="run-failure-saver"]')).toBeNull()
+    })
+
+    it('does not render failure attribution element when failure is null (e.g. timeout or unpinned error)', async () => {
+      const c = await render({
+        ...base,
+        exit_code: 1,
+        failure_kind: 'non_zero_exit',
+        failure: null,
+      })
+
+      expect(c.querySelector('[data-testid="run-output-failure"]')).toBeNull()
+      expect(text(c, 'run-output-outcome')).toBe('Exited with code 1')
+    })
+  })
 })
