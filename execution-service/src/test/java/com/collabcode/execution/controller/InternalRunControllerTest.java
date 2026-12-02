@@ -169,9 +169,77 @@ class InternalRunControllerTest {
                 .andExpect(jsonPath("$.completed_runs.length()").value(3))
                 .andExpect(jsonPath("$.completed_runs[0].input").value("100"))
                 .andExpect(jsonPath("$.completed_runs[0].runtimes_ms.length()").value(1))
-                .andExpect(jsonPath("$.completed_runs[0].output").exists());
+                .andExpect(jsonPath("$.completed_runs[0].output").exists())
+                .andExpect(jsonPath("$.completed_runs[0].exit_code").value(0))
+                .andExpect(jsonPath("$.completed_runs[0].failed").value(false))
+                .andExpect(jsonPath("$.completed_runs[0].timed_out").value(false))
+                .andExpect(jsonPath("$.completed_runs[0].oom_killed").value(false));
 
         verify(codeRunner, times(3)).execute(any(RunSpec.class));
+        verifyNoInteractions(broadcastService);
+    }
+
+    @Test
+    @DisplayName("US-66 (#264): measurement surfaces compile/runtime failure metadata and fails fast without exposing stderr")
+    void measurement_failure_returnsFailureMetadataWithoutStderr() throws Exception {
+        reset(codeRunner, broadcastService);
+
+        String syntaxBody = """
+                {
+                  "request_id": "%s",
+                  "room_id": "%s",
+                  "purpose": "measurement",
+                  "language": "python",
+                  "code": "# syntax_error",
+                  "inputs": ["100", "200", "400"],
+                  "repeats": 1
+                }
+                """.formatted(REQ_ID, ROOM_ID);
+
+        mockMvc.perform(post("/internal/runs")
+                        .header("X-Internal-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(syntaxBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed_runs.length()").value(1))
+                .andExpect(jsonPath("$.completed_runs[0].input").value("100"))
+                .andExpect(jsonPath("$.completed_runs[0].exit_code").value(1))
+                .andExpect(jsonPath("$.completed_runs[0].failure_kind").value("compile_error"))
+                .andExpect(jsonPath("$.completed_runs[0].failed").value(true))
+                .andExpect(jsonPath("$.completed_runs[0].timed_out").value(false))
+                .andExpect(jsonPath("$.completed_runs[0].oom_killed").value(false))
+                .andExpect(jsonPath("$.completed_runs[0].failure_reason")
+                        .value("Compilation or syntax error reported."))
+                .andExpect(jsonPath("$.completed_runs[0].stderr").doesNotExist());
+
+        verify(codeRunner, times(1)).execute(any(RunSpec.class));
+
+        reset(codeRunner);
+        String runtimeErrBody = """
+                {
+                  "request_id": "%s",
+                  "room_id": "%s",
+                  "purpose": "measurement",
+                  "language": "python",
+                  "code": "# stderr crash",
+                  "inputs": ["100", "200"],
+                  "repeats": 1
+                }
+                """.formatted(REQ_ID, ROOM_ID);
+
+        mockMvc.perform(post("/internal/runs")
+                        .header("X-Internal-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(runtimeErrBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completed_runs.length()").value(1))
+                .andExpect(jsonPath("$.completed_runs[0].exit_code").value(2))
+                .andExpect(jsonPath("$.completed_runs[0].failure_kind").value("non_zero_exit"))
+                .andExpect(jsonPath("$.completed_runs[0].failed").value(true))
+                .andExpect(jsonPath("$.completed_runs[0].failure_reason")
+                        .value("Program exited with a non-zero status (exit code 2)."));
+
+        verify(codeRunner, times(1)).execute(any(RunSpec.class));
         verifyNoInteractions(broadcastService);
     }
 
