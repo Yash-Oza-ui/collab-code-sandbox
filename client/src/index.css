@@ -223,6 +223,9 @@ a { color: inherit; text-decoration: none; }
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
+.participant-actions.is-collapsed {
+  display: none;
+}
 .run-panel-stdin {
   width: 100%;
   height: 48px;

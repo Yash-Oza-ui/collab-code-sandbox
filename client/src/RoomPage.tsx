@@ -1964,6 +1964,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
               savingModuleId={savingModuleId}
             />
           )}
+          {docError && (
+            <span
+              className="room-doc-error-badge"
+              data-testid="room-doc-error"
+              role="alert"
+              style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}
+            >
+              ⚠️ {docError}
+            </span>
+          )}
           <div className="editor-wrap">
             <div className="editor-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2210,8 +2220,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         <span style={{ fontSize: 12, color: 'var(--muted)' }}>Read-only</span>
                       )}
 
-                      {isExpanded && canShowActions && (
-                        <div className="participant-actions">
+                      {canShowActions && (
+                        <div className={isExpanded ? 'participant-actions' : 'participant-actions is-collapsed'}>
                           {role?.toLowerCase() === 'host' && !isMemberObserver && (
                             <button
                               type="button"
