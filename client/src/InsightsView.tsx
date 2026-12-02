@@ -379,6 +379,15 @@ export default function InsightsView({
                 <div className="insights-row">
                   <button
                     type="button"
+                    className="btn tonal"
+                    data-testid="insight-action-measure"
+                    disabled={busyTask === 'complexity'}
+                    onClick={() => void submitAnalysis('complexity', false)}
+                  >
+                    {busyTask === 'complexity' ? 'Measuring...' : 'Measure growth (no AI)'}
+                  </button>
+                  <button
+                    type="button"
                     className="btn primary"
                     data-testid="insight-action-complexity"
                     disabled={busyTask === 'complexity'}

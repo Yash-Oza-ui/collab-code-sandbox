@@ -384,4 +384,33 @@ class RoomServiceTest {
         assertThat(returned.getMember().getRole()).isEqualTo(Role.HOST);
         assertThat(service.roster(room.getRoomId())).hasSize(3);
     }
+
+    @Test
+    void requireHost_pairRoomRefusesNewJoinerUntilHostJoins() {
+        Room room = pairRoom("teach_interview", "secret");
+
+        JoinOutcome early = service.join(room.getRoomId(), "sess-guest", "Lin", null, true);
+        assertThat(early.isJoined()).isFalse();
+        assertThat(early.getRefusedReason()).isEqualTo("HOST_NOT_PRESENT");
+        assertThat(service.roster(room.getRoomId())).isEmpty();
+
+        assertThat(service.join(room.getRoomId(), "sess-host", "Ada", "secret", true).isJoined()).isTrue();
+        assertThat(service.join(room.getRoomId(), "sess-guest", "Lin", null, true).isJoined()).isTrue();
+        assertThat(service.roster(room.getRoomId())).hasSize(2);
+    }
+
+    @Test
+    void requireHost_returningMemberAndOpenModeAreNotRefused() {
+        Room pair = pairRoom("teach_interview", "secret");
+        JoinOutcome host = service.join(pair.getRoomId(), "sess-host", "Ada", "secret", true);
+        JoinOutcome guest = service.join(pair.getRoomId(), "sess-guest", "Lin", null, true);
+        // The Host is gone from the roster; a member who is already in still reconnects.
+        pair.getMembers().remove(host.getMember().getMemberId());
+        JoinOutcome again = service.join(pair.getRoomId(), "sess-guest", "Lin", null, true);
+        assertThat(again.isJoined()).isTrue();
+        assertThat(again.getMember().getMemberId()).isEqualTo(guest.getMember().getMemberId());
+
+        Room open = openRoom("other-secret");
+        assertThat(service.join(open.getRoomId(), "sess-open", "Max", null, true).isJoined()).isTrue();
+    }
 }

@@ -630,6 +630,29 @@ export default function RoomPage(props: RoomPageProps = {}) {
   )
 
   const showRunResult = useCallback((data: RunResponseData) => {
+    // Run history lists every result this client is shown, including runs started by
+    // other people (the run-result frame), not only the ones started here.
+    const passed = !data.timed_out && !data.oom_killed && data.exit_code === 0
+    const runnerId = data.runner?.member_id
+    const rosterName = runnerId
+      ? rosterRef.current.find((m) => m.member_id === runnerId)?.display_name
+      : undefined
+    const ranAt = data.ran_at ? new Date(data.ran_at) : null
+    const historyTime = new Date(ranAt && !Number.isNaN(ranAt.getTime()) ? ranAt : Date.now())
+      .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    setRunHistory((prev) => {
+      if (prev.some((h) => h.id === data.request_id)) return prev
+      return [{
+        id: data.request_id,
+        who: rosterName || data.runner?.display_name || 'Someone',
+        ok: passed,
+        time: historyTime,
+        detail: passed
+          ? (data.stdout?.trim() || 'Passed (exit 0)')
+          : (data.stderr?.trim() || `Failed (exit ${data.exit_code})`),
+        ms: Math.round(data.execution_time_ms),
+      }, ...prev]
+    })
     setRunOutput((prev) => {
       if (prev && prev.request_id === data.request_id) {
         if (prev.visibility !== data.visibility && data.visibility === 'room') {
@@ -1275,7 +1298,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
   async function handleToggleAuditLog() {
     const nextOpen = !auditLogOpen
     setAuditLogOpen(nextOpen)
-    if (!nextOpen || !roomId) return
+    if (!nextOpen) return
+    await loadAuditLog()
+  }
+
+  // Fetch the full log and merge it with entries that already arrived live. Opening the
+  // Log tab always calls this, so a failed or stale first load is retried.
+  async function loadAuditLog() {
+    if (!roomId) return
     const sessionId = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
     setAuditLogLoading(true)
     setAuditLogError(null)
@@ -2230,13 +2260,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
         })
         const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
         if (result.ok) {
+          // showRunResult also adds the run to the history, once per request_id.
           showRunResult(result.data)
-          const passed = !result.data.timed_out && !result.data.oom_killed && result.data.exit_code === 0
-          setRunHistory((prev) => [{
-            id: result.data.request_id, who: displayName || 'You', ok: passed, time,
-            detail: passed ? (result.data.stdout?.trim() || 'Passed (exit 0)') : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
-            ms: Math.round(result.data.execution_time_ms),
-          }, ...prev])
         } else {
           setOpenRunError(result.error || 'Execution failed')
           setRunHistory((prev) => [{ id: String(Date.now()), who: displayName || 'You', ok: false, time, detail: result.error || 'Execution failed' }, ...prev])
@@ -2331,7 +2356,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
         }
         await navigator.clipboard.writeText(window.location.href)
       }}
-      onOpenLog={() => { if (!auditLogOpen) void handleToggleAuditLog(); }}
+      onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
       topActions={
         joinStatus === 'joined' ? (
           <div className="github-auth-controls" data-testid="github-auth-controls">
@@ -2896,21 +2921,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
               onRunComplete={(result) => {
                 const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                 if (result.ok) {
+                  // showRunResult also adds the run to the history, once per request_id.
                   showRunResult(result.data)
-                  const passed = result.data.exit_code === 0
-                  setRunHistory((prev) => [
-                    {
-                      id: result.data.request_id,
-                      who: displayName || 'You',
-                      ok: passed,
-                      time,
-                      detail: passed
-                        ? (result.data.stdout?.trim() || 'Passed (exit 0)')
-                        : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
-                      ms: Math.round(result.data.execution_time_ms),
-                    },
-                    ...prev,
-                  ])
                 } else {
                   setRunHistory((prev) => [
                     {
