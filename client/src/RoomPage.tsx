@@ -210,6 +210,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
   >([])
   const [roleChangeError, setRoleChangeError] = useState<string | null>(null)
   const [changingRoleFor, setChangingRoleFor] = useState<string | null>(null)
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null)
   const isObserver = role?.toLowerCase() === 'observer'
   // In Open mode, editing requires being the owner or in the writers set (US-43, FR22.2)
   const activeModule = workspaceModules.find((m) => m.module_id === activeModuleId)
@@ -1963,6 +1964,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
               savingModuleId={savingModuleId}
             />
           )}
+          {docError && (
+            <span
+              className="room-doc-error-badge"
+              data-testid="room-doc-error"
+              role="alert"
+              style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}
+            >
+              ⚠️ {docError}
+            </span>
+          )}
           <div className="editor-wrap">
             <div className="editor-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2153,6 +2164,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 {roster.map((member, idx) => {
                   const isSelf = member.member_id === myMemberId
                   const isMemberObserver = member.role.toLowerCase() === 'observer'
+                  const isExpanded = expandedMemberId === member.member_id
+                  const canShowActions = isHost && !isSelf && member.role.toLowerCase() !== 'host'
                   const presenceColor =
                     activePresence.find((p) => p.member.member_id === member.member_id)?.color ??
                     ['#2f5fe0', '#c2410c', '#0f7a55', '#7c3aed', '#db2777'][idx % 5]
@@ -2183,91 +2196,109 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
                           {member.role}
                         </span>
+
+                        {canShowActions && (
+                          <button
+                            type="button"
+                            className="participant-toggle"
+                            aria-expanded={isExpanded}
+                            aria-label={
+                              isExpanded
+                                ? `Hide actions for ${member.display_name}`
+                                : `Show actions for ${member.display_name}`
+                            }
+                            onClick={() =>
+                              setExpandedMemberId((prev) => (prev === member.member_id ? null : member.member_id))
+                            }
+                          >
+                            {isExpanded ? '−' : '+'}
+                          </button>
+                        )}
                       </div>
 
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {role?.toLowerCase() === 'host' && !isSelf && !isMemberObserver && (
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                            onClick={() => void handleMakeObserver(member)}
-                            disabled={changingRoleFor === member.member_id}
-                          >
-                            {changingRoleFor === member.member_id ? 'Changing...' : 'Make Observer'}
-                          </button>
-                        )}
+                      {isMemberObserver && (
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Read-only</span>
+                      )}
 
-                        {isMemberObserver && (
-                          <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center' }}>Read-only</span>
-                        )}
-
-                        {roomMode?.mode === 'pair' && isHost && !isSelf && !isMemberObserver && member.role.toLowerCase() === 'participant' && (
-                          member.permissions?.can_edit ? (
-                            <button
-                              type="button"
-                              className="btn tonal"
-                              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`toggle-edit-access-${member.member_id}`}
-                              onClick={() => void handleToggleEditAccess(member, false)}
-                              disabled={changingEditFor === member.member_id}
-                            >
-                              {changingEditFor === member.member_id ? 'Changing...' : 'Revoke Edit'}
-                            </button>
-                          ) : (
+                      {canShowActions && (
+                        <div className={isExpanded ? 'participant-actions' : 'participant-actions is-collapsed'}>
+                          {role?.toLowerCase() === 'host' && !isMemberObserver && (
                             <button
                               type="button"
                               className="btn quiet"
                               style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`toggle-edit-access-${member.member_id}`}
-                              onClick={() => void handleToggleEditAccess(member, true)}
-                              disabled={changingEditFor === member.member_id}
+                              onClick={() => void handleMakeObserver(member)}
+                              disabled={changingRoleFor === member.member_id}
                             >
-                              {changingEditFor === member.member_id ? 'Changing...' : 'Grant Edit'}
+                              {changingRoleFor === member.member_id ? 'Changing...' : 'Make Observer'}
                             </button>
-                          )
-                        )}
+                          )}
 
-                        {isHost && !isSelf && !isMemberObserver && member.role.toLowerCase() !== 'host' && (
-                          member.permissions?.run_denied_reason === 'run_revoked' ? (
+                          {roomMode?.mode === 'pair' && !isMemberObserver && member.role.toLowerCase() === 'participant' && (
+                            member.permissions?.can_edit ? (
+                              <button
+                                type="button"
+                                className="btn tonal"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`toggle-edit-access-${member.member_id}`}
+                                onClick={() => void handleToggleEditAccess(member, false)}
+                                disabled={changingEditFor === member.member_id}
+                              >
+                                {changingEditFor === member.member_id ? 'Changing...' : 'Revoke Edit'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`toggle-edit-access-${member.member_id}`}
+                                onClick={() => void handleToggleEditAccess(member, true)}
+                                disabled={changingEditFor === member.member_id}
+                              >
+                                {changingEditFor === member.member_id ? 'Changing...' : 'Grant Edit'}
+                              </button>
+                            )
+                          )}
+
+                          {!isMemberObserver && (
+                            member.permissions?.run_denied_reason === 'run_revoked' ? (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`run-on-${member.member_id}`}
+                                onClick={() => void handleToggleMemberRun(member, true)}
+                                disabled={changingRunFor === member.member_id}
+                              >
+                                {changingRunFor === member.member_id ? 'Changing...' : 'Turn on Run'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn quiet"
+                                style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                                data-testid={`run-off-${member.member_id}`}
+                                onClick={() => void handleToggleMemberRun(member, false)}
+                                disabled={changingRunFor === member.member_id}
+                              >
+                                {changingRunFor === member.member_id ? 'Changing...' : 'Turn off Run'}
+                              </button>
+                            )
+                          )}
+
+                          {member.role.toLowerCase() === 'participant' && (
                             <button
                               type="button"
                               className="btn quiet"
                               style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`run-on-${member.member_id}`}
-                              onClick={() => void handleToggleMemberRun(member, true)}
-                              disabled={changingRunFor === member.member_id}
+                              data-testid={`make-host-${member.member_id}`}
+                              onClick={() => handleMakeHost(member)}
+                              disabled={busyHostAction !== null}
                             >
-                              {changingRunFor === member.member_id ? 'Changing...' : 'Turn on Run'}
+                              {busyHostAction === `make-host:${member.member_id}` ? 'Changing...' : 'Make Host'}
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn quiet"
-                              style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                              data-testid={`run-off-${member.member_id}`}
-                              onClick={() => void handleToggleMemberRun(member, false)}
-                              disabled={changingRunFor === member.member_id}
-                            >
-                              {changingRunFor === member.member_id ? 'Changing...' : 'Turn off Run'}
-                            </button>
-                          )
-                        )}
+                          )}
 
-                        {isHost && !isSelf && member.role.toLowerCase() === 'participant' && (
-                          <button
-                            type="button"
-                            className="btn quiet"
-                            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
-                            data-testid={`make-host-${member.member_id}`}
-                            onClick={() => handleMakeHost(member)}
-                            disabled={busyHostAction !== null}
-                          >
-                            {busyHostAction === `make-host:${member.member_id}` ? 'Changing...' : 'Make Host'}
-                          </button>
-                        )}
-
-                        {isHost && !isSelf && member.role.toLowerCase() !== 'host' && (
                           <button
                             type="button"
                             className="btn danger-btn"
@@ -2278,8 +2309,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                           >
                             {busyHostAction === `remove:${member.member_id}` ? 'Removing...' : 'Remove'}
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </li>
                   )
                 })}
