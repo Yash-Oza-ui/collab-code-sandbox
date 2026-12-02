@@ -111,28 +111,26 @@ export function PairRoomShell({
       aria-label="Room panels"
       style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start' }}
     >
-      {!isOpenLayout && (
-        <button
-          type="button"
-          onClick={onLogoClick}
-          title="CollabCode Home"
-          style={{ padding: '6px 0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <svg width="30" height="30" viewBox="0 0 44 44" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="cc-rail-logo" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#6d28d9" />
-                <stop offset="100%" stopColor="#db2777" />
-              </linearGradient>
-            </defs>
-            <rect x="2" y="2" width="40" height="40" rx="12" fill="url(#cc-rail-logo)" />
-            <path d="M17 15L10.5 22L17 29" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M27 15L33.5 22L27 29" stroke="#fde68a" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="22" cy="18.5" r="2.2" fill="#ffffff" />
-            <circle cx="22" cy="25.5" r="2.2" fill="#fbcfe8" />
-          </svg>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onLogoClick}
+        title="CollabCode Home"
+        style={{ padding: '6px 0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+      >
+        <svg width="30" height="30" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="cc-rail-logo" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#6d28d9" />
+              <stop offset="100%" stopColor="#db2777" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="40" height="40" rx="12" fill="url(#cc-rail-logo)" />
+          <path d="M17 15L10.5 22L17 29" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M27 15L33.5 22L27 29" stroke="#fde68a" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="22" cy="18.5" r="2.2" fill="#ffffff" />
+          <circle cx="22" cy="25.5" r="2.2" fill="#fbcfe8" />
+        </svg>
+      </button>
 
       {modulePane && (
         <button type="button" className="rail-btn" data-testid="rail-btn-module" aria-pressed={drawer === 'module'} onClick={() => toggleDrawer('module')}>
@@ -192,9 +190,9 @@ export function PairRoomShell({
   return (
     <div
       className={`cc-room-shell${isOpenLayout ? ' open-room-shell' : ''}`}
-      style={{ minHeight: '100vh', display: 'flex', flexDirection: isOpenLayout ? 'column' : 'row' }}
+      style={{ minHeight: '100vh', display: 'flex', flexDirection: 'row' }}
     >
-      {!isOpenLayout && railNav}
+      {railNav}
 
       {/* Main Content Area (Top bar + Workspace + Right Drawer) */}
       <div
@@ -209,40 +207,27 @@ export function PairRoomShell({
         }}
       >
         <header className="room-top">
-          {isOpenLayout ? (
-            <button
-              type="button"
-              onClick={onLogoClick}
-              aria-label="CollabCode"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}
-            >
-              <CollabCodeLogo variant="compact" size={28} />
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="cc-mobile-logo"
-                onClick={onLogoClick}
-                aria-label="CollabCode"
-              >
-                <CollabCodeLogo variant="compact" size={26} />
-              </button>
-              <strong
-                className="cc-desktop-only"
-                style={{
-                  fontSize: 17,
-                  fontWeight: 800,
-                  letterSpacing: '-0.02em',
-                  background: 'linear-gradient(135deg, var(--brand) 0%, #db2777 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
-                }}
-              >
-                CollabCode
-              </strong>
-            </>
-          )}
+          <button
+            type="button"
+            className="cc-mobile-logo"
+            onClick={onLogoClick}
+            aria-label="CollabCode"
+          >
+            <CollabCodeLogo variant="compact" size={26} />
+          </button>
+          <strong
+            className="cc-desktop-only"
+            style={{
+              fontSize: 17,
+              fontWeight: 800,
+              letterSpacing: '-0.02em',
+              background: 'linear-gradient(135deg, var(--brand) 0%, #db2777 100%)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+            }}
+          >
+            CollabCode
+          </strong>
           <span
             style={{
               fontSize: isOpenLayout ? 13 : 12,
@@ -356,13 +341,11 @@ export function PairRoomShell({
             minHeight: 0,
             display: 'flex',
             gap: isOpenLayout ? 16 : 0,
-            padding: isOpenLayout ? '0 20px 20px 0' : 0,
+            padding: isOpenLayout ? '6px 20px 20px 14px' : 0,
             alignItems: 'stretch',
             overflow: 'hidden',
           }}
         >
-          {isOpenLayout && railNav}
-
           {modulesPane && (
             <div className={`open-modules-pane ${phoneTab !== 'code' ? 'cc-desktop-only' : ''}`}>
               {modulesPane}

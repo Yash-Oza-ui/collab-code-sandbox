@@ -644,6 +644,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   const targetDoc = getModuleDoc(entry.module_id)
                   bindEditorToDoc(targetDoc)
                   conn.switchDoc?.(entry.module_id, targetDoc)
+                  setDocError(null)
                 }
               }
             })
@@ -732,6 +733,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               }
             })
             if (!activeModuleIdRef.current && !msg.pending) {
+              setDocError(null)
               setActiveModuleId(msg.module_id)
               activeModuleIdRef.current = msg.module_id
               const targetDoc = getModuleDoc(msg.module_id)
@@ -905,7 +907,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
         },
         onDocClose: (event) => {
           if (event.code === 4405) {
-            setDocError('Document sync error (4405): unknown document or unregistered module.')
+            if (event.reason === 'No registered module document found for Open room') {
+              setDocError(null)
+            } else {
+              setDocError('Document sync error (4405): unknown document or unregistered module.')
+            }
           } else if (event.code === 4406) {
             setDocError('Document sync error (4406): document socket opened before room join.')
           } else if (event.code !== 1000) {
@@ -1359,6 +1365,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
   const handleSelectModule = useCallback(
     (moduleId: string) => {
+      setDocError(null)
       setActiveModuleId(moduleId)
       activeModuleIdRef.current = moduleId
       const targetDoc = getModuleDoc(moduleId)
@@ -1402,6 +1409,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           return [...prev, res.data]
         })
         if (!activeModuleIdRef.current && !res.data.pending) {
+          setDocError(null)
           setActiveModuleId(res.data.module_id)
           activeModuleIdRef.current = res.data.module_id
           const targetDoc = getModuleDoc(res.data.module_id)

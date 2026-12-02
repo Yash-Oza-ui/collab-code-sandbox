@@ -293,4 +293,44 @@ describe('Screen 4 OpenRoomShell & Open mode UI', () => {
     expect(approveCalls).toHaveLength(1)
     expect(container.querySelector('[data-testid="floating-pending-mod_charts"]')).toBeNull()
   })
+
+  it('does not show 4405 document sync error when an Open room initially has zero modules', async () => {
+    const emptyFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('pending=true')) return { ok: true, status: 200, json: async () => [] }
+      if (url.endsWith('/modules')) return { ok: true, status: 200, json: async () => [] }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    const origFetch = globalThis.fetch
+    globalThis.fetch = emptyFetch as unknown as typeof fetch
+    try {
+      root = createRoot(container)
+      act(() => {
+        root?.render(
+          <RoomPage
+            wsOptions={{
+              WebSocketClass: MockControlSocket as unknown as typeof WebSocket,
+              sessionId: SESSION_ID,
+              fetchFn: emptyFetch as unknown as typeof fetch,
+            }}
+          />,
+        )
+      })
+
+      submitName('Aarav')
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('.open-room-shell')).not.toBeNull()
+        expect(container.querySelector('[data-testid="no-modules"]')).not.toBeNull()
+      })
+
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40))
+      })
+
+      expect(container.querySelector('[data-testid="room-doc-error"]')).toBeNull()
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
 })
