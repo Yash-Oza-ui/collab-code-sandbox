@@ -97,6 +97,10 @@ async function main() {
 
   // Race two genuinely distinct sessions for one name: exactly one wins.
   const raceRoom = await createRoom()
+  // A Pair room only admits participants once the Host has joined.
+  const raceHost = await connect(raceRoom.room_id, randomUUID())
+  const raceHostJoined = await join(raceHost, 'RaceHost', raceRoom.owner_token)
+  assert.equal(raceHostJoined.type, 'joined')
   const raceSessionA = randomUUID()
   const raceSessionB = randomUUID()
   const raceA = await connect(raceRoom.room_id, raceSessionA)
@@ -117,7 +121,8 @@ async function main() {
   const finalRoster = await waitFor(() =>
     winnerTab.messages.filter(m => m.type === 'roster').at(-1), 'race roster after rejoin'
   )
-  assert.equal(finalRoster.members.length, 1)
+  assert.equal(finalRoster.members.length, 2) // the Host and the one race winner
+  assert.equal(finalRoster.members.filter(m => m.display_name.toLowerCase() === 'grace').length, 1)
   console.log('US-61 integration: PASS (duplicate, case, same-session tabs, retry, race, roster)')
 }
 

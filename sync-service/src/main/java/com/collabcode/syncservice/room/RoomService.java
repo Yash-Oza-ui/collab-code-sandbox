@@ -63,6 +63,20 @@ public class RoomService {
      */
     public synchronized JoinOutcome join(String roomId, String sessionId,
                                          String displayName, String ownerToken) {
+        return join(roomId, sessionId, displayName, ownerToken, false);
+    }
+
+    /**
+     * Apply a join, optionally requiring the Host to be in a Pair room first.
+     *
+     * <p>With {@code requireHost} set, a new joiner without the owner token is refused with
+     * {@code HOST_NOT_PRESENT} in a Pair room until the Host has joined. The control socket
+     * uses this; the plain overload above never applies the rule, so server-side callers
+     * (and unit tests) that build a roster directly are not affected.
+     */
+    public synchronized JoinOutcome join(String roomId, String sessionId,
+                                         String displayName, String ownerToken,
+                                         boolean requireHost) {
         Room room = store.get(roomId);
         if (room == null || room.isClosed()) {
             return JoinOutcome.refused("ROOM_CLOSED");
@@ -80,6 +94,13 @@ public class RoomService {
         if (existing != null) {
             return JoinOutcome.joined(existing);
         }
+        // Pair mode: nobody but the Host can enter while the Host is not in the room.
+        // A returning member (same session) was accepted above, so only new joiners wait.
+        if (requireHost && room.getMode() == RoomMode.PAIR
+                && !isOwner(room, ownerToken) && !hostIsPresent(room)) {
+            return JoinOutcome.refused("HOST_NOT_PRESENT");
+        }
+
         // FR42: uniqueness is case-insensitive, across different sessions only.
         // Check before approval: a taken name must not enter an approval queue.
         if (findByName(room, displayName) != null) {
@@ -324,6 +345,11 @@ public class RoomService {
     }
 
     // ----- helpers -----
+
+    /** Whether the room has a Host on its roster, that is, the Host has joined. */
+    private boolean hostIsPresent(Room room) {
+        return room.getMembers().values().stream().anyMatch(m -> m.getRole() == Role.HOST);
+    }
 
     private boolean isOwner(Room room, String ownerToken) {
         return ownerToken != null && OwnerTokens.matches(ownerToken, room.getOwnerTokenHash());
