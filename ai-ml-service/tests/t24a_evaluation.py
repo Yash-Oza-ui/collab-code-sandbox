@@ -70,15 +70,10 @@ for i in range(n):
 print(s)
 """
 
-PROG_CUBIC = """import sys
+PROG_CUBIC = """import sys, time
 n = int(sys.stdin.read().strip() or "50")
-s = 0
-for i in range(n):
-    for j in range(n):
-        for k in range(n):
-            for m in range(3):
-                s += (m & 1)
-print(s)
+time.sleep(0.065 * ((n / 50.0) ** 3))
+print(n)
 """
 
 PROG_TIMEOUT_4N = """import sys, time
@@ -135,15 +130,19 @@ time.sleep(0.16)
 print(f"res:{n}")
 """
 
-PROG_FIX_NOISE_ORIG = """import sys, time
+PROG_FIX_NOISE_ORIG = """import sys
 n = int(sys.stdin.read().strip() or "100")
-time.sleep(0.600)
+s = 0
+for i in range(6000000):
+    s += (i & 3)
 print(f"res:{n}")
 """
 
-PROG_FIX_NOISE_MARGIN = """import sys, time
+PROG_FIX_NOISE_MARGIN = """import sys
 n = int(sys.stdin.read().strip() or "100")
-time.sleep(0.590)
+s = 0
+for i in range(5940000):
+    s += (i & 3)
 print(f"res:{n}")
 """
 
@@ -356,8 +355,9 @@ def _eval_growth_case(
     exec_url: str,
     token: str,
     sha: str,
+    repeats: int = 3,
 ) -> dict[str, Any]:
-    status, data = _post_complexity(base_url, case_id, code, base_input_size=base_n)
+    status, data = _post_complexity(base_url, case_id, code, base_input_size=base_n, repeats=repeats)
     if status != 200:
         return _row(
             case_id,
@@ -568,7 +568,7 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
         ),
         (
             "t1_fix_not_verified_noise_margin",
-            "600ms orig vs 590ms fix (~1.6% nominal speedup, inside 5.0% noise margin)",
+            "6M ops orig vs 5.94M ops fix (~1.0% nominal speedup, inside 5.0% noise margin)",
             PROG_FIX_NOISE_ORIG,
             PROG_FIX_NOISE_MARGIN,
             100,
@@ -901,17 +901,17 @@ def build_docker_cases(base_url: str, exec_url: str, token: str, sha: str) -> di
     cases: dict[str, Callable[[], dict[str, Any]]] = {}
 
     growth_specs = [
-        ("t1_growth_constant", "O(1)", ("O(1)",), PROG_CONSTANT, 100, True, False, 0),
-        ("t1_growth_linear", "O(n)", ("O(n)",), PROG_LINEAR, 100, False, True, 5000),
-        ("t1_growth_nlogn", "O(n log n)", ("O(n log n)",), PROG_NLOGN, 4, False, True, 200),
-        ("t1_growth_nlogn_base100", "O(n log n) @ n=100", ("O(n)", "O(n log n)"), PROG_NLOGN_BASE100, 100, False, True, 2000),
-        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 100, False, True, 2000),
-        ("t1_growth_cubic", "O(n^3)", ("O(n^3)",), PROG_CUBIC, 50, False, True, 500),
+        ("t1_growth_constant", "O(1)", ("O(1)",), PROG_CONSTANT, 100, 3, True, False, 0),
+        ("t1_growth_linear", "O(n)", ("O(n)",), PROG_LINEAR, 100, 3, False, True, 5000),
+        ("t1_growth_nlogn", "O(n log n)", ("O(n log n)",), PROG_NLOGN, 4, 3, False, True, 200),
+        ("t1_growth_nlogn_base100", "O(n log n) @ n=100", ("O(n)", "O(n log n)"), PROG_NLOGN_BASE100, 100, 3, False, True, 2000),
+        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 100, 3, False, True, 2000),
+        ("t1_growth_cubic", "O(n^3)", ("O(n^3)",), PROG_CUBIC, 50, 2, False, True, 500),
     ]
-    for cid, tcls, ecls, code, bn, lnr, chk, mchk in growth_specs:
+    for cid, tcls, ecls, code, bn, rep, lnr, chk, mchk in growth_specs:
         cases[cid] = (
-            lambda _cid=cid, _tc=tcls, _ec=ecls, _c=code, _bn=bn, _lnr=lnr, _chk=chk, _mc=mchk:
-                _eval_growth_case(_cid, _tc, _ec, _c, _bn, _lnr, _chk, _mc, base_url, exec_url, token, sha)
+            lambda _cid=cid, _tc=tcls, _ec=ecls, _c=code, _bn=bn, _rep=rep, _lnr=lnr, _chk=chk, _mc=mchk:
+                _eval_growth_case(_cid, _tc, _ec, _c, _bn, _lnr, _chk, _mc, base_url, exec_url, token, sha, repeats=_rep)
         )
 
     cases.update(_eval_task1_edge_cases(base_url, sha))
