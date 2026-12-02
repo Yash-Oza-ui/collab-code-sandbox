@@ -81,11 +81,14 @@ public class StubSavedVersionReader implements SavedVersionReader {
             throw new NoEntryFileException(null, "No entry file is set.");
         }
 
+        boolean failingRoom = roomId != null && roomId.contains("failing");
         List<SnapshotModule> modules = new ArrayList<>();
         SnapshotModule mainMod = new SnapshotModule(
                 "mod_9Qx7mBvA2nR0",
                 "main.py",
-                "from helper import add\nprint(add(2, 3))\n",
+                failingRoom
+                        ? "from helper import add\nprint(add(2, 0))\n"
+                        : "from helper import add\nprint(add(2, 3))\n",
                 4,
                 ada,
                 ada,
@@ -94,7 +97,9 @@ public class StubSavedVersionReader implements SavedVersionReader {
         SnapshotModule helperMod = new SnapshotModule(
                 "mod_5Lm8Np2Qr4St",
                 "helper.py",
-                "def add(a, b):\n    return a + b\n",
+                failingRoom
+                        ? "def add(a, b):\n    return a // b\n"
+                        : "def add(a, b):\n    return a + b\n",
                 2,
                 ada,
                 lin,
