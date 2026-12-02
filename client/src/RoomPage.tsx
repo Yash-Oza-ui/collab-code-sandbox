@@ -2764,6 +2764,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   lineHeight: isOpenMode ? 28 : 22,
                   fontLigatures: false,
                   minimap: { enabled: false },
+                  occurrencesHighlight: 'off',
                   padding: { top: 8, bottom: 16 },
                   ...(isOpenMode ? {
                     fixedOverflowWidgets: true,

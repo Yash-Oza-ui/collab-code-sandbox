@@ -13,11 +13,13 @@ const mockState = vi.hoisted(() => ({
   setModel: vi.fn(),
   createModel: vi.fn(),
   deltaDecorations: vi.fn(),
+  lastOptions: null as Record<string, unknown> | null,
   activeModel: {} as any,
 }))
 
 vi.mock('@monaco-editor/react', () => ({
-  default: function MockEditor({ beforeMount, onMount }: any) {
+  default: function MockEditor({ beforeMount, onMount, options }: any) {
+    mockState.lastOptions = options ?? null
     useEffect(() => {
       const fakeMonaco = {
         editor: {
@@ -257,6 +259,7 @@ describe('US-07 browser compatibility fixes', () => {
       await new Promise((r) => setTimeout(r, 20))
     })
     expect(mockState.restoreViewState).toHaveBeenCalledWith(viewStateA)
+    expect(mockState.lastOptions?.occurrencesHighlight).toBe('off')
   })
 
   it('does not show Copied! in PairRoomShell when clipboard write rejects', async () => {
