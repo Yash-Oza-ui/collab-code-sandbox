@@ -91,6 +91,7 @@ import {
 } from './exportZip'
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
+import { ensureLineAttribution } from './lineAttribution'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
@@ -236,6 +237,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
   }, [currentLanguage])
   useEffect(() => {
     roomModeRef.current = roomMode
+    authorsEnabledRef.current = roomMode?.mode === 'open'
   }, [roomMode])
   useEffect(() => {
     workspaceModulesRef.current = workspaceModules
@@ -323,13 +325,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const getModuleDoc = useCallback(
     (id: string): Y.Doc => {
       if (moduleDocs?.has(id)) {
-        return moduleDocs.get(id)!
+        const doc = moduleDocs.get(id)!
+        ensureLineAttribution(doc, () => myMemberIdRef.current)
+        return doc
       }
       let existing = moduleDocsRef.current.get(id)
       if (!existing) {
         existing = new Y.Doc()
         moduleDocsRef.current.set(id, existing)
       }
+      ensureLineAttribution(existing, () => myMemberIdRef.current)
       return existing
     },
     [moduleDocs],
@@ -349,17 +354,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const onDisplayNameAcceptedRef = useRef(onDisplayNameAccepted)
   const bindingRef = useRef<MonacoBinding | null>(null)
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
-  const monacoRef = useRef<{
-    editor?: {
-      createModel?: (value: string, language?: string) => MonacoEditor.ITextModel
-      setModelLanguage?: (model: MonacoEditor.ITextModel, languageId: string) => void
-    }
-  } | null>(null)
+  const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
   const moduleBindingsRef = useRef<
     Map<string, { model: MonacoEditor.ITextModel; binding: MonacoBinding }>
   >(new Map())
   const moduleViewStatesRef = useRef<Map<string, MonacoEditor.ICodeEditorViewState | null>>(new Map())
   const currentBoundModuleIdRef = useRef<string | null>(null)
+  const authorDocRef = useRef<Y.Doc | null>(null)
+  const authorDecorationsRef = useRef<string[]>([])
+  const authorHoverDisposablesRef = useRef<Array<{ dispose(): void }>>([])
+  const authorsEnabledRef = useRef(false)
   const remoteCursorDecorationsRef = useRef<string[]>([])
   const pendingRemoteCursorTimerRef = useRef<number | null>(null)
   const isApplyingDecorationsRef = useRef(false)
@@ -555,6 +559,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
           monacoRef.current.editor.setModelLanguage(entry.model, currentLanguageRef.current)
         }
 
+        authorDocRef.current = targetDoc
+        ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
         if (oldModel !== entry.model) {
           if (
             oldModel &&
@@ -564,6 +570,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
             oldModel.deltaDecorations(remoteCursorDecorationsRef.current, [])
           }
           remoteCursorDecorationsRef.current = []
+          if (authorDecorationsRef.current.length > 0) {
+            if (oldModel && typeof oldModel.deltaDecorations === 'function') {
+              oldModel.deltaDecorations(authorDecorationsRef.current, [])
+            }
+            authorDecorationsRef.current = []
+          }
           editor.setModel(entry.model)
         }
 
@@ -581,6 +593,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
       bindingRef.current?.destroy()
       bindingRef.current = null
+      authorDocRef.current = targetDoc
+      ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
+      if (authorDecorationsRef.current.length && typeof editor.deltaDecorations === 'function') {
+        authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
+      }
 
       bindingRef.current = new MonacoBinding(
         targetDoc.getText('monaco'),
@@ -746,6 +763,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             detail: joined.mode === 'pair' ? joined.preset : openLang,
           }
           roomModeRef.current = nextRoomMode
+          authorsEnabledRef.current = joined.mode === 'open'
           setRoomMode(nextRoomMode)
           if (joined.mode === 'open') {
             const syncBase = wsOptions?.syncWsUrl
@@ -1119,6 +1137,10 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
 
       remoteCursorDecorationsRef.current = []
+      authorDocRef.current = null
+      authorHoverDisposablesRef.current.forEach((d) => d.dispose())
+      authorHoverDisposablesRef.current = []
+      authorDecorationsRef.current = []
       setActivePresence([])
 
       wsCleanup?.()
@@ -2718,13 +2740,66 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   fontLigatures: false,
                   minimap: { enabled: false },
                   padding: { top: 8, bottom: 16 },
+                  ...(isOpenMode ? {
+                    fixedOverflowWidgets: true,
+                    hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
+                  } : {}),
                 }}
-                onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monaco) => {
-                  if (monaco) monacoRef.current = monaco
+                onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
+                  if (monacoArg) monacoRef.current = monacoArg
                   editorRef.current = editor
                   editor.updateOptions({ readOnly: isEditorReadOnly })
                   const doc = getActiveDoc()
                   bindEditorToDoc(doc)
+                  const monaco = monacoRef.current
+                  if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
+                  const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {
+                    const source = authorDocRef.current
+                    if (!authorsEnabledRef.current || !source || editor.getModel() !== model) return null
+                    const line = model.getLineContent(position.lineNumber)
+                    const tracker = ensureLineAttribution(source, () => myMemberIdRef.current)
+                    const start = model.getOffsetAt({ lineNumber: position.lineNumber, column: 1 })
+                    const memberId = tracker.getLineAuthor(start, line)
+                    const member = rosterRef.current.find((m) => m.member_id === memberId)
+                    const label = (member?.display_name ?? 'Author unknown')
+                    // Escape Markdown punctuation in user-controlled display names.
+                    const safeLabel = label.replace(/([\\`*_{}[\]()#+.!|>~-])/g, '\\$1')
+                    const updatedAt = tracker.getLineUpdatedAt(start, line)
+                    const updatedLabel = updatedAt === null ? 'Unknown' : new Date(updatedAt).toLocaleString('en-IN', {
+                      day: '2-digit', month: 'short', year: 'numeric',
+                      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+                    })
+                    return { contents: [{
+                      value: '**Written by:** ' + safeLabel + '\n\n**Last updated:** ' + updatedLabel,
+                      isTrusted: false,
+                    }],
+                      range: new monaco.Range(position.lineNumber, 1, position.lineNumber, model.getLineMaxColumn(position.lineNumber)) }
+                  }
+                  for (const language of ['python', 'cpp', 'c', 'java', 'javascript']) {
+                    authorHoverDisposablesRef.current.push(monaco.languages.registerHoverProvider(language, { provideHover }))
+                  }
+                  authorHoverDisposablesRef.current.push(editor.onMouseMove((event) => {
+                    const line = authorsEnabledRef.current ? event.target.position?.lineNumber : undefined
+                    const source = authorDocRef.current
+                    const model = editor.getModel()
+                    const text = line && model ? model.getLineContent(line) : ''
+                    const start = line && model ? model.getOffsetAt({ lineNumber: line, column: 1 }) : 0
+                    const author = source && line
+                      ? ensureLineAttribution(source, () => myMemberIdRef.current).getLineAuthor(start, text)
+                      : null
+                    const index = rosterRef.current.findIndex((m) => m.member_id === author)
+                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, line ? [{
+                      range: new monaco.Range(line, 1, line, 1),
+                      options: {
+                        isWholeLine: true,
+                        className: 'us53-hover-line',
+                        linesDecorationsClassName: index >= 0 ? 'us53-author-color-' + (index % 5) : undefined,
+                      },
+                    }] : [])
+                  }))
+                  authorHoverDisposablesRef.current.push(editor.onMouseLeave(() => {
+                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
+                  }))
                 }}
               />
             </div>

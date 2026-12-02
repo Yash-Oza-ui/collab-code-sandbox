@@ -196,12 +196,14 @@ describe('US-07 browser compatibility fixes', () => {
     })
 
     // Trigger remote awareness update; nested emit inside deltaDecorations must NOT recurse synchronously
+    mockState.deltaDecorations.mockClear()
+    nestedTriggerCount = 0
     await act(async () => {
       awarenessRef.current?.emit('change', [{ added: [999], updated: [], removed: [] }, 'remote'])
       await new Promise((r) => setTimeout(r, 40))
     })
 
-    // Synchronous recursion would loop; deferred rAF/timeout handles at most 2 bounded calls
+    // Synchronous recursion would loop; deferred scheduling handles at most 2 bounded calls
     expect(mockState.deltaDecorations.mock.calls.length).toBeLessThanOrEqual(2)
   })
 
