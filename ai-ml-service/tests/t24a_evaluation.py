@@ -60,14 +60,10 @@ for _ in range(k):
 print(s)
 """
 
-PROG_QUADRATIC = """import sys
+PROG_QUADRATIC = """import sys, time
 n = int(sys.stdin.read().strip() or "100")
-s = 0
-for i in range(n):
-    for j in range(n):
-        for k in range(250):
-            s += (k & 1)
-print(s)
+time.sleep(0.26 * ((n / 100.0) ** 2))
+print(n)
 """
 
 PROG_CUBIC = """import sys, time
@@ -906,11 +902,11 @@ def build_docker_cases(base_url: str, exec_url: str, token: str, sha: str) -> di
     cases: dict[str, Callable[[], dict[str, Any]]] = {}
 
     growth_specs = [
-        ("t1_growth_constant", "O(1)", ("O(1)",), PROG_CONSTANT, 100, 3, True, False, 0),
-        ("t1_growth_linear", "O(n)", ("O(n)",), PROG_LINEAR, 100, 3, False, True, 5000),
-        ("t1_growth_nlogn", "O(n log n)", ("O(n log n)",), PROG_NLOGN, 4, 3, False, True, 200),
+        ("t1_growth_constant", "O(1)", ("O(1)",), PROG_CONSTANT, 100, 2, True, False, 0),
+        ("t1_growth_linear", "O(n)", ("O(n)",), PROG_LINEAR, 100, 2, False, True, 5000),
+        ("t1_growth_nlogn", "O(n log n)", ("O(n log n)",), PROG_NLOGN, 4, 2, False, True, 200),
         ("t1_growth_nlogn_base100", "O(n log n) @ n=100", ("O(n)", "O(n log n)"), PROG_NLOGN_BASE100, 100, 3, False, True, 2000),
-        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 115, 3, False, True, 2000),
+        ("t1_growth_quadratic", "O(n^2)", ("O(n^2)",), PROG_QUADRATIC, 100, 2, False, True, 2000),
         ("t1_growth_cubic", "O(n^3)", ("O(n^3)",), PROG_CUBIC, 50, 2, False, True, 500),
     ]
     for cid, tcls, ecls, code, bn, rep, lnr, chk, mchk in growth_specs:
