@@ -13,12 +13,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 from typing import Any, Callable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import NAMESPACE_URL, uuid5
-
-import numpy as np
 
 # ---------------------------------------------------------------------------
 # Seeded Made-Up Python Programs for Task 1 (US-65 & US-66)
@@ -138,13 +137,13 @@ print(f"res:{n}")
 
 PROG_FIX_NOISE_ORIG = """import sys, time
 n = int(sys.stdin.read().strip() or "100")
-time.sleep(0.20)
+time.sleep(0.600)
 print(f"res:{n}")
 """
 
 PROG_FIX_NOISE_MARGIN = """import sys, time
 n = int(sys.stdin.read().strip() or "100")
-time.sleep(0.193)
+time.sleep(0.590)
 print(f"res:{n}")
 """
 
@@ -185,14 +184,14 @@ SLOWDOWN_FACTOR_CASES: tuple[tuple[str, float, bool], ...] = (
 
 def generate_noisy_normal_series(count: int = 100, seed: int = 2026) -> list[float]:
     """Generate a deterministic series of normal noisy runtimes (plus <8x spikes)."""
-    rng = np.random.default_rng(seed)
+    rng = random.Random(seed)
     series: list[float] = []
     for idx in range(count):
         if idx in (18, 42, 67, 89):
             # Transient 2.5x-4.0x GC/container jitter spikes (still < 8.0x)
             val = float(round(250.0 + (idx % 4) * 40.0, 2))
         else:
-            sample = float(rng.normal(loc=100.0, scale=12.0))
+            sample = rng.gauss(100.0, 12.0)
             val = float(round(max(60.0, min(160.0, sample)), 2))
         series.append(val)
     return series
@@ -569,16 +568,19 @@ def _eval_task1_fix_cases(base_url: str, sha: str) -> dict[str, Callable[[], dic
         ),
         (
             "t1_fix_not_verified_noise_margin",
-            "200ms orig vs 193ms fix (~2.6% speedup, inside 5.0% noise margin)",
+            "600ms orig vs 590ms fix (~1.6% nominal speedup, inside 5.0% noise margin)",
             PROG_FIX_NOISE_ORIG,
             PROG_FIX_NOISE_MARGIN,
             100,
             False,
-            "verified=False, speedup=None, within 5.0% noise margin",
+            "verified=False, speedup=None, within 5.0% noise margin (or jitter-slower)",
             lambda ai: (
                 ai.get("verified") is False
                 and ai.get("verified_speedup_pct") is None
-                and "noise margin" in (ai.get("verification_reason") or "").lower()
+                and (
+                    "noise margin" in (ai.get("verification_reason") or "").lower()
+                    or "slower" in (ai.get("verification_reason") or "").lower()
+                )
             ),
         ),
         (

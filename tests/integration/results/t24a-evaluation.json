@@ -1,6 +1,6 @@
 {
   "report_version": 1,
-  "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
+  "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
   "execution": "Docker-backed ai-ml-service + execution-service",
   "passes": 34,
   "fails": 2,
@@ -13,8 +13,8 @@
       "expected": "class=O(1), proj='limit not reached'",
       "observed": "est=O(1), m=0.0, R2=0.001, proj_timeout=limit not reached",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_constant --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_constant --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(1)",
         "estimated_complexity": "O(1)",
@@ -30,20 +30,20 @@
       "section": "task1_growth",
       "input": "O(n) seed (base_n=100)",
       "expected": "class=O(n), R2>=0.85, int proj_timeout",
-      "observed": "est=O(n), m=0.95, R2=0.993, proj_timeout=749, measured@749=4731.565ms",
+      "observed": "est=O(n), m=0.91, R2=1.0, proj_timeout=856, measured@856=5002.786ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_linear --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_linear --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(n)",
         "estimated_complexity": "O(n)",
-        "growth_rate": 0.95,
-        "r2_score": 0.993,
-        "projected_timeout_input_size": 749,
+        "growth_rate": 0.91,
+        "r2_score": 1.0,
+        "projected_timeout_input_size": 856,
         "measured_check": {
           "http": 200,
-          "size": 749,
-          "runtime_ms": 4731.565
+          "size": 856,
+          "runtime_ms": 5002.786
         },
         "is_poor_fit": false
       }
@@ -53,20 +53,20 @@
       "section": "task1_growth",
       "input": "O(n log n) seed (base_n=4)",
       "expected": "class=O(n log n), R2>=0.85, int proj_timeout",
-      "observed": "est=O(n log n), m=1.42, R2=0.997, proj_timeout=21, measured@21=4930.31ms",
+      "observed": "est=O(n log n), m=1.34, R2=1.0, proj_timeout=22, measured@22=5004.362ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(n log n)",
         "estimated_complexity": "O(n log n)",
-        "growth_rate": 1.42,
-        "r2_score": 0.997,
-        "projected_timeout_input_size": 21,
+        "growth_rate": 1.34,
+        "r2_score": 1.0,
+        "projected_timeout_input_size": 22,
         "measured_check": {
           "http": 200,
-          "size": 21,
-          "runtime_ms": 4930.31
+          "size": 22,
+          "runtime_ms": 5004.362
         },
         "is_poor_fit": false
       }
@@ -76,20 +76,20 @@
       "section": "task1_growth",
       "input": "O(n log n) @ n=100 seed (base_n=100)",
       "expected": "class=O(n), R2>=0.85, int proj_timeout",
-      "observed": "est=O(n), m=1.09, R2=1.0, proj_timeout=884, measured@884=5002.674ms",
+      "observed": "est=O(n), m=1.12, R2=0.998, proj_timeout=904, measured@904=5002.428ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn_base100 --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn_base100 --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(n log n) @ n=100",
         "estimated_complexity": "O(n)",
-        "growth_rate": 1.09,
-        "r2_score": 1.0,
-        "projected_timeout_input_size": 884,
+        "growth_rate": 1.12,
+        "r2_score": 0.998,
+        "projected_timeout_input_size": 904,
         "measured_check": {
           "http": 200,
-          "size": 884,
-          "runtime_ms": 5002.674
+          "size": 904,
+          "runtime_ms": 5002.428
         },
         "is_poor_fit": false
       }
@@ -99,20 +99,20 @@
       "section": "task1_growth",
       "input": "O(n^2) seed (base_n=100)",
       "expected": "class=O(n^2), R2>=0.85, int proj_timeout",
-      "observed": "est=O(n^2), m=1.86, R2=0.999, proj_timeout=446, measured@446=5003.272ms",
+      "observed": "est=O(n^2), m=1.85, R2=0.999, proj_timeout=449, measured@449=5003.43ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_quadratic --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_quadratic --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(n^2)",
         "estimated_complexity": "O(n^2)",
-        "growth_rate": 1.86,
+        "growth_rate": 1.85,
         "r2_score": 0.999,
-        "projected_timeout_input_size": 446,
+        "projected_timeout_input_size": 449,
         "measured_check": {
           "http": 200,
-          "size": 446,
-          "runtime_ms": 5003.272
+          "size": 449,
+          "runtime_ms": 5003.43
         },
         "is_poor_fit": false
       }
@@ -122,20 +122,20 @@
       "section": "task1_growth",
       "input": "O(n^3) seed (base_n=50)",
       "expected": "class=O(n^3), R2>=0.85, int proj_timeout",
-      "observed": "est=O(n^3), m=2.56, R2=0.999, proj_timeout=221, measured@221=5003.239ms",
+      "observed": "est=O(n^3), m=2.55, R2=0.996, proj_timeout=224, measured@224=5003.359ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_cubic --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_cubic --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "true_class": "O(n^3)",
         "estimated_complexity": "O(n^3)",
-        "growth_rate": 2.56,
-        "r2_score": 0.999,
-        "projected_timeout_input_size": 221,
+        "growth_rate": 2.55,
+        "r2_score": 0.996,
+        "projected_timeout_input_size": 224,
         "measured_check": {
           "http": 200,
-          "size": 221,
-          "runtime_ms": 5003.239
+          "size": 224,
+          "runtime_ms": 5003.359
         },
         "is_poor_fit": false
       }
@@ -147,8 +147,8 @@
       "expected": "est='no estimate', timeout_at_size=400",
       "observed": "HTTP 200, est=no estimate, timeout_at_size=400",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_timeout_4n --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_timeout_4n --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "0ace82fa-1129-5dd2-8948-281b5704343c",
         "analysis_id": "6f001277-c009-55a5-b48a-3bda9356ad44",
@@ -180,8 +180,8 @@
       "expected": "HTTP 429 RUN_BUDGET_EXCEEDED (max_runs_per_request), no estimate",
       "observed": "HTTP 429, code=RUN_BUDGET_EXCEEDED, reason=max_runs_per_request",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_max_runs --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_max_runs --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "275d8f7e-65ab-5c1d-abb9-af620b1fa60f",
         "error": {
@@ -199,8 +199,8 @@
       "expected": "HTTP 429 RUN_BUDGET_EXCEEDED (aggregate_time_budget), no estimate",
       "observed": "HTTP 429, code=RUN_BUDGET_EXCEEDED, reason=aggregate_time_budget",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_aggregate_time --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_aggregate_time --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "f0a37392-5e08-5633-892c-38337e63b660",
         "error": {
@@ -218,8 +218,8 @@
       "expected": "R2 < 0.85, is_poor_fit=True, weak-estimate warning",
       "observed": "HTTP 200, R2=0.019, is_poor_fit=True, est=O(log n)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_noisy_poor_fit --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_noisy_poor_fit --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "b3965d7a-e852-59f3-a30a-8e7e0e222cec",
         "analysis_id": "97f85e94-2bb1-5cf1-99a1-916dd7c849f5",
@@ -227,7 +227,7 @@
         "growth_rate": 0.2,
         "estimated_complexity": "O(log n)",
         "r2_score": 0.019,
-        "projected_timeout_input_size": 1756067321,
+        "projected_timeout_input_size": 2076958382,
         "timeout_at_size": null,
         "is_poor_fit": true,
         "message": "Time complexity estimated as O(log n) with low confidence (growth rate 0.20, R² = 0.019; weak fit due to measurement noise).",
@@ -249,21 +249,21 @@
       "section": "task1_edge",
       "input": "PROG_FLAT_SLEEP (0.20s flat)",
       "expected": "growth_rate <= 0.05, proj_timeout='limit not reached'",
-      "observed": "HTTP 200, m=0.0, R2=0.171, proj_timeout=limit not reached",
+      "observed": "HTTP 200, m=0.0, R2=0.042, proj_timeout=limit not reached",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_flat_limit_not_reached --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_flat_limit_not_reached --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "f09a8d69-eca9-5736-ad51-4ccfe335746d",
         "analysis_id": "bafa38d2-5800-54ba-8fa8-57e2be4be9d9",
         "task": "complexity",
         "growth_rate": 0.0,
         "estimated_complexity": "O(1)",
-        "r2_score": 0.171,
+        "r2_score": 0.042,
         "projected_timeout_input_size": "limit not reached",
         "timeout_at_size": null,
         "is_poor_fit": true,
-        "message": "Time complexity estimated as O(1) with low confidence (growth rate 0.00, R² = 0.171; weak fit due to measurement noise).",
+        "message": "Time complexity estimated as O(1) with low confidence (growth rate 0.00, R² = 0.042; weak fit due to measurement noise).",
         "slow_patterns": [],
         "ai_step": {
           "status": "skipped",
@@ -282,18 +282,18 @@
       "section": "task1_fix",
       "input": "Slow print orig (80ms) vs fast print fix (~34ms)",
       "expected": "verified=True, speedup > 5.0%",
-      "observed": "verified=True, orig=116.233ms, patch=34.388ms, speedup=70.4%, reason=Verified improvement: 70.4% speedup (exceeds 5.0% noise margin).",
+      "observed": "verified=True, orig=116.689ms, patch=34.489ms, speedup=70.4%, reason=Verified improvement: 70.4% speedup (exceeds 5.0% noise margin).",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_verified_faster --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_verified_faster --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": true,
         "verified_speedup_pct": 70.4,
-        "original_runtime_ms": 116.233,
-        "patch_runtime_ms": 34.388,
+        "original_runtime_ms": 116.689,
+        "patch_runtime_ms": 34.489,
         "verification_reason": "Verified improvement: 70.4% speedup (exceeds 5.0% noise margin)."
       }
     },
@@ -302,38 +302,38 @@
       "section": "task1_fix",
       "input": "Slow print orig (80ms) vs slower print fix (160ms)",
       "expected": "verified=False, speedup=None, slower reason",
-      "observed": "verified=False, orig=116.419ms, patch=217.276ms, speedup=None%, reason=Not verified: fix is slower than original (86.6% slowdown).",
+      "observed": "verified=False, orig=116.913ms, patch=216.793ms, speedup=None%, reason=Not verified: fix is slower than original (85.4% slowdown).",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_slower --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_slower --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": false,
         "verified_speedup_pct": null,
-        "original_runtime_ms": 116.419,
-        "patch_runtime_ms": 217.276,
-        "verification_reason": "Not verified: fix is slower than original (86.6% slowdown)."
+        "original_runtime_ms": 116.913,
+        "patch_runtime_ms": 216.793,
+        "verification_reason": "Not verified: fix is slower than original (85.4% slowdown)."
       }
     },
     {
       "id": "t1_fix_not_verified_noise_margin",
       "section": "task1_fix",
-      "input": "200ms orig vs 193ms fix (~2.6% speedup, inside 5.0% noise margin)",
-      "expected": "verified=False, speedup=None, within 5.0% noise margin",
-      "observed": "verified=False, orig=267.889ms, patch=267.553ms, speedup=None%, reason=Not verified: speedup of 0.1% is within the 5.0% noise margin.",
+      "input": "600ms orig vs 590ms fix (~1.6% nominal speedup, inside 5.0% noise margin)",
+      "expected": "verified=False, speedup=None, within 5.0% noise margin (or jitter-slower)",
+      "observed": "verified=False, orig=669.0ms, patch=668.359ms, speedup=None%, reason=Not verified: speedup of 0.1% is within the 5.0% noise margin.",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_noise_margin --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_noise_margin --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": false,
         "verified_speedup_pct": null,
-        "original_runtime_ms": 267.889,
-        "patch_runtime_ms": 267.553,
+        "original_runtime_ms": 669.0,
+        "patch_runtime_ms": 668.359,
         "verification_reason": "Not verified: speedup of 0.1% is within the 5.0% noise margin."
       }
     },
@@ -342,18 +342,18 @@
       "section": "task1_fix",
       "input": "Print orig (80ms) vs Python SyntaxError fix",
       "expected": "verified=False with compile/execution failure reason",
-      "observed": "verified=False, orig=117.14ms, patch=34.292ms, speedup=None%, reason=Output mismatch on input '100': fix produced different output than original code.",
+      "observed": "verified=False, orig=116.765ms, patch=34.213ms, speedup=None%, reason=Output mismatch on input '100': fix produced different output than original code.",
       "result": "FAIL",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_stdout --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_stdout --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": false,
         "verified_speedup_pct": null,
-        "original_runtime_ms": 117.14,
-        "patch_runtime_ms": 34.292,
+        "original_runtime_ms": 116.765,
+        "patch_runtime_ms": 34.213,
         "verification_reason": "Output mismatch on input '100': fix produced different output than original code."
       }
     },
@@ -362,19 +362,19 @@
       "section": "task1_fix",
       "input": "Silent orig (80ms, empty stdout) vs Python SyntaxError fix",
       "expected": "verified=False (non-compiling fix never verified)",
-      "observed": "verified=True, orig=116.533ms, patch=34.61ms, speedup=70.3%, reason=Verified improvement: 70.3% speedup (exceeds 5.0% noise margin).",
+      "observed": "verified=True, orig=116.734ms, patch=34.486ms, speedup=70.5%, reason=Verified improvement: 70.5% speedup (exceeds 5.0% noise margin).",
       "result": "FAIL",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_silent --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_silent --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": true,
-        "verified_speedup_pct": 70.3,
-        "original_runtime_ms": 116.533,
-        "patch_runtime_ms": 34.61,
-        "verification_reason": "Verified improvement: 70.3% speedup (exceeds 5.0% noise margin)."
+        "verified_speedup_pct": 70.5,
+        "original_runtime_ms": 116.734,
+        "patch_runtime_ms": 34.486,
+        "verification_reason": "Verified improvement: 70.5% speedup (exceeds 5.0% noise margin)."
       }
     },
     {
@@ -382,18 +382,18 @@
       "section": "task1_fix",
       "input": "Print orig ('res:n') vs faster fix ('wrong:n')",
       "expected": "verified=False, reason='Output mismatch on input ...'",
-      "observed": "verified=False, orig=116.433ms, patch=34.273ms, speedup=None%, reason=Output mismatch on input '100': fix produced different output than original code.",
+      "observed": "verified=False, orig=116.993ms, patch=34.277ms, speedup=None%, reason=Output mismatch on input '100': fix produced different output than original code.",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_output_mismatch --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_output_mismatch --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "CONSENT_MISSING",
         "suggested_fix": null,
         "verified": false,
         "verified_speedup_pct": null,
-        "original_runtime_ms": 116.433,
-        "patch_runtime_ms": 34.273,
+        "original_runtime_ms": 116.993,
+        "patch_runtime_ms": 34.277,
         "verification_reason": "Output mismatch on input '100': fix produced different output than original code."
       }
     },
@@ -402,19 +402,19 @@
       "section": "task1_fix",
       "input": "consent=True, ai_enabled=False with fast suggested_patch",
       "expected": "ai_step.error_code=AI_DISABLED, suggested_fix=None, verified=True",
-      "observed": "verified=True, orig=116.669ms, patch=34.512ms, speedup=70.4%, reason=Verified improvement: 70.4% speedup (exceeds 5.0% noise margin).",
+      "observed": "verified=True, orig=116.852ms, patch=34.159ms, speedup=70.8%, reason=Verified improvement: 70.8% speedup (exceeds 5.0% noise margin).",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_ai_disabled_no_ai_call --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_ai_disabled_no_ai_call --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "status": "skipped",
         "error_code": "AI_DISABLED",
         "suggested_fix": null,
         "verified": true,
-        "verified_speedup_pct": 70.4,
-        "original_runtime_ms": 116.669,
-        "patch_runtime_ms": 34.512,
-        "verification_reason": "Verified improvement: 70.4% speedup (exceeds 5.0% noise margin)."
+        "verified_speedup_pct": 70.8,
+        "original_runtime_ms": 116.852,
+        "patch_runtime_ms": 34.159,
+        "verification_reason": "Verified improvement: 70.8% speedup (exceeds 5.0% noise margin)."
       }
     },
     {
@@ -424,8 +424,8 @@
       "expected": "is_slowdown=False",
       "observed": "is_slowdown=False, factor=1.0x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_1_0x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_1_0x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "731c304b-fbfa-5194-b958-47dfce5e2450",
         "analysis_id": "54a4b591-73ab-5135-85db-0ae440ed543f",
@@ -457,8 +457,8 @@
       "expected": "is_slowdown=False",
       "observed": "is_slowdown=False, factor=2.0x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_2_0x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_2_0x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "c03796e5-be8f-53fe-8136-098a22830f62",
         "analysis_id": "f33d92b2-3085-5b1a-b6bc-7391f6021b2d",
@@ -490,8 +490,8 @@
       "expected": "is_slowdown=False",
       "observed": "is_slowdown=False, factor=5.0x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_5_0x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_5_0x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "e472d1be-1035-5795-85c5-8ffa3aa119a6",
         "analysis_id": "d3cbe37e-c4ae-53c1-9156-cffe99059e96",
@@ -523,8 +523,8 @@
       "expected": "is_slowdown=False",
       "observed": "is_slowdown=False, factor=7.9x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_9x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_9x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "17529775-592a-521d-ba37-262cb7394c8a",
         "analysis_id": "4f11c066-8661-5178-94de-03c2de484b95",
@@ -556,8 +556,8 @@
       "expected": "is_slowdown=False",
       "observed": "is_slowdown=False, factor=7.99x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_99x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_99x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "109eec8c-6db9-526a-bd26-f65809e7feb0",
         "analysis_id": "3c851b85-c150-5f1c-bce1-2422e45e3ee7",
@@ -589,8 +589,8 @@
       "expected": "is_slowdown=True",
       "observed": "is_slowdown=True, factor=8.0x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_0x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_0x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "fccb56cb-cd66-508a-8cee-ceb35606add3",
         "analysis_id": "84104b26-dcaf-5d53-958d-d735bfb18f51",
@@ -622,8 +622,8 @@
       "expected": "is_slowdown=True",
       "observed": "is_slowdown=True, factor=8.01x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_01x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_01x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "ed066dbf-66fd-520c-abe1-1798473d3d1a",
         "analysis_id": "df6ffc88-aa4c-5ace-bd90-5ac77eb262a4",
@@ -655,8 +655,8 @@
       "expected": "is_slowdown=True",
       "observed": "is_slowdown=True, factor=8.1x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_1x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_1x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "9d353724-b897-5813-8d25-65a445316bb1",
         "analysis_id": "53c0a06a-e66f-5628-a468-58f0a070746b",
@@ -688,8 +688,8 @@
       "expected": "is_slowdown=True",
       "observed": "is_slowdown=True, factor=12.0x (median=100.0ms, mad=1.0ms)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_12_0x --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_12_0x --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "568a2298-845b-5a1c-be2c-fc07b0ad6bca",
         "analysis_id": "9f0d4c5f-feee-555e-a0b7-47b55922adb1",
@@ -721,8 +721,8 @@
       "expected": "Not compared to HASH_PRIMARY (is_slowdown=False, sample_count=1)",
       "observed": "is_slowdown=False, sample_count=1, msg=Recorded run measurements. Baseline establishing (1 of 3 minimum samples collected).",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_different_input_hash --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_different_input_hash --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "4968c901-4407-5131-a953-e8c159680731",
         "analysis_id": "a0e1157e-a2d0-5aac-b9b9-23820fffcbf4",
@@ -754,8 +754,8 @@
       "expected": "105ms -> False, 800ms -> True (no div-by-zero)",
       "observed": "105ms->False (1.05x), 800ms->True (8.0x)",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_mad_zero --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_mad_zero --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "minor": {
           "request_id": "e47e7092-83e5-592b-a8b4-73be216c7938",
@@ -810,17 +810,17 @@
       "section": "task2_slowdown",
       "input": "100 seeded noisy normal runs (seed=2026, normal~100ms sd=12 + 4 spikes <4x)",
       "expected": "false_flags=0 (factor_threshold=8.0, outlier_threshold=3.0)",
-      "observed": "false_flags=0/100, max_factor=3.71x, final_median=99.7ms, final_mad=8.3ms",
+      "observed": "false_flags=0/100, max_factor=3.72x, final_median=99.3ms, final_mad=8.5ms",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_long_noisy_series --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_long_noisy_series --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "series_length": 100,
         "false_flags": 0,
-        "max_factor": 3.71,
+        "max_factor": 3.72,
         "final_baseline": {
-          "median_ms": 99.7,
-          "mad_ms": 8.3,
+          "median_ms": 99.3,
+          "mad_ms": 8.5,
           "sample_count": 99
         },
         "factor_threshold": 8.0,
@@ -834,8 +834,8 @@
       "expected": "is_slowdown=True, changed_lines=[2], removed=0, avail=True",
       "observed": "is_slowdown=True, changed_lines=[2], removed=0, avail=True",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_modified --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_modified --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "e9312aca-fbb7-5bee-8611-12c47ce9c4ee",
         "analysis_id": "64fdeda5-4a5d-5095-9e8c-b2dab785e1d3",
@@ -872,8 +872,8 @@
       "expected": "is_slowdown=True, changed_lines=[3], removed=0, avail=True",
       "observed": "is_slowdown=True, changed_lines=[3], removed=0, avail=True",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_added --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_added --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "442a5e6b-4f80-5864-922f-f93b79e59e5d",
         "analysis_id": "403a2932-4ebe-52e2-b11a-b13717e83cf8",
@@ -910,8 +910,8 @@
       "expected": "is_slowdown=True, changed_lines=[2, 4, 5], removed=0, avail=True",
       "observed": "is_slowdown=True, changed_lines=[2, 4, 5], removed=0, avail=True",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_multi_add_mod --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_multi_add_mod --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "cfdb7176-8a08-503f-a5a5-d3af5bfe5ff0",
         "analysis_id": "2a9b8a65-e82f-57ab-a24a-d8d4ac8178b9",
@@ -956,8 +956,8 @@
       "expected": "is_slowdown=True, changed_lines=[2], removed=1, avail=True",
       "observed": "is_slowdown=True, changed_lines=[2], removed=1, avail=True",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_removed_replaced --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_removed_replaced --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "fe406ec2-11bd-59ed-9550-875a02604cf5",
         "analysis_id": "bdc8f936-d4d3-5d7e-92ae-3a36f3dc68b9",
@@ -994,8 +994,8 @@
       "expected": "is_slowdown=False, changed_lines=[], removed=0, avail=False",
       "observed": "is_slowdown=False, changed_lines=[], removed=0, avail=False",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_unflagged_normal --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_unflagged_normal --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "request_id": "cda6de61-5729-5631-b556-e2df8a76b8a5",
         "analysis_id": "2213f8fd-2737-5b8e-80a9-84eb1e21a1df",
@@ -1027,8 +1027,8 @@
       "expected": "Run 1 -> [2]; Run 2 compares vs last normal -> [1]",
       "observed": "Run 1 -> [2]; Run 2 -> [1]",
       "result": "PASS",
-      "commit": "e5513139e4e03afea105bd6dad2e63d2fdc670c2",
-      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_no_poisoning --sha e5513139e4e03afea105bd6dad2e63d2fdc670c2 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
+      "commit": "95e48d3227ca6912d66a1eba812a47e709489fbd",
+      "reproduce": "python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_no_poisoning --sha 95e48d3227ca6912d66a1eba812a47e709489fbd --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>",
       "details": {
         "run1": {
           "request_id": "343f26ac-cbe2-5dbd-a343-3a0fd2d43bd1",
