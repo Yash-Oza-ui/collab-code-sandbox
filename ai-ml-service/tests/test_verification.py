@@ -1393,3 +1393,454 @@ def test_bug_264_complexity_endpoint_handles_execution_failure(monkeypatch):
     assert "failed to compile or crashed" in body["ai_step"]["verification_reason"].lower()
 
 
+@pytest.mark.anyio
+async def test_verify_inspects_original_run_metadata_even_when_failed_is_false():
+    """Issue 2: Verification inspects timed_out, exit_code, oom_killed, failure_kind on original_runs."""
+    runner = StubMeasurementRunner(
+        code_overrides={
+            "def fast_fix": {
+                "growth_type": "linear",
+                "base_time_ms": 0.5,
+                "output": "",
+            }
+        }
+    )
+
+    # 1. timed_out=True, failed=False, runtime=0.0 -> TIMEOUT (even when < repeats)
+    res_to = await verify_suggested_fix(
+        runner=runner,
+        request_id="meta-orig-timeout",
+        room_id="room-meta",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="def fast_fix(): pass",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=[
+            MeasurementRunItem(
+                input="100",
+                runtimes_ms=[0.0],
+                output="",
+                timed_out=True,
+                failed=False,
+            )
+        ],
+    )
+    assert res_to.verified is False
+    assert res_to.error_code == "TIMEOUT"
+    assert "timed out" in (res_to.reason or "").lower()
+
+    # 2. exit_code != 0, failed=False -> EXECUTION_FAILED
+    res_exit = await verify_suggested_fix(
+        runner=runner,
+        request_id="meta-orig-exit",
+        room_id="room-meta",
+        language="python",
+        original_code="orig",
+        suggested_fix="def fast_fix(): pass",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=[
+            MeasurementRunItem(
+                input="100",
+                runtimes_ms=[15.0, 15.0, 15.0],
+                output="",
+                exit_code=2,
+                failed=False,
+            )
+        ],
+    )
+    assert res_exit.verified is False
+    assert res_exit.error_code == "EXECUTION_FAILED"
+    assert "exit code 2" in (res_exit.reason or "").lower()
+
+    # 3. oom_killed=True, failed=False -> EXECUTION_FAILED
+    res_oom = await verify_suggested_fix(
+        runner=runner,
+        request_id="meta-orig-oom",
+        room_id="room-meta",
+        language="python",
+        original_code="orig",
+        suggested_fix="def fast_fix(): pass",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=[
+            MeasurementRunItem(
+                input="100",
+                runtimes_ms=[95.0, 95.0, 95.0],
+                output="",
+                oom_killed=True,
+                failed=False,
+            )
+        ],
+    )
+    assert res_oom.verified is False
+    assert res_oom.error_code == "EXECUTION_FAILED"
+    assert "memory limit exceeded" in (res_oom.reason or "").lower()
+
+    # 4. failure_kind='compile_error', failed=False -> EXECUTION_FAILED
+    res_compile = await verify_suggested_fix(
+        runner=runner,
+        request_id="meta-orig-compile",
+        room_id="room-meta",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="def fast_fix(): pass",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=[
+            MeasurementRunItem(
+                input="100",
+                runtimes_ms=[0.0],
+                output="",
+                failure_kind="compile_error",
+                failed=False,
+            )
+        ],
+    )
+    assert res_compile.verified is False
+    assert res_compile.error_code == "EXECUTION_FAILED"
+    assert "compile" in (res_compile.reason or "").lower()
+
+    # Legacy fixture without optional metadata must still succeed
+    legacy_orig_runs = [
+        MeasurementRunItem(input="100", runtimes_ms=[10.0, 10.0, 10.0], output=""),
+        MeasurementRunItem(input="200", runtimes_ms=[20.0, 20.0, 20.0], output=""),
+        MeasurementRunItem(input="400", runtimes_ms=[40.0, 40.0, 40.0], output=""),
+    ]
+    res_legacy = await verify_suggested_fix(
+        runner=runner,
+        request_id="meta-orig-legacy",
+        room_id="room-meta",
+        language="python",
+        original_code="orig",
+        suggested_fix="def fast_fix(): pass",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=legacy_orig_runs,
+    )
+    assert res_legacy.verified is True
+    assert res_legacy.error_code is None
+
+
+@pytest.mark.anyio
+async def test_verify_inspects_patch_run_metadata_even_when_top_level_flags_are_false():
+    """Issue 2: Verification inspects timed_out, exit_code, oom_killed, failure_kind on patch runs."""
+    from app.internal_runner import InternalMeasurementResult, MeasurementRunner
+
+    class ItemMetadataOnlyRunner(MeasurementRunner):
+        def __init__(self, item: MeasurementRunItem) -> None:
+            self.item = item
+
+        async def run_measurement(self, request_id, room_id, language, code, inputs, repeats=3):
+            # Deliberately leave top-level failed=False and timed_out=False
+            return InternalMeasurementResult(
+                request_id=request_id,
+                purpose="measurement",
+                completed_runs=[self.item],
+                measurements=[],
+                failed=False,
+                timed_out=False,
+                incomplete=False,
+            )
+
+    legacy_orig_runs = [
+        MeasurementRunItem(input="100", runtimes_ms=[10.0, 10.0, 10.0], output=""),
+        MeasurementRunItem(input="200", runtimes_ms=[20.0, 20.0, 20.0], output=""),
+        MeasurementRunItem(input="400", runtimes_ms=[40.0, 40.0, 40.0], output=""),
+    ]
+
+    cases = [
+        (
+            MeasurementRunItem(input="100", runtimes_ms=[0.0], output="", timed_out=True, failed=False),
+            "TIMEOUT",
+            "timed out",
+        ),
+        (
+            MeasurementRunItem(input="100", runtimes_ms=[1.0], output="", exit_code=3, failed=False),
+            "EXECUTION_FAILED",
+            "exit code 3",
+        ),
+        (
+            MeasurementRunItem(input="100", runtimes_ms=[1.0], output="", oom_killed=True, failed=False),
+            "EXECUTION_FAILED",
+            "memory limit exceeded",
+        ),
+        (
+            MeasurementRunItem(
+                input="100", runtimes_ms=[0.0], output="", failure_kind="compile_error", failed=False
+            ),
+            "EXECUTION_FAILED",
+            "compile",
+        ),
+    ]
+
+    for item, expected_code, expected_substr in cases:
+        res = await verify_suggested_fix(
+            runner=ItemMetadataOnlyRunner(item),
+            request_id=f"meta-patch-{expected_code}",
+            room_id="room-meta",
+            language="cpp",
+            original_code="orig",
+            suggested_fix="patch",
+            inputs=["100", "200", "400"],
+            repeats=3,
+            original_runs=legacy_orig_runs,
+        )
+        assert res.verified is False
+        assert res.patch_runtime_ms is None
+        assert res.error_code == expected_code
+        assert expected_substr in (res.reason or "").lower()
+
+
+@pytest.mark.anyio
+async def test_stub_runner_predefined_runs_with_verify_suggested_fix():
+    """Issue 3: StubMeasurementRunner predefined_runs handles compile errors and timeouts in verification."""
+    runner = StubMeasurementRunner(
+        code_overrides={
+            "compile_fail_patch": {
+                "predefined_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 1,
+                        "failure_kind": "compile_error",
+                        "failed": True,
+                    }
+                ]
+            },
+            "compile_timeout_patch": {
+                "predefined_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 124,
+                        "failure_kind": "timeout",
+                        "timed_out": True,
+                        "failed": True,
+                    }
+                ]
+            },
+        }
+    )
+    orig_runs = [
+        MeasurementRunItem(input="100", runtimes_ms=[10.0, 10.0, 10.0], output=""),
+        MeasurementRunItem(input="200", runtimes_ms=[20.0, 20.0, 20.0], output=""),
+        MeasurementRunItem(input="400", runtimes_ms=[40.0, 40.0, 40.0], output=""),
+    ]
+
+    res_compile = await verify_suggested_fix(
+        runner=runner,
+        request_id="stub-verif-compile",
+        room_id="room-stub",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="compile_fail_patch",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=orig_runs,
+    )
+    assert res_compile.verified is False
+    assert res_compile.error_code == "EXECUTION_FAILED"
+    assert "compile" in (res_compile.reason or "").lower()
+
+    res_timeout = await verify_suggested_fix(
+        runner=runner,
+        request_id="stub-verif-timeout",
+        room_id="room-stub",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="compile_timeout_patch",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=orig_runs,
+    )
+    assert res_timeout.verified is False
+    assert res_timeout.error_code == "TIMEOUT"
+    assert "timed out" in (res_timeout.reason or "").lower()
+
+
+@pytest.mark.anyio
+async def test_verify_mixed_timeout_and_failure_across_inputs_in_original_and_patch():
+    """Mixed outcomes across inputs (100 timeout + 200 failure) deterministically yield EXECUTION_FAILED,
+    while same-item timeout metadata with exit_code=124 and failed=True still yields TIMEOUT."""
+    from app.internal_runner import InternalMeasurementResult, MeasurementRunner
+
+    timeout_item_100 = MeasurementRunItem(
+        input="100",
+        runtimes_ms=[0.0],
+        output="",
+        exit_code=124,
+        failure_kind="timeout",
+        timed_out=True,
+        failed=True,
+        failure_reason="Time limit exceeded.",
+    )
+    crash_item_200 = MeasurementRunItem(
+        input="200",
+        runtimes_ms=[14.0],
+        output="",
+        exit_code=2,
+        failure_kind="non_zero_exit",
+        timed_out=False,
+        failed=False,
+    )
+    compile_item_200 = MeasurementRunItem(
+        input="200",
+        runtimes_ms=[0.0],
+        output="",
+        exit_code=1,
+        failure_kind="compile_error",
+        timed_out=False,
+        failed=False,
+    )
+
+    class MultiItemRunner(MeasurementRunner):
+        def __init__(self, items: list[MeasurementRunItem], top_failed: bool = False, top_timed_out: bool = False):
+            self.items = items
+            self.top_failed = top_failed
+            self.top_timed_out = top_timed_out
+
+        async def run_measurement(self, request_id, room_id, language, code, inputs, repeats=3):
+            return InternalMeasurementResult(
+                request_id=request_id,
+                purpose="measurement",
+                completed_runs=self.items,
+                measurements=[],
+                failed=self.top_failed,
+                timed_out=self.top_timed_out,
+                incomplete=False,
+            )
+
+    legacy_orig_runs = [
+        MeasurementRunItem(input="100", runtimes_ms=[10.0, 10.0, 10.0], output=""),
+        MeasurementRunItem(input="200", runtimes_ms=[20.0, 20.0, 20.0], output=""),
+        MeasurementRunItem(input="400", runtimes_ms=[40.0, 40.0, 40.0], output=""),
+    ]
+    stub_fast_runner = StubMeasurementRunner(
+        code_overrides={"fast_fix": {"growth_type": "linear", "base_time_ms": 0.5, "output": ""}}
+    )
+
+    # 1. Same-item timeout precedence (timed_out=True, exit_code=124, failed=True) -> TIMEOUT
+    res_same_item_orig = await verify_suggested_fix(
+        runner=stub_fast_runner,
+        request_id="same-item-orig-timeout",
+        room_id="room-mixed",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="fast_fix",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=[timeout_item_100],
+    )
+    assert res_same_item_orig.verified is False
+    assert res_same_item_orig.error_code == "TIMEOUT"
+
+    res_same_item_patch = await verify_suggested_fix(
+        runner=MultiItemRunner([timeout_item_100], top_failed=False, top_timed_out=False),
+        request_id="same-item-patch-timeout",
+        room_id="room-mixed",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="patch",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=legacy_orig_runs,
+    )
+    assert res_same_item_patch.verified is False
+    assert res_same_item_patch.error_code == "TIMEOUT"
+
+    # 2. Mixed original_runs supplied directly (both [100 timeout, 200 fail] and [200 fail, 100 timeout]) -> EXECUTION_FAILED
+    for items in ([timeout_item_100, crash_item_200], [crash_item_200, timeout_item_100]):
+        res_orig_mixed = await verify_suggested_fix(
+            runner=stub_fast_runner,
+            request_id="orig-mixed-direct",
+            room_id="room-mixed",
+            language="python",
+            original_code="orig",
+            suggested_fix="fast_fix",
+            inputs=["100", "200", "400"],
+            repeats=3,
+            original_runs=items,
+        )
+        assert res_orig_mixed.verified is False
+        assert res_orig_mixed.error_code == "EXECUTION_FAILED"
+        assert "exit code 2" in (res_orig_mixed.reason or "").lower()
+
+    # 3. Mixed original runs returned via runner.run_measurement -> EXECUTION_FAILED
+    res_orig_runner_mixed = await verify_suggested_fix(
+        runner=MultiItemRunner([timeout_item_100, compile_item_200], top_failed=False, top_timed_out=True),
+        request_id="orig-mixed-runner",
+        room_id="room-mixed",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="patch",
+        inputs=["100", "200", "400"],
+        repeats=3,
+    )
+    assert res_orig_runner_mixed.verified is False
+    assert res_orig_runner_mixed.error_code == "EXECUTION_FAILED"
+    assert "compile" in (res_orig_runner_mixed.reason or "").lower()
+
+    # 4. Mixed patch runs returned via runner.run_measurement (both item orders) -> EXECUTION_FAILED
+    for items in ([timeout_item_100, crash_item_200], [crash_item_200, timeout_item_100]):
+        res_patch_mixed = await verify_suggested_fix(
+            runner=MultiItemRunner(items, top_failed=False, top_timed_out=True),
+            request_id="patch-mixed-runner",
+            room_id="room-mixed",
+            language="python",
+            original_code="orig",
+            suggested_fix="patch",
+            inputs=["100", "200", "400"],
+            repeats=3,
+            original_runs=legacy_orig_runs,
+        )
+        assert res_patch_mixed.verified is False
+        assert res_patch_mixed.patch_runtime_ms is None
+        assert res_patch_mixed.error_code == "EXECUTION_FAILED"
+        assert "exit code 2" in (res_patch_mixed.reason or "").lower()
+
+    # 5. StubMeasurementRunner predefined_runs with mixed [100 timeout, 200 compile_error] -> EXECUTION_FAILED
+    stub_mixed = StubMeasurementRunner(
+        code_overrides={
+            "mixed_patch": {
+                "predefined_runs": [
+                    {
+                        "input": "100",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 124,
+                        "failure_kind": "timeout",
+                        "timed_out": True,
+                        "failed": True,
+                    },
+                    {
+                        "input": "200",
+                        "runtimes_ms": [0.0],
+                        "output": "",
+                        "exit_code": 1,
+                        "failure_kind": "compile_error",
+                        "timed_out": False,
+                        "failed": True,
+                    },
+                ]
+            }
+        }
+    )
+    res_stub_mixed = await verify_suggested_fix(
+        runner=stub_mixed,
+        request_id="patch-mixed-stub",
+        room_id="room-mixed",
+        language="cpp",
+        original_code="orig",
+        suggested_fix="mixed_patch",
+        inputs=["100", "200", "400"],
+        repeats=3,
+        original_runs=legacy_orig_runs,
+    )
+    assert res_stub_mixed.verified is False
+    assert res_stub_mixed.error_code == "EXECUTION_FAILED"
+    assert "compile" in (res_stub_mixed.reason or "").lower()
+

@@ -74,6 +74,8 @@ def fit_complexity_curve(
     min_repeats: Optional[int] = None,
     expected_sizes: Optional[list[int]] = None,
     failure_reason: Optional[str] = None,
+    timed_out: bool = False,
+    timed_out_size: Optional[int] = None,
 ) -> ComplexityFitResult:
     """Fit a linear regression to log(input size) against log(median runtime) (FR36.1, FR36.2).
 
@@ -132,6 +134,35 @@ def fit_complexity_curve(
             is_poor_fit=False,
             can_estimate=False,
             message=f"No estimate possible from incomplete data: {incomplete_reason}",
+            medians={},
+        )
+
+    # 2b. Explicit Timeout Check (handles compile-stage or sub-threshold timeouts with 0.0 ms runtime)
+    if timed_out or timed_out_size is not None:
+        resolved_timeout_size = timed_out_size
+        if resolved_timeout_size is None and measurements:
+            for m in sorted(measurements, key=lambda item: item.input_size):
+                valid_runtimes = [
+                    t for t in m.runtimes_ms if t is not None and not math.isnan(t) and not math.isinf(t)
+                ]
+                if any(t >= time_limit_ms for t in valid_runtimes):
+                    resolved_timeout_size = m.input_size
+                    break
+        timeout_msg = (
+            f"No estimate possible: execution timed out at input size {resolved_timeout_size} "
+            f"({time_limit_ms:.0f}ms limit reached)."
+            if resolved_timeout_size is not None
+            else f"No estimate possible: execution timed out ({time_limit_ms:.0f}ms limit reached)."
+        )
+        return ComplexityFitResult(
+            growth_rate=None,
+            estimated_complexity="no estimate",
+            r2_score=None,
+            projected_timeout_input_size=None,
+            timeout_at_size=resolved_timeout_size,
+            is_poor_fit=False,
+            can_estimate=False,
+            message=timeout_msg,
             medians={},
         )
 
