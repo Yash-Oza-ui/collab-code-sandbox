@@ -51,6 +51,7 @@ Or set them in `ai-ml-service/.env` (git-ignored, copied from `.env.example`).
 | FR15     | Run record retention (seconds, provisional) | sync-service | `APP_RUN_HISTORY_RETENTION_SECONDS` | `86400` (24h, not final) | US-30 🟡 |
 | FR15     | Run record sweep interval (ms) | sync-service | `APP_RUN_HISTORY_SWEEP_INTERVAL_MS` | `60000` | US-30 ✅ |
 | FR34     | Audit log max entries per room           | sync-service       | `APP_AUDIT_LOG_MAX_ENTRIES`                       | `100`       | US-58 ✅ |
+| FR31.2   | First Host-leaves deadline after a sync-service restart (ms); the longer of this and the Host-leaves timeout applies | sync-service | `APP_ROOM_RESTART_GRACE_MS` | `120000` | US-55 ✅ |
 | FR10.1   | GitHub OAuth Client ID                   | sync-service       | `GITHUB_CLIENT_ID`                                | (none, set locally)| US-29 🔲         |
 | FR10.1   | GitHub OAuth Client Secret               | sync-service       | `GITHUB_CLIENT_SECRET`                            | (none, set locally)| US-29 🔲         |
 | FR10.2   | Max file import size (bytes)             | sync-service       | `APP_GITHUB_IMPORT_MAX_FILE_BYTES`                | `1048576`   | US-29 🔲         |
@@ -66,6 +67,15 @@ Or set them in `ai-ml-service/.env` (git-ignored, copied from `.env.example`).
 - `AI_MAX_TOKENS_PER_REQUEST`: Canonical configuration for maximum generation tokens per request (default `4096`). `LLM_MAX_OUTPUT_TOKENS` is supported as a backwards-compatible alias. Both provider request bodies and admission reservation estimates use this unified value.
 - `MONTHLY_BUDGET_USD`: Must be a finite positive number (> 0, default `10.0`). Zero, negative, NaN, and infinity values are rejected at startup. Fail-closed budget enforcement: reaching budget strictly blocks all further paid AI calls.
 - `ALERT_WEBHOOK_URL`: Optional HTTPS webhook URL for 80% monthly budget alerts (NFR7.4). Dispatched via a non-blocking background worker.
+
+**sync-service database (`docs/decisions/persistence.md`):** these are connection settings, not limits.
+
+| Env var | Default | Notes |
+|---|---|---|
+| `POSTGRES_PASSWORD` | none | Required. `docker compose` stops with an error until it is set in `.env`. Never commit it (NFR10). |
+| `POSTGRES_USER` | `collab_sync` | Login role of sync-service. |
+| `POSTGRES_DB` | `collab` | Database name. |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://localhost:5432/collab` | `docker-compose.yml` sets `jdbc:postgresql://postgres:5432/${POSTGRES_DB}`. |
 
 **Legend:** ✅ Enforced | 🟡 Entry created, enforcement in a future story | 🔲 Placeholder, story not yet started
 

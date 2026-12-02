@@ -14,8 +14,9 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  * In-memory room record (T-17 V2.1).
  *
  * <p>Per the T-05 decision (platform-home.md), room state lives in
- * sync-service. For now it is held in memory behind {@link RoomStore}; a
- * durable store is a later decision (platform-home section 5).
+ * sync-service. This object is the in-memory copy behind {@link RoomStore};
+ * every change is first written to PostgreSQL and the copy is rebuilt from
+ * the database at start-up (docs/decisions/persistence.md).
  *
  * <p>Only the SHA-256 hash of the owner token is stored; the plaintext token
  * is returned once at creation and never kept (T-10).
@@ -56,10 +57,11 @@ public class Room {
     private volatile boolean hostOnlyRun = false;
 
     /**
-     * Per-room block list (US-28, V2.18, FR9.6/CR04), keyed by the private
-     * {@code session_id}. A removed member is kept here so the Host can list and
-     * re-admit them; the {@code session_id} is the key and is never exposed, while
-     * {@code member_id}, {@code display_name} and {@code removed_at} are.
+     * Per-room block list (US-28, V2.18, FR9.6/CR04), keyed by the SHA-256 hash
+     * of the private {@code session_id} (the database keeps only that hash, D4). A
+     * removed member is kept here so the Host can list and re-admit them; the key
+     * is never exposed, while {@code member_id}, {@code display_name} and
+     * {@code removed_at} are.
      */
     private final Map<String, BlockedSession> blocked = new ConcurrentHashMap<>();
 
@@ -239,17 +241,26 @@ public class Room {
     // ----- Block list (US-28, V2.18) -----
 
     /** A removed member, kept so the Host can list and re-admit them (V2.18). */
-    public record BlockedSession(String sessionId, String memberId, String displayName, Instant removedAt) {}
+    public record BlockedSession(String sessionIdHash, String memberId, String displayName, Instant removedAt) {}
 
     /** True if this session is currently blocked (checked at join, V2.3). */
     public boolean isBlocked(String sessionId) {
-        return sessionId != null && blocked.containsKey(sessionId);
+        return sessionId != null && blocked.containsKey(SessionIds.hash(sessionId));
     }
 
-    /** Record a block for a removed member (V2.18), keyed by the private session_id. */
+    /** Record a block for a removed member (V2.18), keyed by the private session_id's hash. */
     public void block(String sessionId, String memberId, String displayName, Instant removedAt) {
         if (sessionId == null) return;
-        blocked.put(sessionId, new BlockedSession(sessionId, memberId, displayName, removedAt));
+        blockSessionHash(SessionIds.hash(sessionId), memberId, displayName, removedAt);
+    }
+
+    /**
+     * Record a block by session-id hash: used for a member loaded at start-up, whose
+     * plain session id is not known (D4), and when the block list is read back.
+     */
+    public void blockSessionHash(String sessionIdHash, String memberId, String displayName, Instant removedAt) {
+        if (sessionIdHash == null) return;
+        blocked.put(sessionIdHash, new BlockedSession(sessionIdHash, memberId, displayName, removedAt));
     }
 
     /** True if any block entry has this member_id (re-admit lookup, V2.18). */
