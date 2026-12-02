@@ -24,6 +24,7 @@ export interface PairRoomShellProps {
   onOpenLog?: () => void;
   defaultDrawer?: DrawerTab;
   modulesPane?: ReactNode;
+  topActions?: ReactNode;
   bannerPane?: ReactNode;
   codePane: ReactNode;
   outputPane: ReactNode;
@@ -47,6 +48,7 @@ export function PairRoomShell({
   onOpenLog,
   defaultDrawer = 'people',
   modulesPane,
+  topActions,
   bannerPane,
   codePane,
   outputPane,
@@ -255,6 +257,7 @@ export function PairRoomShell({
           </span>
 
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {topActions}
             {participants.length > 0 && (
               <button
                 type="button"
