@@ -184,7 +184,7 @@ export function PairRoomShell({
             type="button"
             className="cc-mobile-logo"
             onClick={onLogoClick}
-            style={{ display: 'inline-flex', alignItems: 'center' }}
+            aria-label="CollabCode"
           >
             <CollabCodeLogo variant="compact" size={26} />
           </button>

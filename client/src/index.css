@@ -111,7 +111,8 @@ a { color: inherit; text-decoration: none; }
 }
 .seg > button[aria-pressed="true"] { background: var(--brand); color: var(--onbrand); }
 .seg > button[aria-pressed="true"] svg { stroke: var(--onbrand) !important; }
-
+.seg > button:focus { outline: none; }
+.seg > button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 /* Screen 1: Create a Room */
 .display-name-screen { min-height: 100vh; width: 100%; background: var(--canvas); color: var(--text); }
 .create-app { display: flex; min-height: 100vh; }
@@ -191,27 +192,70 @@ a { color: inherit; text-decoration: none; }
   height: 32px; padding: 0 12px; border-radius: 10px;
   background: var(--brandsoft); color: var(--brand); font-size: 12.5px; font-weight: 600;
 }
-.cc-room-shell .room-participants button:hover { background: var(--brand); color: var(--onbrand); }
-
-.run-panel { display: flex; flex-direction: column; gap: 12px; }
-.run-panel-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.run-panel-controls-left { display: flex; align-items: center; gap: 10px; }
-.run-panel-label { font-size: 13px; font-weight: 600; color: var(--muted); }
-.run-panel-select, .run-panel-stdin {
-  font-family: var(--font-mono); font-size: 13px; color: var(--text);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+.participant-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-.run-panel-stdin { width: 100%; min-height: 72px; resize: vertical; }
+.cc-room-shell .room-participants button.participant-toggle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 15px;
+  font-weight: 700;
+}
+.cc-room-shell .room-participants button.participant-toggle:hover {
+  background: var(--brandsoft);
+  color: var(--brand);
+  border-color: var(--brand);
+}
+.participant-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.run-panel-stdin {
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+}
+.run-panel-stdin:focus {
+  border-color: var(--brand);
+}
 .output-text {
   margin: 0; padding: 12px; border-radius: 12px; background: var(--editor-bg);
   color: #f6f3ff; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap;
 }
 
+.cc-io-slot {
+  flex: none !important;
+  height: auto !important;
+}
 .cc-io-slot > div,
 .cc-io-slot .run-panel {
-  flex: 1;
+  flex: none;
+  height: auto;
   min-height: 0;
-  height: 100%;
+  overflow: hidden;
 }
 
 .cc-code-slot > div {
@@ -248,8 +292,6 @@ a { color: inherit; text-decoration: none; }
   color: var(--muted); font-size: 12px; font-weight: 700;
 }
 .rail-btn[aria-pressed="true"] { background: var(--brandsoft); color: var(--brand); }
-
-.run-btn,
 
 .room-mode-badge,
 .room-preset-badge,
@@ -666,9 +708,7 @@ a { color: inherit; text-decoration: none; }
     max-height: 100dvh;
     overflow: hidden;
   }
-  .cc-mobile-logo {
-    display: none !important;
-  }
+  .cc-mobile-logo { display: none; }
 }
 
 @media (max-width: 768px) {
@@ -689,6 +729,7 @@ a { color: inherit; text-decoration: none; }
   }
   .cc-phone-tabs > button { flex: 1; min-height: 40px; border-radius: 12px; color: var(--muted); font-weight: 700; font-size: 13.5px; }
   .cc-phone-tabs > button[aria-pressed="true"] { background: var(--brandsoft); color: var(--brand); border: 1px solid var(--brand); }
+  .cc-mobile-logo { display: inline-flex; align-items: center; }
 }
 .monaco-editor .iPadShowKeyboard {
   display: none !important;
