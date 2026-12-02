@@ -2527,3 +2527,29 @@ All errors conform to the standard error shape (section 7):
 4. **Applying content:** Upon successful HTTP 200 response, the client replaces the editor content via standard document edits (relayed across the room via Yjs).
 5. **Errors:** Displays a brief error alert with the server's error message; the editor content remains completely untouched.
 6. **Execution:** Code is never automatically executed upon import.
+
+
+## Proposed: US-53 server-authenticated line author envelope (FR30)
+
+**Status: Proposed — Femina Rathod and Jay Limbasiya must agree before merge.**
+
+Only when relaying a canonical Open-room Yjs incremental update (binary
+prefix 0,2), sync-service sends this server-generated text frame immediately
+before the existing binary update on the SAME document socket:
+
+```json
+{"type":"doc-update-author","member_id":"server-issued-member-id","updated_at":"2026-12-03T00:00:00Z"}
+```
+
+Each text+binary pair is serialized per recipient socket. The relay takes the
+member_id from the authenticated room session, never from awareness, and does
+not parse, persist or log document code. Yjs sync-step-2/history is not
+attributed to its retransmitting peer. Clients consume the attribution for
+one binary frame only. Unverified, old, or mixed-author text is displayed
+as "Author unknown". This is UI-only metadata; no changes are written to
+shared Yjs documents. Pair rooms preserve their original binary protocol.
+
+The optional `updated_at` field is the server UTC relay time for a live update.
+Local edits use the browser clock. The hover reports the latest known insertion
+time of surviving characters; deletion-only changes are not tracked as edits.
+Unknown historical timestamps stay unknown.

@@ -2,6 +2,7 @@ import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
 import * as syncProtocol from 'y-protocols/sync'
 import * as Y from 'yjs'
+import { withVerifiedUpdateAuthor } from './lineAttribution'
 import {
   applyAwarenessUpdate,
   encodeAwarenessUpdate,
@@ -580,6 +581,8 @@ export function connectAwarenessWs(
       socket.binaryType = 'arraybuffer'
       moduleSockets.set(id, socket)
       let reverseSyncSent = false
+      let verifiedAuthor: string | null = null
+    let verifiedUpdatedAt: number | null = null
       const handler = (update: Uint8Array, origin: unknown) => {
         if (origin !== socket && socket.readyState === WS_OPEN) {
           sendBinary(socket, encodeDocUpdateMessage(update))
@@ -594,12 +597,27 @@ export function connectAwarenessWs(
       }
       socket.onmessage = (event: MessageEvent) => {
         if (moduleSockets.get(id) !== socket) return
+        if (typeof event.data === 'string') {
+          try {
+            const frame = JSON.parse(event.data) as { type?: string; member_id?: string; updated_at?: string }
+            if (frame.type === 'doc-update-author') {
+              verifiedAuthor = typeof frame.member_id === 'string' ? frame.member_id : null
+              const timestamp = typeof frame.updated_at === 'string' ? Date.parse(frame.updated_at) : NaN
+              verifiedUpdatedAt = Number.isFinite(timestamp) ? timestamp : null
+            }
+          } catch { /* Ignore unrelated frames */ }
+          return
+        }
         if (!(event.data instanceof ArrayBuffer || event.data instanceof Uint8Array)) return
         const bytes = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : event.data
+        const author = bytes[0] === 0 && bytes[1] === 2 ? verifiedAuthor : null
+        const updateTime = author ? verifiedUpdatedAt : null
+        verifiedAuthor = null
+        verifiedUpdatedAt = null
         if (!bytes.length || decoding.readVarUint(decoding.createDecoder(bytes)) !== MESSAGE_SYNC) return
-        const replies = handleIncomingSyncFrame(moduleDoc, bytes, socket, {
+        const replies = withVerifiedUpdateAuthor(moduleDoc, author, () => handleIncomingSyncFrame(moduleDoc, bytes, socket, {
           replyWithReverseSyncStep1: !reverseSyncSent,
-        })
+        }), updateTime)
         syncedModuleIds.add(id)
         if (replies.length > 1) reverseSyncSent = true
         for (const reply of replies) if (socket.readyState === WS_OPEN) sendBinary(socket, reply)
@@ -931,10 +949,27 @@ export function connectAwarenessWs(
       }
     }
 
+    let verifiedAuthor: string | null = null
+    let verifiedUpdatedAt: number | null = null
     docWs.onmessage = (event: MessageEvent) => {
+      if (typeof event.data === 'string') {
+        try {
+          const frame = JSON.parse(event.data) as { type?: string; member_id?: string; updated_at?: string }
+          if (frame.type === 'doc-update-author') {
+              verifiedAuthor = typeof frame.member_id === 'string' ? frame.member_id : null
+              const timestamp = typeof frame.updated_at === 'string' ? Date.parse(frame.updated_at) : NaN
+              verifiedUpdatedAt = Number.isFinite(timestamp) ? timestamp : null
+            }
+        } catch { /* Ignore unrelated frames */ }
+        return
+      }
       if (event.data instanceof ArrayBuffer || event.data instanceof Uint8Array) {
         const uint8 = event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : event.data
         if (!uint8 || uint8.length === 0) return
+        const author = uint8[0] === 0 && uint8[1] === 2 ? verifiedAuthor : null
+        const updateTime = author ? verifiedUpdatedAt : null
+        verifiedAuthor = null
+        verifiedUpdatedAt = null
 
         const decoder = decoding.createDecoder(uint8)
         const messageType = decoding.readVarUint(decoder)
@@ -943,9 +978,9 @@ export function connectAwarenessWs(
           if (currentActiveDoc && docWs) {
             syncedModuleIds.add(activeDocId || 'main')
             const allowReverse = !hasSentReverseSync
-            const replies = handleIncomingSyncFrame(currentActiveDoc, uint8, docWs, {
+            const replies = withVerifiedUpdateAuthor(currentActiveDoc, author, () => handleIncomingSyncFrame(currentActiveDoc!, uint8, docWs!, {
               replyWithReverseSyncStep1: allowReverse,
-            })
+            }), updateTime)
             if (allowReverse && replies.length > 1) {
               hasSentReverseSync = true
             }
