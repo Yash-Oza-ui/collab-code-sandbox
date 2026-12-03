@@ -22,6 +22,13 @@ public class InternalRunRequest {
     private String purpose;
     private String language;
     private String code;
+    private List<RunFile> files;
+    private String entry;
+
+    public List<RunFile> getFiles() { return files; }
+    public void setFiles(List<RunFile> files) { this.files = files; }
+    public String getEntry() { return entry; }
+    public void setEntry(String entry) { this.entry = entry; }
     private String stdin;
     private List<String> inputs;
     private Integer repeats;

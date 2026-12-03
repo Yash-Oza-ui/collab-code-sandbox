@@ -33,7 +33,7 @@ def record(value, status="pass", stdout="OK", expected=None):
 
 def test_edge_cases_are_conservative():
     cases, skipped = target.edge_cases("print(input())")
-    assert cases == ["", "1"]
+    assert cases == ["", "1", "0", "-1"]
     assert any("maximum_bounds" in s for s in skipped)
     cases, _ = target.edge_cases("print(input().split())")
     assert "1 1" in cases and "10 -5 20" in cases
@@ -52,7 +52,7 @@ def test_seeded_crash_found_consent_off(monkeypatch):
     assert res.status_code == 200
     body = res.json()
     assert body["failure_type"] == "crash" and body["original_input"] == ""
-    assert body["tests_executed"] == 2
+    assert body["tests_executed"] == 4
     assert body["ai_step"]["error_code"] == "CONSENT_MISSING"
     forbidden.assert_not_called()
 
