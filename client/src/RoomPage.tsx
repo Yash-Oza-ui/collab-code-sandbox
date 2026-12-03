@@ -96,10 +96,7 @@ import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './op
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
-  GITHUB_OAUTH_RETURN_KEY,
   importGitHubFile,
-  logoutGitHub,
-  startGitHubLogin,
   type GitHubSessionState,
 } from './githubApi'
 
@@ -2141,8 +2138,6 @@ export default function RoomPage(props: RoomPageProps = {}) {
     github_username: null,
     avatar_url: null,
   })
-  const [githubAuthBusy, setGithubAuthBusy] = useState(false)
-  const [githubAuthError, setGithubAuthError] = useState<string | null>(null)
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [importModalKey, setImportModalKey] = useState(0)
   const [importHasExistingText, setImportHasExistingText] = useState(false)
@@ -2167,51 +2162,6 @@ export default function RoomPage(props: RoomPageProps = {}) {
       cancelled = true
     }
   }, [joinStatus, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
-
-  const handleGitHubSignIn = useCallback(async () => {
-    setGithubAuthError(null)
-    setGithubAuthBusy(true)
-    try {
-      const res = await startGitHubLogin({
-        syncWsUrl: wsOptions?.syncWsUrl,
-        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
-      })
-      if (!res.ok) {
-        setGithubAuthError(res.error)
-        return
-      }
-      try {
-        sessionStorage.setItem(
-          GITHUB_OAUTH_RETURN_KEY,
-          `${window.location.pathname}${window.location.search}`,
-        )
-      } catch {
-        // Storage may be disabled
-      }
-      const goExternal = wsOptions?.navigateExternal ?? ((url: string) => window.location.assign(url))
-      goExternal(res.data.authorization_url)
-    } finally {
-      setGithubAuthBusy(false)
-    }
-  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.navigateExternal, wsOptions?.syncWsUrl])
-
-  const handleGitHubSignOut = useCallback(async () => {
-    setGithubAuthError(null)
-    setGithubAuthBusy(true)
-    try {
-      const res = await logoutGitHub({
-        syncWsUrl: wsOptions?.syncWsUrl,
-        fetchFn: wsOptions?.githubFetchFn ?? wsOptions?.fetchFn,
-      })
-      if (!res.ok) {
-        setGithubAuthError(res.error)
-        return
-      }
-      setGithubSession(res.data)
-    } finally {
-      setGithubAuthBusy(false)
-    }
-  }, [wsOptions?.fetchFn, wsOptions?.githubFetchFn, wsOptions?.syncWsUrl])
 
   const handleOpenImportModal = () => {
     const targetDoc = getActiveDoc() ?? docRef.current
@@ -2483,41 +2433,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }}
       onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
       topActions={
-        joinStatus === 'joined' ? (
+        joinStatus === 'joined' && (canImportCode || (githubSession.authenticated && githubSession.github_username)) ? (
           <div className="github-auth-controls" data-testid="github-auth-controls">
-            {githubSession.authenticated && githubSession.github_username ? (
-              <>
-                <span className="github-user-badge" data-testid="github-user-badge">
-                  GitHub: @{githubSession.github_username}
-                </span>
-                <button
-                  type="button"
-                  className="github-auth-button"
-                  data-testid="github-logout-button"
-                  onClick={() => void handleGitHubSignOut()}
-                  disabled={githubAuthBusy}
-                >
-                  {githubAuthBusy ? 'Signing out...' : 'Sign out'}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="github-auth-button"
-                data-testid="github-login-button"
-                onClick={() => void handleGitHubSignIn()}
-                disabled={githubAuthBusy}
-              >
-                {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
-              </button>
-            )}
-            {githubAuthError && (
-              <span
-                className="github-auth-error"
-                data-testid="github-auth-error"
-                role="alert"
-              >
-                {githubAuthError}
+            {githubSession.authenticated && githubSession.github_username && (
+              <span className="github-user-badge" data-testid="github-user-badge">
+                GitHub: @{githubSession.github_username}
               </span>
             )}
             {canImportCode && (
