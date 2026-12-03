@@ -12,6 +12,11 @@
 # Ports and health paths are PROVISIONAL defaults until T-06
 # (docs/api-contracts.md) fixes them. Override them in a local .env file
 # (copy .env.example). No secrets in this file (NFR10).
+#
+# POSTGRES_PASSWORD has no default: compose stops with an error until it is set
+# in .env (docs/decisions/persistence.md). The database keeps rooms across
+# restarts in the named volume "sync-db-data"; `docker compose down -v` deletes
+# that volume and every stored room with it.
 
 services:
   client:
@@ -22,12 +27,42 @@ services:
     ports:
       - "${CLIENT_PORT:-3000}:${CLIENT_PORT:-3000}"
 
+  # Persistent store of sync-service only (docs/decisions/persistence.md). Same
+  # profile as sync-service, so up.sh starts it with sync-service. No published
+  # port: only sync-service reaches it, on the compose network.
+  postgres:
+    profiles: ["sync-service"]
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-collab}
+      POSTGRES_USER: ${POSTGRES_USER:-collab_sync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+    # NFR8.2: the server log never prints a failing statement or the DETAIL line
+    # with row values (names, code, inputs).
+    command: ["postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic"]
+    volumes:
+      - sync-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   sync-service:
     profiles: ["sync-service"]
     build: ./sync-service
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       SERVER_PORT: ${SYNC_SERVICE_PORT:-8081} # Spring Boot reads SERVER_PORT
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      # Persistent store (docs/decisions/persistence.md)
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-collab}
+      POSTGRES_USER: ${POSTGRES_USER:-collab_sync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      APP_ROOM_RESTART_GRACE_MS: ${APP_ROOM_RESTART_GRACE_MS:-120000}
       # Room limits (DR3, NFR15, FR31.2, NFR14, US-16)
       APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM: ${APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM:-10}
       APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM: ${APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM:-10}
@@ -69,6 +104,9 @@ services:
       # Where the permission lookup and the result broadcast reach sync-service (contract section 1).
       SYNC_SERVICE_INTERNAL_URL: ${SYNC_SERVICE_INTERNAL_URL:-http://sync-service:8081}
       AI_ML_SERVICE_URL: http://ai-ml-service:${AI_ML_SERVICE_PORT:-8000}
+      # Wait long enough for measurement runs (n, 2n, 4n) plus the LLM call; 5 s made
+      # every analysis fall back to PROVIDER_TIMEOUT.
+      AI_ML_TIMEOUT_SECONDS: ${AI_ML_TIMEOUT_SECONDS:-90}
       APP_EXECUTION_LIMITS_MAX_QUEUE_LENGTH: ${EXECUTION_MAX_QUEUE_LENGTH:-10}
       # All other NFR4 / DR3 limits (US-16) – override via .env or docker compose env
       APP_EXECUTION_LIMITS_WALL_TIME_SECONDS: ${APP_EXECUTION_LIMITS_WALL_TIME_SECONDS:-5}
@@ -85,11 +123,13 @@ services:
       # hidden by default because this port is published. Only the integration
       # harness (tests/integration/up.sh, CI) sets this to "always".
       MANAGEMENT_HEALTH_SHOW_DETAILS: ${MANAGEMENT_HEALTH_SHOW_DETAILS:-never}
+      # Docker Desktop VMs mount /tmp as noexec; /var/lib/collab-code-workspaces is on ext4 so C/C++ binaries execute.
+      APP_EXECUTION_LIMITS_WORKSPACES_DIR: ${EXECUTION_WORKSPACES_DIR:-/var/lib/collab-code-workspaces}
     ports:
       - "${EXECUTION_SERVICE_PORT:-8082}:${EXECUTION_SERVICE_PORT:-8082}"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /tmp/collab-code-workspaces:/tmp/collab-code-workspaces
+      - ${EXECUTION_WORKSPACES_DIR:-/var/lib/collab-code-workspaces}:${EXECUTION_WORKSPACES_DIR:-/var/lib/collab-code-workspaces}
 
   ai-ml-service:
     profiles: ["ai-ml-service"]
@@ -102,8 +142,17 @@ services:
       VERIFICATION_NOISE_MARGIN_PCT: ${VERIFICATION_NOISE_MARGIN_PCT:-5.0}
       # AI/LLM limits (DR3, FR37.2, FR40.4, NFR5.3, NFR7.2, US-16)
       AI_SLOWDOWN_FACTOR: ${AI_SLOWDOWN_FACTOR:-1.0}
+      SLOWDOWN_FACTOR_THRESHOLD: ${SLOWDOWN_FACTOR_THRESHOLD:-8.0}
+      SLOWDOWN_OUTLIER_THRESHOLD: ${SLOWDOWN_OUTLIER_THRESHOLD:-3.0}
+      SLOWDOWN_MIN_SAMPLES: ${SLOWDOWN_MIN_SAMPLES:-3}
+      SLOWDOWN_MAX_HISTORY: ${SLOWDOWN_MAX_HISTORY:-100}
       AI_MAX_TOKENS_PER_REQUEST: ${AI_MAX_TOKENS_PER_REQUEST:-4096}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-10.0}
+      # Provider settings. The key must reach the container or every AI step is skipped.
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.6-flash}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
       ROOM_HOURLY_LIMIT: ${ROOM_HOURLY_LIMIT:-20}
       MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-10.0}
       TOKEN_COST_PER_TOKEN: ${TOKEN_COST_PER_TOKEN:-0.0000035}
@@ -111,3 +160,8 @@ services:
       # (git-ignored) and reference them as ${VARIABLE_NAME}.
     ports:
       - "${AI_ML_SERVICE_PORT:-8000}:${AI_ML_SERVICE_PORT:-8000}"
+
+volumes:
+  # PostgreSQL data of sync-service. Not backed up on purpose: FR32 deletes a
+  # room's code when the room ends, and a backup would keep it.
+  sync-db-data:

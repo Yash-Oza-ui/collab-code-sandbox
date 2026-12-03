@@ -21,6 +21,8 @@ class Settings:
 
     def __init__(self) -> None:
         self.PORT: int = int(os.getenv("PORT", "8000"))
+        self.EXECUTION_SERVICE_URL: str = os.getenv("EXECUTION_SERVICE_URL", "http://execution-service:8082")
+        self.INTERNAL_RUN_TIMEOUT_SECONDS: float = max(10.0, float(os.getenv("INTERNAL_RUN_TIMEOUT_SECONDS", "60.0")))
         self.FAILING_INPUT_MAX_RUNS: int = max(1, min(10, int(os.getenv("FAILING_INPUT_MAX_RUNS", "8"))))
         self.FAILING_INPUT_BUDGET_SECONDS: float = min(20.0, max(1.0, float(os.getenv("FAILING_INPUT_BUDGET_SECONDS", "20"))))
         self.FAILING_INPUT_HTTP_TIMEOUT_SECONDS: float = max(1.0, float(os.getenv("FAILING_INPUT_HTTP_TIMEOUT_SECONDS", "35")))
@@ -28,7 +30,7 @@ class Settings:
         self.FAILING_INPUT_MINIMIZER_MAX_ROUNDS: int = max(1, int(os.getenv("FAILING_INPUT_MINIMIZER_MAX_ROUNDS", "8")))
         self.FAILING_INPUT_MINIMIZER_MAX_BATCHES: int = max(1, int(os.getenv("FAILING_INPUT_MINIMIZER_MAX_BATCHES", "12")))
         self.LLM_API_KEY: Optional[str] = os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY")
-        self.LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-1.5-flash")
+        self.LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-3.6-flash")
         self.LLM_BASE_URL: Optional[str] = os.getenv("LLM_BASE_URL")
 
         # FR40.4 – LLM request timeout in seconds (US-16)

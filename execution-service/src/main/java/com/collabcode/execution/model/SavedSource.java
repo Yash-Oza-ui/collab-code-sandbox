@@ -27,6 +27,13 @@ public class SavedSource extends RunSource {
         this.module_ids = moduleIds;
     }
 
+    public SavedSource(String kind, String target, Object moduleIds, String moduleId) {
+        setKind(kind != null ? kind : "saved");
+        this.target = target;
+        this.module_ids = moduleIds;
+        this.module_id = moduleId;
+    }
+
     public String getTarget() { return target; }
     public void setTarget(String target) { this.target = target; }
 

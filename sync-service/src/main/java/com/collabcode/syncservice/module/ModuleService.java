@@ -1,11 +1,16 @@
 package com.collabcode.syncservice.module;
 
+import com.collabcode.syncservice.persistence.ModuleChanges;
+import com.collabcode.syncservice.persistence.ModuleState;
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.RoomPersistence;
 import com.collabcode.syncservice.room.Member;
 import com.collabcode.syncservice.room.OwnerTokens;
 import com.collabcode.syncservice.room.Role;
 import com.collabcode.syncservice.room.Room;
 import com.collabcode.syncservice.room.RoomMode;
 import com.collabcode.syncservice.room.RoomStore;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
@@ -14,15 +19,26 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Single source of truth for Open-mode modules (FR20.1, DR4, US-39).
  *
  * <p>Owns the workspace module state and lifecycle: creation with strict language/extension
  * validation, opaque server-generated {@code module_id}s, Host approval, and active document state.
+ *
+ * <p>Write-through (docs/decisions/persistence.md section 4.3): each change first
+ * builds the {@link ModuleState} it will produce, writes it to PostgreSQL in one
+ * transaction, and only then applies that same state to the in-memory record. If
+ * the write fails, {@code PersistenceUnavailableException} is thrown and memory is
+ * unchanged. The {@code dirty} flag ({@link #markDirty}) is set from the relay path
+ * and is never written (CR13).
  */
 @Component
 public class ModuleService {
@@ -39,8 +55,38 @@ public class ModuleService {
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Map<String, ModuleRecord>> byRoom = new ConcurrentHashMap<>();
 
+    private RoomPersistence persistence = NoOpRoomPersistence.INSTANCE;
+
     public ModuleService(RoomStore rooms) {
         this.rooms = rooms;
+    }
+
+    @Autowired(required = false)
+    public void setPersistence(RoomPersistence persistence) {
+        this.persistence = persistence;
+    }
+
+    /** Start-up load only: put a room's modules read from the database back in memory. */
+    public synchronized void restoreRoom(String roomId, List<ModuleRecord> modules) {
+        if (modules.isEmpty()) {
+            return;
+        }
+        Map<String, ModuleRecord> byId = byRoom.computeIfAbsent(roomId, ignored -> new ConcurrentHashMap<>());
+        for (ModuleRecord module : modules) {
+            byId.put(module.moduleId(), module);
+        }
+    }
+
+    /** Write one module's next state, then make the in-memory record match it. */
+    private void persistAndApply(String roomId, ModuleRecord module, ModuleState next) {
+        persistence.saveModules(roomId, ModuleChanges.upsert(next));
+        module.applyState(next, module.savedByDisplayName());
+    }
+
+    private static Set<String> without(Set<String> members, String memberId) {
+        Set<String> copy = new HashSet<>(members);
+        copy.remove(memberId);
+        return copy;
     }
 
     /**
@@ -83,6 +129,7 @@ public class ModuleService {
 
         String moduleId = generateId();
         ModuleRecord module = new ModuleRecord(moduleId, name, ownerMemberId, pending);
+        persistence.saveModules(roomId, ModuleChanges.upsert(module.state()));
         modules.put(moduleId, module);
         return module;
     }
@@ -164,7 +211,9 @@ public class ModuleService {
             }
         }
 
-        module.approve(targetOwnerId);
+        // ModuleRecord.approve: no longer pending, owned by the chosen member.
+        persistAndApply(roomId, module, module.state().withPending(false)
+                .withOwnerAndWriters(targetOwnerId, module.state().writers()));
         return module;
     }
 
@@ -189,6 +238,7 @@ public class ModuleService {
         if (!module.pending()) {
             throw new IllegalArgumentException("MODULE_NOT_PENDING");
         }
+        persistence.saveModules(roomId, ModuleChanges.delete(moduleId));
         Map<String, ModuleRecord> modules = byRoom.get(roomId);
         if (modules != null) {
             modules.remove(moduleId);
@@ -201,20 +251,35 @@ public class ModuleService {
      * Used when a requester leaves or is removed from the room.
      */
     public synchronized List<ModuleRecord> removePendingRequestsForMember(String roomId, String memberId) {
+        List<ModuleRecord> pending = pendingRequestsOf(roomId, memberId);
+        if (pending.isEmpty()) {
+            return List.of();
+        }
+        persistence.saveModules(roomId, new ModuleChanges(List.of(),
+                pending.stream().map(ModuleRecord::moduleId).toList()));
+        dropModules(roomId, pending);
+        return pending;
+    }
+
+    /** Pending requests owned by the member (US-40), in a stable order. */
+    private List<ModuleRecord> pendingRequestsOf(String roomId, String memberId) {
         Map<String, ModuleRecord> modules = byRoom.get(roomId);
         if (modules == null || memberId == null) {
             return List.of();
         }
-        List<ModuleRecord> removed = new java.util.ArrayList<>();
-        modules.entrySet().removeIf(entry -> {
-            ModuleRecord m = entry.getValue();
-            if (m.pending() && memberId.equals(m.ownerMemberId())) {
-                removed.add(m);
-                return true;
+        return modules.values().stream()
+                .filter(m -> m.pending() && memberId.equals(m.ownerMemberId()))
+                .sorted(Comparator.comparing(ModuleRecord::moduleId))
+                .toList();
+    }
+
+    private void dropModules(String roomId, List<ModuleRecord> dropped) {
+        Map<String, ModuleRecord> modules = byRoom.get(roomId);
+        if (modules != null) {
+            for (ModuleRecord m : dropped) {
+                modules.remove(m.moduleId());
             }
-            return false;
-        });
-        return removed;
+        }
     }
 
     /**
@@ -234,28 +299,53 @@ public class ModuleService {
         if (host == null || host.getRole() != Role.HOST) {
             throw new IllegalArgumentException("HOST_NOT_FOUND");
         }
-        Map<String, ModuleRecord> modules = byRoom.get(roomId);
-        if (modules == null) {
+        Map<ModuleRecord, ModuleState> plan = planOwnedModuleTransfer(roomId, removedMemberId, hostMemberId);
+        if (plan.isEmpty()) {
             return List.of();
         }
-        List<ModuleRecord> updated = new java.util.ArrayList<>();
-        for (ModuleRecord module : modules.values()) {
-            if (module.pending()) {
-                continue;
+        persistence.saveModules(roomId, new ModuleChanges(List.copyOf(plan.values()), List.of()));
+        return applyPlan(plan);
+    }
+
+    /**
+     * The US-42 changes for approved modules: a module the removed member owned goes
+     * to the Host (who then no longer needs a writer grant, as in
+     * {@link ModuleRecord#transferOwnership}), and the removed member loses every
+     * writer grant. Ordered by module id.
+     */
+    private Map<ModuleRecord, ModuleState> planOwnedModuleTransfer(
+            String roomId, String removedMemberId, String hostMemberId) {
+        Map<String, ModuleRecord> modules = byRoom.get(roomId);
+        Map<ModuleRecord, ModuleState> plan = new java.util.LinkedHashMap<>();
+        if (modules == null) {
+            return plan;
+        }
+        List<ModuleRecord> ordered = modules.values().stream()
+                .filter(m -> !m.pending())
+                .sorted(Comparator.comparing(ModuleRecord::moduleId))
+                .toList();
+        for (ModuleRecord module : ordered) {
+            ModuleState current = module.state();
+            ModuleState next = current;
+            if (removedMemberId.equals(current.ownerMemberId())) {
+                next = next.withOwnerAndWriters(hostMemberId, without(next.writers(), hostMemberId));
             }
-            boolean changed = false;
-            if (removedMemberId.equals(module.ownerMemberId())) {
-                module.transferOwnership(hostMemberId);
-                changed = true;
+            if (next.writers().contains(removedMemberId)) {
+                next = next.withWriters(without(next.writers(), removedMemberId));
             }
-            if (module.removeWriter(removedMemberId)) {
-                changed = true;
-            }
-            if (changed) {
-                updated.add(module);
+            if (!next.equals(current)) {
+                plan.put(module, next);
             }
         }
-        updated.sort(Comparator.comparing(ModuleRecord::moduleId));
+        return plan;
+    }
+
+    private List<ModuleRecord> applyPlan(Map<ModuleRecord, ModuleState> plan) {
+        List<ModuleRecord> updated = new java.util.ArrayList<>();
+        for (Map.Entry<ModuleRecord, ModuleState> e : plan.entrySet()) {
+            e.getKey().applyState(e.getValue(), e.getKey().savedByDisplayName());
+            updated.add(e.getKey());
+        }
         return updated;
     }
 
@@ -283,7 +373,27 @@ public class ModuleService {
      * fails the whole step without a half-done removal.
      */
     public synchronized MemberRemovalResult removeMemberAndReassignModules(
-            String roomId, String memberId, java.util.function.Supplier<Member> removeFromRoom) {
+            String roomId, String memberId, Supplier<Member> removeFromRoom) {
+        // Without a combined write, the module changes are written separately after
+        // the roster removal. The controller uses the Function overload below, which
+        // writes both in one transaction.
+        return removeMemberAndReassignModules(roomId, memberId, changes -> {
+            Member removed = removeFromRoom.get();
+            if (removed != null) {
+                persistence.saveModules(roomId, changes);
+            }
+            return removed;
+        });
+    }
+
+    /**
+     * US-42 in ONE transaction: the module changes are planned first and handed to
+     * {@code removeFromRoom} (the {@code RoomService.removeMember(roomId, memberId,
+     * changes)} path), which writes the member removal, its block and these module
+     * changes together. Memory is changed only after that write succeeds.
+     */
+    public synchronized MemberRemovalResult removeMemberAndReassignModules(
+            String roomId, String memberId, Function<ModuleChanges, Member> removeFromRoom) {
         Room room = rooms.get(roomId);
         boolean hasModules = room != null && !room.isClosed() && room.getMode() == RoomMode.OPEN;
         String hostMemberId = null;
@@ -295,17 +405,21 @@ public class ModuleService {
                     .orElseThrow(() -> new IllegalStateException("HOST_NOT_FOUND"));
         }
 
-        Member removed = removeFromRoom.get();
+        // Pair mode has no modules: nothing to transfer (FR21.5 applies to Open mode).
+        Map<ModuleRecord, ModuleState> plan = hasModules
+                ? planOwnedModuleTransfer(roomId, memberId, hostMemberId)
+                : Map.of();
+        List<ModuleRecord> pending = pendingRequestsOf(roomId, memberId);
+        ModuleChanges changes = new ModuleChanges(List.copyOf(plan.values()),
+                pending.stream().map(ModuleRecord::moduleId).toList());
+
+        Member removed = removeFromRoom.apply(changes);
         if (removed == null) {
             return new MemberRemovalResult(null, List.of(), List.of());
         }
-
-        // Pair mode has no modules: nothing to transfer (FR21.5 applies to Open mode).
-        List<ModuleRecord> transferred = hasModules
-                ? transferOwnedModules(roomId, memberId, hostMemberId)
-                : List.of();
-        List<ModuleRecord> removedPending = removePendingRequestsForMember(roomId, memberId);
-        return new MemberRemovalResult(removed, transferred, removedPending);
+        List<ModuleRecord> transferred = applyPlan(plan);
+        dropModules(roomId, pending);
+        return new MemberRemovalResult(removed, transferred, pending);
     }
 
     /** Returns pending module requests awaiting Host approval (US-40). */
@@ -324,12 +438,9 @@ public class ModuleService {
                 .toList();
     }
 
-    /** Returns a stable snapshot of approved modules for a joined room member. */
-    public synchronized List<ModuleRecord> listApproved(String roomId, Member requester) {
+    /** Returns a stable snapshot of approved modules (for internal callers). */
+    public synchronized List<ModuleRecord> listApproved(String roomId) {
         requireOpenRoom(roomId);
-        if (requester == null) {
-            throw new IllegalArgumentException("SESSION_NOT_FOUND");
-        }
         Map<String, ModuleRecord> modules = byRoom.get(roomId);
         if (modules == null) {
             return List.of();
@@ -338,6 +449,15 @@ public class ModuleService {
                 .filter(module -> !module.pending())
                 .sorted(Comparator.comparing(ModuleRecord::moduleId))
                 .toList();
+    }
+
+    /** Returns a stable snapshot of approved modules for a joined room member. */
+    public synchronized List<ModuleRecord> listApproved(String roomId, Member requester) {
+        requireOpenRoom(roomId);
+        if (requester == null) {
+            throw new IllegalArgumentException("SESSION_NOT_FOUND");
+        }
+        return listApproved(roomId);
     }
 
     public record WriteAccessResult(ModuleRecord module, boolean changed) {}
@@ -385,8 +505,14 @@ public class ModuleService {
             throw new IllegalArgumentException("MEMBER_NOT_FOUND");
         }
 
-        boolean changed = module.addWriter(targetMemberId);
-        return new WriteAccessResult(module, changed);
+        ModuleState current = module.state();
+        if (current.writers().contains(targetMemberId)) {
+            return new WriteAccessResult(module, false);
+        }
+        Set<String> next = new HashSet<>(current.writers());
+        next.add(targetMemberId);
+        persistAndApply(roomId, module, current.withWriters(next));
+        return new WriteAccessResult(module, true);
     }
 
     public synchronized ModuleRecord grantWriteAccess(
@@ -445,8 +571,12 @@ public class ModuleService {
             throw new IllegalArgumentException("MEMBER_NOT_FOUND");
         }
 
-        boolean changed = module.removeWriter(targetMemberId);
-        return new WriteAccessResult(module, changed);
+        ModuleState current = module.state();
+        if (!current.writers().contains(targetMemberId)) {
+            return new WriteAccessResult(module, false);
+        }
+        persistAndApply(roomId, module, current.withWriters(without(current.writers(), targetMemberId)));
+        return new WriteAccessResult(module, true);
     }
 
     public synchronized ModuleRecord revokeWriteAccess(
@@ -474,7 +604,8 @@ public class ModuleService {
 
     /**
      * Re-key a room's modules when its link is regenerated (US-28, V2.18): the
-     * room id changes but module ownership and writers are preserved.
+     * room id changes but module ownership and writers are preserved. Memory only:
+     * the database rows belong to the room row, whose public id was already changed.
      */
     public synchronized void moveRoom(String oldRoomId, String newRoomId) {
         Map<String, ModuleRecord> modules = byRoom.remove(oldRoomId);
@@ -486,7 +617,10 @@ public class ModuleService {
         }
     }
 
-    /** US-56: drop all module metadata, saved versions and pending requests for a room. */
+    /**
+     * US-56: drop all module metadata, saved versions and pending requests for a room.
+     * Memory only: the room-end transaction has already deleted the rows.
+     */
     public synchronized void deleteByRoom(String roomId) {
         byRoom.remove(roomId);
     }
@@ -526,7 +660,11 @@ public class ModuleService {
                 && text.getBytes(StandardCharsets.UTF_8).length > maxModuleSizeBytes) {
             throw new IllegalStateException("LIMIT_REACHED");
         }
-        module.save(caller, text, Instant.now());
+        Instant now = Instant.now();
+        int newVersion = module.version() + 1;
+        persistence.saveModules(roomId, ModuleChanges.upsert(
+                module.state().withSaved(newVersion, text, caller.getMemberId(), now)));
+        module.applySave(caller, text, now, newVersion);
         return module;
     }
 
@@ -550,7 +688,7 @@ public class ModuleService {
      */
     public synchronized ModuleRecord setRunnable(String roomId, String moduleId, Member caller, boolean runnable) {
         ModuleRecord module = requireOwnedApprovedModule(roomId, moduleId, caller).module();
-        module.setRunnable(runnable);
+        persistAndApply(roomId, module, module.state().withRunnable(runnable));
         return module;
     }
 
@@ -573,7 +711,7 @@ public class ModuleService {
             throw new IllegalStateException("NAME_TAKEN");
         }
 
-        module.setName(trimmed);
+        persistAndApply(roomId, module, module.state().withName(trimmed));
         return module;
     }
 
@@ -583,6 +721,8 @@ public class ModuleService {
      */
     public synchronized ModuleRecord deleteModule(String roomId, String moduleId, Member caller) {
         ModuleRecord module = requireOwnedApprovedModule(roomId, moduleId, caller).module();
+        // Writer rows go with the module row (ON DELETE CASCADE, FR21.4).
+        persistence.saveModules(roomId, ModuleChanges.delete(moduleId));
         Map<String, ModuleRecord> modules = byRoom.get(roomId);
         if (modules != null) {
             modules.remove(moduleId);
@@ -611,7 +751,10 @@ public class ModuleService {
             throw new IllegalArgumentException("OBSERVER_CANNOT_OWN");
         }
 
-        module.transferOwnership(toMemberId);
+        // As ModuleRecord.transferOwnership: the new owner no longer needs a writer grant.
+        ModuleState current = module.state();
+        persistAndApply(roomId, module,
+                current.withOwnerAndWriters(toMemberId, without(current.writers(), toMemberId)));
         return module;
     }
 
@@ -660,18 +803,31 @@ public class ModuleService {
         }
 
         ModuleRecord replaced = null;
+        List<ModuleRecord> cleared = new ArrayList<>();
         if (isEntry) {
             Map<String, ModuleRecord> modules = byRoom.get(roomId);
             if (modules != null) {
                 for (ModuleRecord other : modules.values()) {
                     if (other.isEntry() && !other.moduleId().equals(moduleId)) {
-                        other.setEntry(false);
+                        cleared.add(other);
                         replaced = other;
                     }
                 }
             }
         }
-        module.setEntry(isEntry);
+        // The old entry file is cleared and the new one set in ONE transaction, so the
+        // database never has two entry files (ux_module_one_entry, FR20.3).
+        List<ModuleState> states = new ArrayList<>();
+        for (ModuleRecord other : cleared) {
+            states.add(other.state().withEntry(false));
+        }
+        ModuleState next = module.state().withEntry(isEntry);
+        states.add(next);
+        persistence.saveModules(roomId, new ModuleChanges(states, List.of()));
+        for (ModuleRecord other : cleared) {
+            other.applyState(other.state().withEntry(false), other.savedByDisplayName());
+        }
+        module.applyState(next, module.savedByDisplayName());
         return new EntryChangeResult(module, replaced);
     }
 

@@ -91,6 +91,7 @@ The version 2 requirement and backlog documents and their source documents. Vers
 |---|---|
 | [Where platform features live (T-05)](docs/decisions/platform-home.md) | Accepted |
 | [Two room modes (T-23)](docs/decisions/two-room-modes.md) | Accepted |
+| [Persistent database for sync-service](docs/decisions/persistence.md) | Accepted |
 | [Execution history retention (US-30)](docs/decisions/history-retention.md) | Provisional (24h default) |
 | [Yjs GC for line attribution (T-21)](docs/decisions/t21-yjs-gc.md) | Proposed (`gc: true` kept) |
 | [Line authors in Open rooms (US-53)](docs/decisions/us53-line-authors.md) | Proposed (drop FR30) |
@@ -103,9 +104,9 @@ The version 2 requirement and backlog documents and their source documents. Vers
 | Layer | Tech |
 |---|---|
 | Frontend | React 19, TypeScript, Vite, Monaco Editor, Yjs (`y-websocket`, `y-monaco`), Vitest |
-| Real-time Sync & Platform | Java 21 / Spring Boot 3, WebSockets, in-memory `RoomStore` & `RunRecordStore` |
+| Real-time Sync & Platform | Java 21 / Spring Boot 3, WebSockets, PostgreSQL 16 (see `docs/decisions/persistence.md`) |
 | Execution & Sandbox Service | Java 21 / Spring Boot 3, self-managed Docker containers (`collab-sandbox-*` images) |
-| AI/ML Service | Python 3.11+, FastAPI, NumPy, Google Gemini / OpenAI HTTP client, pytest |
+| AI/ML Service | Python 3.11+, FastAPI, NumPy, scikit-learn, Google Gemini / OpenAI HTTP client, pytest |
 
 Endpoint paths, ports, and payloads follow [docs/api-contracts.md](docs/api-contracts.md) and [docs/ai-ml-contract.md](docs/ai-ml-contract.md). Judge0 and Piston are references only, not the runtime.
 
@@ -156,6 +157,8 @@ cp .env.example .env   # set INTERNAL_API_TOKEN and optional LLM_API_KEY
 4. **Follow the live demo walkthrough:** [docs/demo-script.md](docs/demo-script.md).
 
 Never commit API keys or real `.env` files. Follow the shared pre-commit setup below before contributing.
+
+**Database password (once):** after `cp .env.example .env`, add a line `POSTGRES_PASSWORD=<long random value>` (for example the output of `openssl rand -hex 24`) to `.env`. Every `docker compose` command needs it. Setup, migrations and tests: [docs/decisions/persistence.md](docs/decisions/persistence.md), section 7.
 
 ### 🔐 Setup for teammates: secret scanning (do this once, before your first commit)
 

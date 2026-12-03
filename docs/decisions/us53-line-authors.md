@@ -1,12 +1,12 @@
 # US-53 line authors in Open rooms
 
-**Proposed decision — drop FR30 for Sprint 6.** Team agreement in Slack #dev is pending. This record covers US-53, FR30, CR14, NFR1, NFR2 and FR32.
+**Decision — BUILD FR30 for Sprint 6.** Team agreement and Het's approval reported by the issue assignee; exact Slack reference is not yet available. This record covers US-53, FR30, CR14, NFR1, NFR2 and FR32.
 
 ## Feasibility
 
 FR30 covers present lines in all five modules, including read-only views. A line can contain edits by several people. The current roster supplies member IDs and display names, but no server-verified association between a document's Yjs client ID and a member, or an authoritative attribution colour. Module ownership identifies who may edit now. It does not establish who inserted existing text. Awareness is client-supplied. None of these is sufficient evidence to label a line.
 
-A build would need an agreed server contract that binds document authors to members without parsing documents at the relay, a rule for mixed-author lines, and a Monaco decoration that falls back to “author unknown” whenever provenance cannot be established. Retaining deleted payloads alone establishes no identity. Dropping this low-priority feature avoids the additional contract and testing cost. FR30 blocks no other story.
+A build would need an agreed server contract that binds document authors to members without parsing documents at the relay, a rule for mixed-author lines, and a Monaco decoration that falls back to “author unknown” whenever provenance cannot be established. Retaining deleted payloads alone establishes no identity. The team chose a bounded Open-only implementation with unverified initial content and mixed-author lines displayed as unknown. FR30 blocks no other story.
 
 ## Measurement and deleted content
 
@@ -18,4 +18,4 @@ The [independent T1-O run](../../tests/load/sample-results/us53-T1-O-attribution
 
 ## Closure
 
-After the team records its decision in #dev, name the participants and link the agreement here. If drop is confirmed, request Het’s review and Femina’s measurement check, then close #253 as not planned after merge and notify Yash for T-26.
+The assignee reports a BUILD decision and Het approval. Record the original Slack message and agreement participants before final review (not independently verified). This implementation attributes only live incremental Yjs edits using the relay-authenticated sender; old snapshots and mixed-author lines remain unknown. Keep the feature disabled or drop it if a fresh T1-O run fails NFR1 or acceptable memory bounds. Femina must verify the new load results, and Het must review the implementation.

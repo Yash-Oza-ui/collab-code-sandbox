@@ -115,6 +115,15 @@ class InternalMeasurementResult(BaseModel):
         return len(self.measurements) >= 3
 
 
+class SanitizerReportResult(BaseModel):
+    """Result from execution-service POST /internal/runs (purpose='sanitizer')."""
+
+    status: str = "ok"
+    exit_code: int = 0
+    sanitizer_output: str = ""
+    execution_time_ms: float = 0.0
+
+
 def resolve_measurement_failure_reason(
     failure_kind: Optional[str] = None,
     oom_killed: bool = False,
@@ -290,6 +299,17 @@ class MeasurementRunner(ABC):
         """Run the program at the specified inputs and collect repeated execution runtimes."""
         pass
 
+    async def run_sanitizer(
+        self,
+        request_id: str,
+        room_id: str,
+        language: str,
+        code: str,
+        stdin: str = "",
+    ) -> SanitizerReportResult:
+        """Run C/C++ code with sanitizers (ASan/UBSan) enabled via execution-service."""
+        raise NotImplementedError("run_sanitizer is not implemented by this runner.")
+
 
 class StubMeasurementRunner(MeasurementRunner):
     """Stub runner for deterministic unit testing (Sprint 3 early start / US-65 ACs).
@@ -313,6 +333,9 @@ class StubMeasurementRunner(MeasurementRunner):
         failure_reason: Optional[str] = None,
         default_output: Optional[str] = "",
         code_overrides: Optional[dict[str, dict[str, Any]]] = None,
+        sanitizer_output: str = "SANITIZER_CLEAN",
+        sanitizer_status: str = "ok",
+        sanitizer_exit_code: int = 0,
     ) -> None:
         self.growth_type = growth_type
         self.base_time_ms = base_time_ms
@@ -326,6 +349,9 @@ class StubMeasurementRunner(MeasurementRunner):
         self.failure_reason = failure_reason
         self.default_output = default_output
         self.code_overrides = code_overrides or {}
+        self.sanitizer_output = sanitizer_output
+        self.sanitizer_status = sanitizer_status
+        self.sanitizer_exit_code = sanitizer_exit_code
         self.call_count = 0
         self.total_runs_requested = 0
         self.last_request: Optional[dict[str, Any]] = None
@@ -468,6 +494,22 @@ class StubMeasurementRunner(MeasurementRunner):
             total_runs_requested=runs_requested,
         )
 
+    async def run_sanitizer(
+        self,
+        request_id: str,
+        room_id: str,
+        language: str,
+        code: str,
+        stdin: str = "",
+    ) -> SanitizerReportResult:
+        self.call_count += 1
+        return SanitizerReportResult(
+            status=self.sanitizer_status,
+            exit_code=self.sanitizer_exit_code,
+            sanitizer_output=self.sanitizer_output,
+            execution_time_ms=self.base_time_ms,
+        )
+
 
 class HttpInternalRunClient(MeasurementRunner):
     """HTTP client calling execution-service POST /internal/runs (T-18 Decision 7, §18).
@@ -476,10 +518,10 @@ class HttpInternalRunClient(MeasurementRunner):
     implemented in execution-service (US-64, NFR14).
     """
 
-    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: float = 30.0) -> None:
+    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: Optional[float] = None) -> None:
         self.base_url = (base_url or getattr(settings, "EXECUTION_SERVICE_URL", "http://execution-service:8082")).rstrip("/")
         self.token = token or getattr(settings, "INTERNAL_API_TOKEN", "")
-        self.timeout = timeout
+        self.timeout = timeout if timeout is not None else getattr(settings, "INTERNAL_RUN_TIMEOUT_SECONDS", 60.0)
 
     async def run_measurement(
         self,
@@ -590,6 +632,85 @@ class HttpInternalRunClient(MeasurementRunner):
             inputs=inputs,
             repeats=repeats,
             default_output=None,
+        )
+
+    async def run_sanitizer(
+        self,
+        request_id: str,
+        room_id: str,
+        language: str,
+        code: str,
+        stdin: str = "",
+    ) -> SanitizerReportResult:
+        """Dispatch a sanitizer-enabled C/C++ execution via POST /internal/runs (US-73, US-74)."""
+        url = f"{self.base_url}/internal/runs"
+        headers = {
+            "Content-Type": "application/json",
+            "X-Internal-Token": self.token,
+        }
+        internal_request_id = to_uuid_string(request_id)
+        payload = {
+            "request_id": internal_request_id,
+            "room_id": room_id,
+            "purpose": "sanitizer",
+            "language": language,
+            "code": code,
+            "stdin": stdin or "",
+        }
+
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                resp = await client.post(url, json=payload, headers=headers)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.NetworkError) as exc:
+                logger.error(
+                    "execution-service not reachable at %s for sanitizer (%s).",
+                    self.base_url,
+                    type(exc).__name__,
+                )
+                raise ExecutionServiceUnavailableError(
+                    f"Execution service unavailable at {self.base_url} ({type(exc).__name__}). Sanitizer check could not run."
+                ) from exc
+            except Exception as exc:
+                logger.error("Failed to connect to execution-service sanitizer endpoint: %s", type(exc).__name__)
+                raise ExecutionServiceUnavailableError(
+                    f"Failed to communicate with execution-service: {type(exc).__name__}"
+                ) from exc
+
+        if resp.status_code == 429:
+            body = resp.json()
+            err = body.get("error", {})
+            raise RunBudgetExceededError(
+                reason=err.get("reason", "aggregate_time_budget"),
+                message=err.get("message"),
+                retry_after_seconds=err.get("retry_after_seconds", 30),
+                request_id=request_id,
+            )
+
+        if resp.status_code == 503:
+            body = {}
+            try:
+                body = resp.json()
+            except Exception:
+                pass
+            err = body.get("error", {})
+            raise ExecutionServiceUnavailableError(
+                err.get("message", "Execution service queue is full or service unavailable."),
+                retry_after_seconds=err.get("retry_after_seconds", 5),
+            )
+
+        if resp.status_code != 200:
+            logger.warning("execution-service /internal/runs sanitizer failed with status %d", resp.status_code)
+            raise ExecutionServiceUnavailableError(
+                f"Execution service returned error status {resp.status_code}."
+            )
+
+        data = resp.json()
+        report = data.get("sanitizer_report") or {}
+        return SanitizerReportResult(
+            status=str(report.get("status", "ok")),
+            exit_code=int(report.get("exit_code", 0)),
+            sanitizer_output=str(report.get("sanitizer_output", "")),
+            execution_time_ms=float(report.get("execution_time_ms", 0.0)),
         )
 
 

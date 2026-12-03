@@ -7,9 +7,19 @@ export type PairPreset = 'teach_interview' | 'debug_together';
 export type WorkspaceLanguage = 'cpp' | 'python' | 'c' | 'java' | 'javascript';
 export type CopyStatus = 'idle' | 'copied' | 'failed';
 
+import {
+  fetchGitHubSession,
+  GITHUB_OAUTH_RETURN_KEY,
+  logoutGitHub,
+  startGitHubLogin,
+  type GitHubSessionState,
+} from './githubApi';
+
 export interface CreateRoomScreenProps {
   createRoomFn?: (choice: CreateRoomChoice) => Promise<CreatedRoom>;
   origin?: string;
+  githubFetchFn?: typeof fetch;
+  navigateExternal?: (url: string) => void;
 }
 
 const LANGUAGES: Array<{ value: WorkspaceLanguage; label: string }> = [
@@ -25,6 +35,8 @@ const SAMPLE_SNIPPET = 'return total / len(marks)';
 export function CreateRoomScreen({
   createRoomFn = createRoom,
   origin = typeof window !== 'undefined' ? window.location.origin : '',
+  githubFetchFn,
+  navigateExternal,
 }: CreateRoomScreenProps) {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof document !== 'undefined') {
@@ -40,6 +52,65 @@ export function CreateRoomScreen({
   const [error, setError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
   const [typedCount, setTypedCount] = useState(0);
+
+  const [githubSession, setGithubSession] = useState<GitHubSessionState>({
+    authenticated: false,
+    github_username: null,
+    avatar_url: null,
+  });
+  const [githubAuthBusy, setGithubAuthBusy] = useState(false);
+  const [githubAuthError, setGithubAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchGitHubSession({ fetchFn: githubFetchFn }).then((res) => {
+      if (!cancelled && res.ok) {
+        setGithubSession(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [githubFetchFn]);
+
+  const handleGitHubSignIn = async () => {
+    setGithubAuthError(null);
+    setGithubAuthBusy(true);
+    try {
+      const res = await startGitHubLogin({ fetchFn: githubFetchFn });
+      if (!res.ok) {
+        setGithubAuthError(res.error);
+        return;
+      }
+      try {
+        sessionStorage.setItem(
+          GITHUB_OAUTH_RETURN_KEY,
+          `${window.location.pathname}${window.location.search}` || '/',
+        );
+      } catch {
+        // Storage may be disabled
+      }
+      const goExternal = navigateExternal ?? ((url: string) => window.location.assign(url));
+      goExternal(res.data.authorization_url);
+    } finally {
+      setGithubAuthBusy(false);
+    }
+  };
+
+  const handleGitHubSignOut = async () => {
+    setGithubAuthError(null);
+    setGithubAuthBusy(true);
+    try {
+      const res = await logoutGitHub({ fetchFn: githubFetchFn });
+      if (!res.ok) {
+        setGithubAuthError(res.error);
+        return;
+      }
+      setGithubSession(res.data);
+    } finally {
+      setGithubAuthBusy(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -141,11 +212,43 @@ export function CreateRoomScreen({
       </section>
 
       <div className="side">
-        <div className="theme-toggle-wrap" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+        <div className="theme-toggle-wrap" style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {githubSession.authenticated && githubSession.github_username ? (
+            <>
+              <span className="github-user-badge" data-testid="github-user-badge" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--muted)' }}>
+                GitHub: @{githubSession.github_username}
+              </span>
+              <button
+                type="button"
+                className="btn quiet"
+                data-testid="github-logout-button"
+                onClick={() => void handleGitHubSignOut()}
+                disabled={githubAuthBusy}
+              >
+                {githubAuthBusy ? 'Signing out...' : 'Sign out'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn quiet"
+              data-testid="github-login-button"
+              onClick={() => void handleGitHubSignIn()}
+              disabled={githubAuthBusy}
+            >
+              {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
+            </button>
+          )}
           <button type="button" className="btn quiet" onClick={toggleTheme}>
             {theme === 'dark' ? 'Light theme' : 'Dark theme'}
           </button>
         </div>
+
+        {githubAuthError && (
+          <p className="display-name-error" data-testid="github-auth-error" role="alert" style={{ marginTop: 8 }}>
+            {githubAuthError}
+          </p>
+        )}
 
         {!created ? (
           <div className="form create-room-body">

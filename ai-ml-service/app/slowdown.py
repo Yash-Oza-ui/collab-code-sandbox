@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.cache import compute_cache_key, get_analysis_cache
 from app.config import settings
 from app.counters import get_total_usage, record_fallback
-from app.diff import compute_line_hashes, diff_line_hashes
+from app.diff import compute_line_hashes, diff_line_hashes, diff_modules_changed_lines
 from app.limiter import get_room_rate_limiter
 from app.llm.client import (
     AIDisabledError,
@@ -42,12 +42,21 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 
+class SlowdownModuleItem(BaseModel):
+    """Open-mode module entry for per-module slowdown diffing."""
+
+    module_id: str = Field(..., min_length=1)
+    code: str
+
+
 class SlowdownCurrentRun(BaseModel):
     """Execution measurements and code for the current run (docs/schemas/slowdown-request.json)."""
 
     execution_time_ms: float
     peak_memory_mb: float
     code: str
+    module_id: Optional[str] = None
+    modules: Optional[list[SlowdownModuleItem]] = None
 
     @field_validator("execution_time_ms")
     @classmethod
@@ -170,6 +179,8 @@ class SlowdownStore:
         # Structure: {room_id: {input_hash: [sha256_hex_hash, ...]}}
         # Holds ONLY cryptographic digests for the most recent normal run (NFR8.2, AC2).
         self._normal_line_hashes: dict[str, dict[str, list[str]]] = {}
+        # Structure: {room_id: {input_hash: {module_id: [sha256_hex_hash, ...]}}}
+        self._normal_module_hashes: dict[str, dict[str, dict[str, list[str]]]] = {}
         self._key_locks: dict[tuple[str, str], threading.Lock] = {}
         self._max_history = max_history_per_hash or getattr(
             settings, "SLOWDOWN_MAX_HISTORY", 100
@@ -197,6 +208,17 @@ class SlowdownStore:
             hashes = room_hashes.get(input_hash)
             return list(hashes) if hashes is not None else None
 
+    def get_last_normal_module_hashes(
+        self, room_id: str, input_hash: str
+    ) -> Optional[dict[str, list[str]]]:
+        """Return a copy of the most recent normal run's per-module line hashes."""
+        with self._lock:
+            room_mods = self._normal_module_hashes.get(room_id, {})
+            mod_hashes = room_mods.get(input_hash)
+            if mod_hashes is None:
+                return None
+            return {mid: list(h) for mid, h in mod_hashes.items()}
+
     def record_measurement(
         self,
         room_id: str,
@@ -204,6 +226,7 @@ class SlowdownStore:
         execution_time_ms: float,
         peak_memory_mb: float,
         line_hashes: Optional[list[str]] = None,
+        module_hashes: Optional[dict[str, list[str]]] = None,
     ) -> None:
         """Record a single normal execution measurement and optional line hashes."""
         with self._lock:
@@ -228,6 +251,13 @@ class SlowdownStore:
                     self._normal_line_hashes[room_id] = {}
                 self._normal_line_hashes[room_id][input_hash] = list(line_hashes)
 
+            if module_hashes is not None:
+                if room_id not in self._normal_module_hashes:
+                    self._normal_module_hashes[room_id] = {}
+                self._normal_module_hashes[room_id][input_hash] = {
+                    mid: list(h) for mid, h in module_hashes.items()
+                }
+
     def record_normal_line_hashes(
         self,
         room_id: str,
@@ -248,7 +278,8 @@ class SlowdownStore:
             }
             removed_rooms = self._rooms.pop(room_id, None) is not None
             removed_hashes = self._normal_line_hashes.pop(room_id, None) is not None
-            return removed_rooms or removed_hashes
+            removed_mod_hashes = self._normal_module_hashes.pop(room_id, None) is not None
+            return removed_rooms or removed_hashes or removed_mod_hashes
 
     def clear_all(self) -> None:
         """Clear all room measurements and line hashes across the service (used for test teardown)."""
@@ -256,6 +287,7 @@ class SlowdownStore:
             self._key_locks.clear()
             self._rooms.clear()
             self._normal_line_hashes.clear()
+            self._normal_module_hashes.clear()
 
 
 _store_instance: Optional[SlowdownStore] = None
@@ -427,6 +459,7 @@ def detect_slowdown(
     peak_memory_mb: float,
     code: Optional[str] = None,
     module_id: Optional[str] = None,
+    modules: Optional[list[dict[str, str]]] = None,
     consent: Optional[bool] = None,
     ai_enabled: Optional[bool] = None,
     factor_threshold: Optional[float] = None,
@@ -476,6 +509,11 @@ def detect_slowdown(
         store = get_slowdown_store()
 
     current_line_hashes = compute_line_hashes(code) if code is not None else None
+    current_module_hashes = (
+        {m["module_id"]: compute_line_hashes(m.get("code", "")) for m in modules}
+        if modules
+        else None
+    )
 
     with store.get_lock(room_id, input_hash):
         earlier_runs = store.get_history(room_id, input_hash)
@@ -490,6 +528,7 @@ def detect_slowdown(
                 execution_time_ms,
                 peak_memory_mb,
                 line_hashes=current_line_hashes,
+                module_hashes=current_module_hashes,
             )
             all_runs = store.get_history(room_id, input_hash)
             new_median, new_mad, new_count, _ = calculate_baseline(all_runs)
@@ -588,15 +627,22 @@ def detect_slowdown(
             # Abnormal run is NOT recorded into normal baseline history to avoid baseline poisoning
             display_factor = round(raw_factor, 1)
 
-            # Retrieve the most recent normal run's line hashes for this room and input_hash
-            prev_normal_hashes = store.get_last_normal_line_hashes(room_id, input_hash)
+            if modules:
+                prev_module_hashes = store.get_last_normal_module_hashes(room_id, input_hash)
+                diff_res = diff_modules_changed_lines(
+                    previous_module_hashes=prev_module_hashes,
+                    current_modules={m["module_id"]: m.get("code", "") for m in modules},
+                )
+            else:
+                # Retrieve the most recent normal run's line hashes for this room and input_hash
+                prev_normal_hashes = store.get_last_normal_line_hashes(room_id, input_hash)
 
-            # Perform pure line-hash diff
-            diff_res = diff_line_hashes(
-                previous_hashes=prev_normal_hashes,
-                current_code=code or "",
-                module_id=module_id,
-            )
+                # Perform pure line-hash diff
+                diff_res = diff_line_hashes(
+                    previous_hashes=prev_normal_hashes,
+                    current_code=code or "",
+                    module_id=module_id,
+                )
 
             changed_lines = [
                 ChangedLineItem(line=item.line, module_id=item.module_id)
@@ -618,6 +664,7 @@ def detect_slowdown(
                 execution_time_ms,
                 peak_memory_mb,
                 line_hashes=current_line_hashes,
+                module_hashes=current_module_hashes,
             )
             changed_lines = []
             removed_lines_count = 0
@@ -652,6 +699,7 @@ async def generate_slowdown_explanation(
     consent: Optional[bool] = None,
     ai_enabled: Optional[bool] = None,
     client: Optional[LLMClient] = None,
+    changed_lines: Optional[list[ChangedLineItem]] = None,
 ) -> SlowdownAIStep:
     """Generate an AI explanation for an execution slowdown when consent and AI are enabled (FR13.1, FR40.2, §16.2).
 
@@ -689,10 +737,14 @@ async def generate_slowdown_explanation(
             explanation=None,
         )
 
+    changed_line_numbers = [item.line for item in changed_lines] if changed_lines else []
+    focus_line = changed_line_numbers[0] if changed_line_numbers else None
+
     # Extract relevant code section (FR40.2, US-76, NFR8.2)
     relevant_code = extract_relevant_section(
         code=code,
         language=language,
+        error_line=focus_line,
     )
 
     # Cache lookup (NFR5.2, Decision 11)
@@ -700,6 +752,7 @@ async def generate_slowdown_explanation(
         "execution_time_ms": round(execution_time_ms, 1),
         "baseline_median_ms": round(baseline_median_ms, 1),
         "slowdown_factor": round(slowdown_factor, 1),
+        "changed_lines": changed_line_numbers[:20],
     }
     cache_key = compute_cache_key(
         code=relevant_code,
@@ -726,9 +779,15 @@ async def generate_slowdown_explanation(
             explanation=None,
         )
 
+    changed_info = (
+        f"Changed line numbers in current code since last normal run: {changed_line_numbers[:20]}.\n\n"
+        if changed_line_numbers
+        else ""
+    )
     prompt = (
         f"The following {language} code executed in {execution_time_ms:.1f}ms, which is {slowdown_factor:.1f}x slower "
         f"than the baseline median of {baseline_median_ms:.1f}ms.\n\n"
+        f"{changed_info}"
         f"Code:\n```\n{relevant_code}\n```\n\n"
         f"Provide a concise explanation (at most 3 sentences) in plain prose explaining why this execution runtime regression likely occurred."
     )

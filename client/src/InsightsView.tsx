@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AnalysisResultMessage } from './awarenessWs'
 import { CollabCodeLogo } from './CollabCodeLogo'
 import { config } from './config'
@@ -12,6 +12,8 @@ export interface InsightsViewProps {
   language: string
   getCode: () => string
   stdin?: string
+  consent?: boolean
+  onConsentChange?: (consent: boolean) => void
   roomAiEnabled: boolean | null
   activeRun: RunResponseData | null
   analysisResults: Record<string, AnalysisResultMessage>
@@ -20,8 +22,9 @@ export interface InsightsViewProps {
   fetchFn?: typeof fetch
   getSessionId?: () => string
   onBack: () => void
+  onClearTaskResult?: (task: string) => void
   onSaveTestCase?: (candidate: SavedTestCandidate) => Promise<void>
-  onRunSlowdownCheck?: (consent: boolean) => Promise<void>
+  onRunSlowdownCheck?: (consent: boolean) => Promise<string | void>
   onVerifyFixInSandbox?: (fixedCode: string) => Promise<{ ok: boolean; ms?: number; message?: string }>
 }
 
@@ -44,6 +47,8 @@ export default function InsightsView({
   language,
   getCode,
   stdin = '',
+  consent: controlledConsent,
+  onConsentChange,
   roomAiEnabled,
   activeRun,
   analysisResults,
@@ -52,18 +57,30 @@ export default function InsightsView({
   fetchFn = fetch,
   getSessionId,
   onBack,
+  onClearTaskResult,
   onSaveTestCase,
   onRunSlowdownCheck,
   onVerifyFixInSandbox,
 }: InsightsViewProps) {
   const [tab, setTab] = useState<InsightTab>('speed')
-  const [consent, setConsent] = useState(false)
+  const [internalConsent, setInternalConsent] = useState(false)
+  const consent = controlledConsent ?? internalConsent
+  const setConsent = (next: boolean) => {
+    if (controlledConsent === undefined) {
+      setInternalConsent(next)
+    }
+    onConsentChange?.(next)
+  }
   const [askingFor, setAskingFor] = useState<(() => void) | 'none' | null>(null)
   const [statusMsg, setStatusMsg] = useState('')
   const [busyTask, setBusyTask] = useState<string | null>(null)
+  const [pendingRequestIds, setPendingRequestIds] = useState<Record<string, string>>({})
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [checkedSanitizer, setCheckedSanitizer] = useState(false)
   const [verifyState, setVerifyState] = useState<{ busy: boolean; text: string | null }>({ busy: false, text: null })
+  const [invalidatedCrashIds, setInvalidatedCrashIds] = useState<Record<string, true>>({})
+  const crashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
+  const pendingCrashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
 
   const latestByTask = (task: string) =>
     Object.values(analysisResults).reverse().find((r) => r.task === task)
@@ -71,10 +88,120 @@ export default function InsightsView({
   const complexityRes = latestByTask('complexity')
   const slowdownRes = latestByTask('slowdown')
   const failingRes = latestByTask('failing_input')
-  const crashRes = latestByTask('crash_explanation')
-  const hasLiveAnalysis = Boolean(complexityRes || slowdownRes || failingRes || crashRes)
+  const rawCrashRes = latestByTask('crash_explanation')
+  const crashRes = rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id] ? rawCrashRes : undefined
+  const activeRunId = ((activeRun as { run_id?: string } | null)?.run_id ?? activeRun?.request_id) ?? null
+  const currentCode = getCode()
+  const activeTabTask = TILES.find((t) => t.id === tab)?.task ?? 'complexity'
+  const hasLiveAnalysis = Boolean(activeTabTask === 'crash_explanation' ? crashRes : latestByTask(activeTabTask))
 
-  const submitAnalysis = async (task: string, withConsent: boolean) => {
+  useEffect(() => {
+    const completedTasks = Object.entries(pendingRequestIds)
+      .filter(([, reqId]) => Boolean(analysisResults[reqId]))
+      .map(([task]) => task)
+    if (completedTasks.length === 0) return
+
+    setPendingRequestIds((prev) => {
+      const next = { ...prev }
+      for (const task of completedTasks) delete next[task]
+      return next
+    })
+    if (completedTasks.includes(activeTabTask)) {
+      setStatusMsg((prev) =>
+        prev === 'Analysis started. Results will appear as soon as it finishes.'
+          || prev === 'Slowdown check run completed. Waiting for baseline analysis...'
+          ? ''
+          : prev,
+      )
+    }
+  }, [activeTabTask, analysisResults, pendingRequestIds])
+
+  useEffect(() => {
+    if (!slowdownRes?.request_id) return
+    setStatusMsg((prev) =>
+      prev === 'Slowdown check run completed. Waiting for baseline analysis...' ? '' : prev,
+    )
+  }, [slowdownRes?.request_id])
+
+  useEffect(() => {
+    setVerifyState({ busy: false, text: null })
+  }, [complexityRes?.request_id])
+
+  useEffect(() => {
+    const pendingSnap = pendingCrashSnapshotRef.current
+    if (
+      pendingSnap &&
+      pendingRequestIds.crash_explanation === pendingSnap.requestId &&
+      (pendingSnap.code !== currentCode ||
+        pendingSnap.language !== language ||
+        (activeRunId !== null && pendingSnap.runId !== activeRunId))
+    ) {
+      pendingCrashSnapshotRef.current = null
+      setInvalidatedCrashIds((prev) => (prev[pendingSnap.requestId] ? prev : { ...prev, [pendingSnap.requestId]: true }))
+      setPendingRequestIds((prev) => {
+        if (!prev.crash_explanation) return prev
+        const next = { ...prev }
+        delete next.crash_explanation
+        return next
+      })
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+
+    if (rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id]) {
+      const snap = crashSnapshotRef.current
+      if (!snap || snap.requestId !== rawCrashRes.request_id) {
+        if (
+          pendingSnap?.requestId === rawCrashRes.request_id &&
+          (pendingSnap.code !== currentCode ||
+            pendingSnap.language !== language ||
+            (activeRunId !== null && pendingSnap.runId !== activeRunId))
+        ) {
+          crashSnapshotRef.current = null
+          pendingCrashSnapshotRef.current = null
+          setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+          setCheckedSanitizer(false)
+          setStatusMsg('')
+          onClearTaskResult?.('crash_explanation')
+          return
+        }
+        crashSnapshotRef.current = {
+          requestId: rawCrashRes.request_id,
+          code: currentCode,
+          language,
+          runId: activeRunId,
+        }
+        return
+      }
+
+      if (
+        snap.code !== currentCode ||
+        snap.language !== language ||
+        (activeRunId !== null && snap.runId !== activeRunId)
+      ) {
+        crashSnapshotRef.current = null
+        setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+        setPendingRequestIds((prev) => {
+          if (!prev.crash_explanation) return prev
+          const next = { ...prev }
+          delete next.crash_explanation
+          return next
+        })
+        setCheckedSanitizer(false)
+        setStatusMsg('')
+        onClearTaskResult?.('crash_explanation')
+      }
+      return
+    }
+
+    if (!rawCrashRes && crashSnapshotRef.current !== null) {
+      crashSnapshotRef.current = null
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+  }, [activeRunId, currentCode, invalidatedCrashIds, language, onClearTaskResult, pendingRequestIds.crash_explanation, rawCrashRes])
+
+  const submitAnalysis = async (task: string, withConsent: boolean, rulesFirst?: boolean) => {
     if (withConsent && roomAiEnabled === false) {
       setStatusMsg('The Host has turned AI off for this room. Measurements and rules still work.')
       return
@@ -82,6 +209,9 @@ export default function InsightsView({
     const code = getCode() || '# empty'
     setBusyTask(task)
     setStatusMsg('')
+    if (task === 'complexity') {
+      setVerifyState({ busy: false, text: null })
+    }
     try {
       const requestId = generateSecureUUID()
       const sid = getSessionId?.() ?? ''
@@ -94,8 +224,9 @@ export default function InsightsView({
           task,
           language: language.toLowerCase(),
           consent: withConsent,
+          ...(typeof rulesFirst === 'boolean' ? { rules_first: rulesFirst } : {}),
           code,
-          stdin: task === 'crash_explanation' ? activeRun?.stderr ?? stdin : stdin,
+          stdin,
           run_request_id: activeRun?.request_id,
         }),
       })
@@ -107,6 +238,15 @@ export default function InsightsView({
           setStatusMsg(body?.error?.message || `Could not start analysis (HTTP ${res.status}).`)
         }
       } else {
+        if (task === 'crash_explanation') {
+          pendingCrashSnapshotRef.current = {
+            requestId,
+            code: getCode(),
+            language,
+            runId: activeRunId,
+          }
+        }
+        setPendingRequestIds((prev) => ({ ...prev, [task]: requestId }))
         setStatusMsg('Analysis started. Results will appear as soon as it finishes.')
       }
     } catch {
@@ -134,23 +274,57 @@ export default function InsightsView({
   const compGrowth = typeof compResult?.growth_rate === 'number' && Number.isFinite(compResult.growth_rate)
     ? compResult.growth_rate
     : null
+  const compR2 = typeof compResult?.r2_score === 'number' && Number.isFinite(compResult.r2_score)
+    ? compResult.r2_score
+    : null
   const compPatterns = Array.isArray(compResult?.slow_patterns)
     ? (compResult.slow_patterns as Array<{ pattern?: string; line?: number; message?: string }>)
     : []
-  const compSizes = compGrowth !== null
-    ? [1000, 2000, 4000].map((n) => {
-        const rel = Math.pow(n / 4000, Math.max(0.2, Math.min(compGrowth, 3)))
-        const pct = Math.max(4, Math.round(rel * 100))
-        const ms = Math.max(1, Math.round(rel * 61))
-        return { n: n.toLocaleString(), w: `${pct}%`, ms: `${ms} ms` }
-      })
-    : [
-        { n: '1,000', w: '4%', ms: '4 ms' },
-        { n: '2,000', w: '25%', ms: '15 ms' },
-        { n: '4,000', w: '100%', ms: '61 ms' },
-      ]
+  const hasNestedLoopRule = compPatterns.some((p) => p.pattern === 'nested_loops')
+  const isInconclusiveFlatFit = Boolean(
+    compResult?.is_poor_fit === true && compGrowth !== null && compGrowth < 0.2,
+  )
+  const compMediansRaw = compResult?.medians
+  const compMedianEntries = compMediansRaw && typeof compMediansRaw === 'object' && !Array.isArray(compMediansRaw)
+    ? Object.entries(compMediansRaw as Record<string, unknown>)
+        .map(([sizeKey, msVal]) => ({ size: Number(sizeKey), ms: typeof msVal === 'number' ? msVal : Number(msVal) }))
+        .filter((item) => Number.isFinite(item.size) && Number.isFinite(item.ms))
+        .sort((a, b) => a.size - b.size)
+    : []
+  const maxMeasuredMs = compMedianEntries.length > 0 ? Math.max(...compMedianEntries.map((e) => e.ms), 0.001) : 1
+  const compSizes = compMedianEntries.length > 0
+    ? compMedianEntries.map((e) => ({
+        n: e.size.toLocaleString(),
+        w: `${Math.max(4, Math.round((e.ms / maxMeasuredMs) * 100))}%`,
+        ms: `${e.ms < 10 ? e.ms.toFixed(1) : Math.round(e.ms)} ms`,
+      }))
+    : compGrowth !== null
+      ? [1000, 2000, 4000].map((n) => {
+          const rel = Math.pow(n / 4000, Math.max(0.2, Math.min(compGrowth, 3)))
+          const pct = Math.max(4, Math.round(rel * 100))
+          const ms = Math.max(1, Math.round(rel * 61))
+          return { n: n.toLocaleString(), w: `${pct}%`, ms: `${ms} ms` }
+        })
+      : !complexityRes
+        ? [
+            { n: '1,000', w: '4%', ms: '4 ms' },
+            { n: '2,000', w: '25%', ms: '15 ms' },
+            { n: '4,000', w: '100%', ms: '61 ms' },
+          ]
+        : []
   const compFix = (compResult?.suggested_fix as string | undefined) || null
+  const compAnalysisMessage = typeof compResult?.analysis_message === 'string' && compResult.analysis_message.trim()
+    ? compResult.analysis_message.trim()
+    : null
+  const compVerificationReason = typeof compResult?.verification_reason === 'string' && compResult.verification_reason.trim()
+    ? compResult.verification_reason.trim()
+    : null
   const compTimeoutAt = compResult?.timeout_at_size ?? compResult?.projected_timeout_input_size
+  const backendVerifiedFlag = typeof compResult?.verified === 'boolean'
+    ? compResult.verified
+    : typeof complexityRes?.ai_step?.verified === 'boolean'
+      ? (complexityRes.ai_step.verified as boolean)
+      : null
   const backendVerifiedMs = typeof compResult?.patch_runtime_ms === 'number'
     ? Math.round(compResult.patch_runtime_ms)
     : typeof complexityRes?.ai_step?.patch_runtime_ms === 'number'
@@ -162,7 +336,7 @@ export default function InsightsView({
       ? Math.round(complexityRes.ai_step.original_runtime_ms as number)
       : null
   const verifiedText = verifyState.text
-    || (backendVerifiedMs !== null
+    || (backendVerifiedFlag !== false && backendVerifiedMs !== null
       ? backendOrigMs !== null
         ? `Verified: ${backendVerifiedMs} ms instead of ${backendOrigMs} ms`
         : `Verified: ${backendVerifiedMs} ms`
@@ -208,11 +382,17 @@ export default function InsightsView({
   // --- Tab 2: Slowdowns ---
   const slowResult = slowdownRes?.result as Record<string, unknown> | undefined
   const slowFactorStr = formatSlowdownLabel(slowResult?.slowdown_factor)
-  const slowBaseline = slowResult?.baseline as { median_ms?: number; sample_count?: number } | undefined
+  const slowBaseline = slowResult?.baseline as { median_ms?: number; mad_ms?: number; sample_count?: number } | undefined
   const slowChangedLines = Array.isArray(slowResult?.changed_lines)
-    ? (slowResult.changed_lines as Array<{ line?: number }>)
+    ? (slowResult.changed_lines as Array<{ line?: number; module_id?: string | null }>)
     : []
   const slowExplanation = typeof slowResult?.explanation === 'string' ? slowResult.explanation : null
+  const slowAnalysisMessage = typeof slowResult?.analysis_message === 'string' && slowResult.analysis_message.trim()
+    ? slowResult.analysis_message.trim()
+    : null
+  const slowComparisonNote = typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note.trim()
+    ? slowResult.comparison_note.trim()
+    : null
   const bars = runDurationsMs.length > 0
     ? runDurationsMs.slice(-6)
     : slowBaseline?.median_ms
@@ -221,7 +401,9 @@ export default function InsightsView({
           Math.round(slowBaseline.median_ms),
           Math.round(slowBaseline.median_ms * (typeof slowResult?.slowdown_factor === 'number' ? slowResult.slowdown_factor : 1)),
         ]
-      : [38, 41, 40, 43, 39, 352]
+      : !slowdownRes
+        ? [38, 41, 40, 43, 39, 352]
+        : []
   const maxBar = Math.max(...bars, 1)
   const codeLines = getCode().split('\n')
 
@@ -252,8 +434,15 @@ export default function InsightsView({
     if (onRunSlowdownCheck) {
       setBusyTask('slowdown')
       try {
-        await onRunSlowdownCheck(consent)
-        setStatusMsg('Slowdown check run completed. Waiting for baseline analysis...')
+        const reqId = await onRunSlowdownCheck(consent)
+        if (typeof reqId === 'string' && reqId && !analysisResults[reqId]) {
+          setPendingRequestIds((prev) => ({ ...prev, slowdown: reqId }))
+        }
+        setStatusMsg(
+          typeof reqId === 'string' && reqId && analysisResults[reqId]
+            ? ''
+            : 'Slowdown check run completed. Waiting for baseline analysis...',
+        )
       } catch {
         setStatusMsg('Could not run slowdown check.')
       } finally {
@@ -287,6 +476,7 @@ export default function InsightsView({
               if (consent) {
                 setConsent(false)
                 setVerifyState({ busy: false, text: null })
+                setStatusMsg('AI consent withdrawn for this session. Measurements and rules still work.')
               } else {
                 setAskingFor('none')
               }
@@ -324,33 +514,46 @@ export default function InsightsView({
           {tab === 'speed' && (
             <>
               <h2>
-                {compResult?.estimated_complexity
-                  ? `Estimated complexity: ${String(compResult.estimated_complexity)}`
-                  : 'Double the input, wait four times longer'}
+                {compResult?.estimated_complexity && compResult.estimated_complexity !== 'no estimate'
+                  ? isInconclusiveFlatFit
+                    ? hasNestedLoopRule
+                      ? 'Potential complexity: O(n^2) (nested loop detected)'
+                      : 'Timing inconclusive (possible O(1) or startup noise)'
+                    : `Estimated complexity: ${String(compResult.estimated_complexity)}`
+                  : complexityRes
+                    ? 'Could not estimate time complexity'
+                    : 'Double the input, wait four times longer'}
               </h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {compSizes.map((z) => (
-                  <div key={z.n} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                    <span style={{ width: 88, flex: 'none', color: 'var(--muted)' }}>n = {z.n}</span>
-                    <span style={{ flex: 1 }}>
-                      <span className="insights-grow-bar" style={{ width: z.w }} />
-                    </span>
-                    <strong style={{ width: 52, textAlign: 'right' }}>{z.ms}</strong>
-                  </div>
-                ))}
-              </div>
+              {compSizes.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {compSizes.map((z) => (
+                    <div key={z.n} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                      <span style={{ width: 88, flex: 'none', color: 'var(--muted)' }}>n = {z.n}</span>
+                      <span style={{ flex: 1 }}>
+                        <span className="insights-grow-bar" style={{ width: z.w }} />
+                      </span>
+                      <strong style={{ width: 64, textAlign: 'right' }}>{z.ms}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               <p style={{ color: 'var(--muted)' }}>
                 {complexityRes ? (
                   <>
                     {compGrowth !== null && (
                       <>
                         Growth is about n<sup>{compGrowth.toFixed(2)}</sup>
-                        {compTimeoutAt ? `, hitting the 5 s limit near n = ${String(compTimeoutAt)}` : ''}.{' '}
+                        {compTimeoutAt && compTimeoutAt !== 'limit not reached' ? `, hitting the 5 s limit near n = ${String(compTimeoutAt)}` : ''}
+                        {compR2 !== null ? ` (R² = ${compR2.toFixed(3)})` : ''}.{' '}
                       </>
                     )}
                     {compPatterns[0]?.message
-                      ? `${compPatterns[0].message} (Found by rules without AI.)`
-                      : complexityRes.message}
+                      ? `${compPatterns[0].message} (Found by rules without AI.) `
+                      : null}
+                    {compAnalysisMessage || complexityRes.message}
+                    {compAnalysisMessage && complexityRes.status === 'fallback' && complexityRes.message && complexityRes.message !== compAnalysisMessage && complexityRes.ai_step?.error_code !== 'CONSENT_MISSING'
+                      ? ` — ${complexityRes.message}`
+                      : null}
                   </>
                 ) : (
                   <>
@@ -373,21 +576,31 @@ export default function InsightsView({
                     </button>
                     {verifiedText && <strong style={{ color: 'var(--run)' }}>{verifiedText}</strong>}
                   </div>
+                  {!verifiedText && compVerificationReason && (
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>{compVerificationReason}</p>
+                  )}
                 </>
               )}
-              {!compFix && (
-                <div className="insights-row">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    data-testid="insight-action-complexity"
-                    disabled={busyTask === 'complexity'}
-                    onClick={() => runWithAiConsent(() => void submitAnalysis('complexity', true))}
-                  >
-                    {busyTask === 'complexity' ? 'Analysing...' : 'Suggest a fix with AI'}
-                  </button>
-                </div>
-              )}
+              <div className="insights-row">
+                <button
+                  type="button"
+                  className="btn tonal"
+                  data-testid="insight-action-measure"
+                  disabled={busyTask === 'complexity'}
+                  onClick={() => void submitAnalysis('complexity', false, true)}
+                >
+                  {busyTask === 'complexity' ? 'Measuring...' : 'Measure growth (no AI)'}
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  data-testid="insight-action-complexity"
+                  disabled={busyTask === 'complexity'}
+                  onClick={() => runWithAiConsent(() => void submitAnalysis('complexity', true, false))}
+                >
+                  {busyTask === 'complexity' ? 'Analysing...' : 'Suggest a fix with AI'}
+                </button>
+              </div>
             </>
           )}
 
@@ -397,32 +610,40 @@ export default function InsightsView({
                 {slowdownRes
                   ? (slowResult?.is_slowdown && slowFactorStr
                       ? `Your last run was ${slowFactorStr} times slower than usual`
-                      : slowdownRes.message || 'Compare run speed against earlier runs')
+                      : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs')
                   : 'Your last run was 8.8 times slower than usual'}
               </h2>
-              <div role="img" aria-label="Recent run durations" className="insights-bars">
-                {bars.map((ms, idx) => (
-                  <div key={idx} className="insights-bar-col">
-                    <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
-                    <span
-                      style={{
-                        width: '100%',
-                        height: Math.max(12, Math.round((ms / maxBar) * 140)),
-                        background:
-                          (slowResult?.is_slowdown && idx === bars.length - 1) || (ms > maxBar * 0.6 && ms > 100)
-                            ? '#e06c10'
-                            : 'var(--line)',
-                        borderRadius: '10px 10px 4px 4px',
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
+              {bars.length > 0 && (
+                <div role="img" aria-label="Recent run durations" className="insights-bars">
+                  {bars.map((ms, idx) => (
+                    <div key={idx} className="insights-bar-col">
+                      <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
+                      <span
+                        style={{
+                          width: '100%',
+                          height: Math.max(12, Math.round((ms / maxBar) * 140)),
+                          background:
+                            (slowResult?.is_slowdown && idx === bars.length - 1)
+                              || (!slowdownRes && ms > maxBar * 0.6 && ms > 100)
+                              ? '#e06c10'
+                              : 'var(--line)',
+                          borderRadius: '10px 10px 4px 4px',
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
               <p style={{ color: 'var(--muted)' }}>
-                {slowdownRes
-                  ? (typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note)
-                    || 'Compared with earlier runs on the same input. Lines changed since the last normal run:'
-                  : 'Compared with earlier runs on the same input. This line changed since the last normal run:'}
+                {!slowdownRes
+                  ? 'Compared with earlier runs on the same input. This line changed since the last normal run:'
+                  : slowResult?.is_slowdown
+                    ? (slowChangedLines.length > 0
+                        ? `Compared with earlier runs on the same input. Lines changed since the last normal run${slowComparisonNote ? ` (${slowComparisonNote})` : ':'}`
+                        : slowComparisonNote || 'Compared with earlier runs on the same input. No lines changed since the last normal run.')
+                    : (slowBaseline && typeof slowBaseline.sample_count === 'number'
+                        ? `Baseline from ${slowBaseline.sample_count} run${slowBaseline.sample_count === 1 ? '' : 's'} on this input: median ${slowBaseline.median_ms ?? 0} ms${typeof slowBaseline.mad_ms === 'number' ? ` (MAD ${slowBaseline.mad_ms} ms)` : ''}.`
+                        : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs.')}
               </p>
               {slowdownRes ? (
                 slowChangedLines.length > 0 ? (
@@ -459,6 +680,17 @@ export default function InsightsView({
                 >
                   {busyTask === 'slowdown' ? 'Checking...' : 'Check slowdowns'}
                 </button>
+                {Boolean(slowResult?.is_slowdown) && !slowExplanation && activeRun?.request_id && (
+                  <button
+                    type="button"
+                    className="btn tonal"
+                    data-testid="insight-action-slowdown-ai"
+                    disabled={busyTask === 'slowdown'}
+                    onClick={() => runWithAiConsent(() => void submitAnalysis('slowdown', true))}
+                  >
+                    Explain slowdown with AI
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -544,14 +776,18 @@ export default function InsightsView({
                   ? 'This program crashed'
                   : crashErrorType
                     ? `${crashErrorType}${crashLine ? ` on line ${crashLine}` : ''}`
-                    : 'Out-of-bounds write on line 6'}
+                    : crashRes
+                      ? (crashSummary ? 'Memory check result' : 'No crash detected')
+                      : pendingRequestIds.crash_explanation
+                        ? 'Checking program with memory checks...'
+                        : 'Out-of-bounds write on line 6'}
               </h2>
               <pre className="insights-code mono">{crashSnippet}</pre>
               {!crashReadyForAi ? (
                 <div className="insights-row">
                   <button
                     type="button"
-                    className="btn primary"
+                    className="btn tonal"
                     data-testid="insight-action-memory-check"
                     disabled={busyTask === 'crash_explanation'}
                     onClick={() => {
@@ -561,30 +797,60 @@ export default function InsightsView({
                   >
                     {busyTask === 'crash_explanation' ? 'Checking...' : 'Run with memory checks'}
                   </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    data-testid="insight-action-crash"
+                    disabled={busyTask === 'crash_explanation'}
+                    onClick={() =>
+                      runWithAiConsent(() => {
+                        setCheckedSanitizer(true)
+                        void submitAnalysis('crash_explanation', true)
+                      })
+                    }
+                  >
+                    {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
+                  </button>
                 </div>
               ) : (
                 <>
                   <p style={{ color: 'var(--muted)' }}>
-                    {crashSummary || crashRes?.message || 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.'}
+                    {crashSummary
+                      || crashRes?.message
+                      || (pendingRequestIds.crash_explanation
+                        ? 'Running with AddressSanitizer and UndefinedBehaviorSanitizer...'
+                        : 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.')}
                   </p>
-                  {(crashExpl || crashFix) ? (
+                  {crashRes?.status === 'fallback' && crashRes.message && crashRes.ai_step?.error_code !== 'CONSENT_MISSING' && (
+                    <p
+                      role="status"
+                      data-testid="crash-fallback-message"
+                      style={{ padding: '12px 16px', borderRadius: 12, background: 'var(--warnsoft)', fontWeight: 600, margin: 0 }}
+                    >
+                      {crashRes.message}
+                    </p>
+                  )}
+                  {(crashExpl || crashFix) && (
                     <div style={{ padding: '16px 20px', borderRadius: 16, background: 'var(--brandsoft)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {crashExpl && <p>{crashExpl}</p>}
                       {crashFix && <pre className="insights-code mono">{crashFix}</pre>}
                     </div>
-                  ) : (
-                    <div className="insights-row">
-                      <button
-                        type="button"
-                        className="btn primary"
-                        data-testid="insight-action-crash"
-                        disabled={busyTask === 'crash_explanation'}
-                        onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
-                      >
-                        {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
-                      </button>
-                    </div>
                   )}
+                  <div className="insights-row">
+                    <button
+                      type="button"
+                      className={crashExpl || crashFix ? 'btn tonal' : 'btn primary'}
+                      data-testid="insight-action-crash"
+                      disabled={busyTask === 'crash_explanation'}
+                      onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
+                    >
+                      {busyTask === 'crash_explanation'
+                        ? 'Explaining...'
+                        : (crashExpl || crashFix)
+                          ? 'Recheck with AI'
+                          : 'Explain and suggest a fix with AI'}
+                    </button>
+                  </div>
                 </>
               )}
             </>

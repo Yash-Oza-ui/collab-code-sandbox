@@ -2,9 +2,15 @@ package com.collabcode.syncservice.audit;
 
 import com.collabcode.syncservice.config.AuditLogProperties;
 import com.collabcode.syncservice.handler.ControlHandler;
+import com.collabcode.syncservice.persistence.JpaRoomPersistence;
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.PersistenceUnavailableException;
+import com.collabcode.syncservice.persistence.RoomPersistence;
 import com.collabcode.syncservice.room.Member;
 import com.collabcode.syncservice.room.Room;
 import com.collabcode.syncservice.room.RoomStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -16,14 +22,28 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Entries are server-written only and record successful mutations of roles,
  * edit access (Pair mode), module write access (Open mode), and run permissions.
+ *
+ * <p>Persistence (docs/decisions/persistence.md): an entry is written to
+ * {@code audit_entry} in its own transaction, after the change it describes has
+ * been committed, and the stored log is trimmed to the same bound as memory. The
+ * stored entry's id is {@code aud_<number>}. If that write fails, the change itself
+ * stands and the entry is kept in memory only (logged); it is then lost on a restart.
  */
 @Service
 public class AuditLogService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuditLogService.class);
 
     private final RoomStore roomStore;
     private final ControlHandler controlHandler;
     private final AuditLogProperties properties;
     private final AtomicLong counter = new AtomicLong(0);
+    private RoomPersistence persistence = NoOpRoomPersistence.INSTANCE;
+
+    @Autowired(required = false)
+    public void setPersistence(RoomPersistence persistence) {
+        this.persistence = persistence;
+    }
 
     @Autowired
     public AuditLogService(
@@ -64,23 +84,27 @@ public class AuditLogService {
         String tgtName = target != null ? target.getDisplayName() : targetDisplayName;
         String tgtId = target != null ? target.getMemberId() : targetMemberId;
 
-        String id = "aud_" + System.currentTimeMillis() + "_" + counter.incrementAndGet();
-        Room.AuditLogEntry entry = new Room.AuditLogEntry(
-                id,
-                Instant.now(),
-                action,
-                actorName,
-                actorId,
-                tgtName,
-                tgtId,
-                property,
-                oldValue,
-                newValue,
-                details
-        );
-
         int maxEntries = properties != null ? properties.getMaxEntries() : 100;
-        room.addAuditEntry(entry, maxEntries);
+        Room.AuditLogEntry entry;
+        // One entry at a time per room, so the stored id order and the in-memory
+        // order are the same (the log is read back in id order after a restart).
+        synchronized (room) {
+            Instant now = Instant.now();
+            Room.AuditLogEntry draft = new Room.AuditLogEntry(
+                    null, now, action, actorName, actorId, tgtName, tgtId, property, oldValue, newValue, details);
+            Long storedId = null;
+            try {
+                storedId = persistence.insertAuditEntry(roomId, draft, maxEntries);
+            } catch (PersistenceUnavailableException e) {
+                log.warn("Audit entry kept in memory only: database unavailable");
+            }
+            String id = storedId != null
+                    ? JpaRoomPersistence.auditId(storedId)
+                    : "aud_" + System.currentTimeMillis() + "_" + counter.incrementAndGet();
+            entry = new Room.AuditLogEntry(
+                    id, now, action, actorName, actorId, tgtName, tgtId, property, oldValue, newValue, details);
+            room.addAuditEntry(entry, maxEntries);
+        }
 
         if (controlHandler != null) {
             controlHandler.broadcastAuditEntry(roomId, entry);

@@ -102,17 +102,21 @@ export function formatAuditEntry(entry: AuditLogEntry): string {
       return entry.new_value === true
         ? `${actor} enabled Host-only run`
         : `${actor} disabled Host-only run`
+    // The server records this as "write_access" with details "module: <name>".
+    // "module_write_access" is kept so older entries still format.
+    case 'write_access':
     case 'module_write_access': {
-        const mod =
-            typeof entry.details === 'string'
-            ? entry.details.trim() || 'module'
-            : (typeof entry.details?.module_name === 'string' && entry.details.module_name) ||
-                (typeof entry.details?.name === 'string' && entry.details.name) ||
-                (typeof entry.details?.module_id === 'string' && entry.details.module_id) ||
-                'module'
-        return entry.new_value === true
-            ? `${actor} granted ${target} write access to module ${mod}`
-            : `${actor} revoked ${target}'s write access to module ${mod}`
+      const raw =
+        typeof entry.details === 'string'
+          ? entry.details.trim().replace(/^module:\s*/i, '')
+          : (typeof entry.details?.module_name === 'string' && entry.details.module_name) ||
+            (typeof entry.details?.name === 'string' && entry.details.name) ||
+            (typeof entry.details?.module_id === 'string' && entry.details.module_id) ||
+            ''
+      const mod = raw || 'module'
+      return entry.new_value === true
+        ? `${actor} granted ${target} write access to module ${mod}`
+        : `${actor} revoked ${target}'s write access to module ${mod}`
     }
     default:
       return `${actor} updated ${entry.property}${entry.target_display_name || entry.target ? ` for ${target}` : ''} (${String(entry.old_value)} → ${String(entry.new_value)})`

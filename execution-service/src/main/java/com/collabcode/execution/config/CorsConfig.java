@@ -30,7 +30,7 @@ public class CorsConfig {
                 registry.addMapping("/v1/**")
                         .allowedOrigins(allowedOrigin)
                         .allowedMethods("POST", "OPTIONS")
-                        .allowedHeaders("Content-Type")
+                        .allowedHeaders("Content-Type", "X-Session-Id")
                         .maxAge(3600);
             }
         };

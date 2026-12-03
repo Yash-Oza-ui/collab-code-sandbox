@@ -65,10 +65,22 @@ if [ -z "$RUNNING_CID" ]; then
 fi
 SYNC_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$RUNNING_CID")"
 
+# sync-service needs PostgreSQL (docs/decisions/persistence.md). The mocked-GitHub
+# container gets its own throwaway database, so it never shares rooms with the
+# compose sync-service. Same image as the compose postgres service when it runs.
+PG_CID="$(docker ps --filter "label=com.docker.compose.service=postgres" -q | head -n 1 || true)"
+if [ -n "$PG_CID" ]; then
+  PG_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$PG_CID")"
+else
+  PG_IMAGE="postgres:16.4-alpine"
+fi
+
 MOCK_DIR="$(mktemp -d)"
 MOCK_NAME="us29-mock-github-$$"
+PG_NAME="us29-mock-db-$$"
 cleanup() {
   docker rm -f "$MOCK_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$PG_NAME" >/dev/null 2>&1 || true
   rm -rf "$MOCK_DIR"
 }
 trap cleanup EXIT
@@ -244,14 +256,54 @@ gh_port = github_server.server_address[1]
 evil_port = evil_server.server_address[1]
 image = os.environ["SYNC_IMAGE"]
 container_name = os.environ["MOCK_NAME"]
+pg_image = os.environ["PG_IMAGE"]
+pg_name = os.environ["PG_NAME"]
 test_port = 18081
 
+# Throwaway PostgreSQL for the mocked-GitHub sync-service. Both containers stay
+# on the default bridge (as before); sync-service reaches it by container IP, and
+# no database port is published on the host.
+pg_password = uuid.uuid4().hex
 subprocess.check_call([
-    "docker", "run", "-d", "--rm",
+    "docker", "run", "-d",
+    "--name", pg_name,
+    "-e", "POSTGRES_DB=collab",
+    "-e", "POSTGRES_USER=collab_sync",
+    "-e", f"POSTGRES_PASSWORD={pg_password}",
+    pg_image,
+    "postgres", "-c", "log_error_verbosity=terse", "-c", "log_min_error_statement=panic",
+], stdout=subprocess.DEVNULL)
+
+# Ready only when it accepts TCP: the entrypoint's init server listens on the
+# Unix socket alone, so a socket check could pass before the real start.
+pg_deadline = time.time() + 60
+while time.time() < pg_deadline:
+    ready = subprocess.run(
+        ["docker", "exec", pg_name, "pg_isready", "-h", "127.0.0.1", "-U", "collab_sync", "-d", "collab"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    if ready.returncode == 0:
+        break
+    time.sleep(0.5)
+else:
+    raise RuntimeError("Mocked-GitHub PostgreSQL container failed to become ready")
+
+pg_ip = subprocess.check_output([
+    "docker", "inspect", "--format",
+    "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", pg_name,
+], text=True).strip()
+if not pg_ip:
+    raise RuntimeError("Mocked-GitHub PostgreSQL container has no IP address")
+
+subprocess.check_call([
+    "docker", "run", "-d",
     "--name", container_name,
     "--add-host=host.docker.internal:host-gateway",
     "-p", f"127.0.0.1:{test_port}:{test_port}",
     "-e", f"SERVER_PORT={test_port}",
+    "-e", f"SPRING_DATASOURCE_URL=jdbc:postgresql://{pg_ip}:5432/collab",
+    "-e", "POSTGRES_USER=collab_sync",
+    "-e", f"POSTGRES_PASSWORD={pg_password}",
     "-e", "GITHUB_CLIENT_ID=mock-client-id",
     "-e", "GITHUB_CLIENT_SECRET=mock-client-secret",
     "-e", f"APP_GITHUB_OAUTH_BASE_URL=http://host.docker.internal:{gh_port}",
@@ -261,7 +313,8 @@ subprocess.check_call([
 ], stdout=subprocess.DEVNULL)
 
 base = f"http://127.0.0.1:{test_port}"
-deadline = time.time() + 45
+# Start-up now includes the Flyway migration on the empty database.
+deadline = time.time() + 90
 while time.time() < deadline:
     try:
         with urllib.request.urlopen(f"{base}/actuator/health", timeout=2) as r:
@@ -270,6 +323,9 @@ while time.time() < deadline:
     except Exception:
         time.sleep(0.5)
 else:
+    # The container is kept (no --rm) so its start-up log can be shown here;
+    # the shell's cleanup trap removes it.
+    subprocess.run(["docker", "logs", "--tail", "60", container_name])
     raise RuntimeError("Mocked-GitHub sync-service container failed to become healthy")
 
 cj = http.cookiejar.CookieJar()
@@ -409,7 +465,7 @@ elif [ -x "/c/Program Files/nodejs/node.exe" ]; then
     NODE_BIN="/c/Program Files/nodejs/node.exe"
   fi
 fi
-export SYNC_IMAGE MOCK_NAME REPO_ROOT NODE_BIN
+export SYNC_IMAGE MOCK_NAME PG_IMAGE PG_NAME REPO_ROOT NODE_BIN
 if "$PYTHON" "$MOCK_DIR/run_test.py"; then
   pass "sync-service" "US-29 OAuth / SSRF / public import / errors / permissions with mocked GitHub"
 else

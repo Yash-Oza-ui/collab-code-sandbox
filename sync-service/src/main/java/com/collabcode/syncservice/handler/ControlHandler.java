@@ -1,5 +1,6 @@
 package com.collabcode.syncservice.handler;
 
+import com.collabcode.syncservice.persistence.PersistenceUnavailableException;
 import com.collabcode.syncservice.room.HostDepartureManager;
 import com.collabcode.syncservice.room.JoinOutcome;
 import com.collabcode.syncservice.room.Member;
@@ -348,7 +349,16 @@ public class ControlHandler extends AbstractWebSocketHandler {
 
         String clientSessionId = (String) session.getAttributes().get(ATTR_SESSION_ID);
 
-        JoinOutcome outcome = roomService.join(roomId, clientSessionId, displayName, ownerToken);
+        JoinOutcome outcome;
+        try {
+            outcome = roomService.join(roomId, clientSessionId, displayName, ownerToken, true);
+        } catch (PersistenceUnavailableException e) {
+            // The new member could not be stored, so it was not added (write-through).
+            // 1011: a server-side failure; the client reconnects and tries again.
+            log.warn("Control: join not stored room={}: database unavailable", roomId);
+            session.close(CloseStatus.SERVER_ERROR);
+            return;
+        }
         if (!outcome.isJoined() && "ROOM_CLOSED".equals(outcome.getRefusedReason())) {
             session.close(new CloseStatus(CLOSE_ROOM_CLOSED, "Room is closed"));
             return;
@@ -364,6 +374,8 @@ public class ControlHandler extends AbstractWebSocketHandler {
     humanMessage = "The Host has removed you from this room.";
 } else if ("ROOM_FULL".equals(reason)) {
     humanMessage = "This room is full. Please try again when a space is available.";
+} else if ("HOST_NOT_PRESENT".equals(reason)) {
+    humanMessage = "The Host has not joined this room yet. Ask the Host to open the room, then try again.";
 } else {
     humanMessage = "Join refused: " + reason;
 }

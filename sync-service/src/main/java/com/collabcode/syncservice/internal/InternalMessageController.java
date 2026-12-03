@@ -554,12 +554,73 @@ public class InternalMessageController {
                     "Missing or invalid internal token.", null);
         }
 
-        int deleted = runRecordStore != null ? runRecordStore.deleteByRoom(roomId) : 0;
+        int deleted = runRecordStore != null ? runRecordStore.purgeRoom(roomId) : 0;
         log.info("Internal run-record delete: room={} deleted={}", roomId, deleted);
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("room_id", roomId);
         resp.put("deleted", deleted);
+        return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * Internal workspace modules lookup for execution-service failure attribution (FR28, US-51, US-48).
+     *
+     * <pre>
+     * GET /internal/rooms/{roomId}/modules
+     * X-Internal-Token: &lt;INTERNAL_API_TOKEN&gt;
+     * </pre>
+     */
+    @GetMapping(value = "/rooms/{roomId}/modules",
+                produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, Object>> getModules(
+            @PathVariable String roomId,
+            @RequestHeader(value = "X-Internal-Token", required = false) String token) {
+
+        if (internalApiToken == null || internalApiToken.isBlank() || !internalApiToken.equals(token)) {
+            log.warn("Internal endpoint: unauthorized modules lookup for room={}", roomId);
+            return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    "Missing or invalid internal token.", null);
+        }
+
+        Room room = roomStore.get(roomId);
+        if (room == null) {
+            return error(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND",
+                    "Room not found: " + roomId, null);
+        }
+
+        List<Map<String, Object>> moduleList = new ArrayList<>();
+        if (moduleService != null && room.getMode() == RoomMode.OPEN) {
+            List<ModuleRecord> records = moduleService.listApproved(roomId);
+            for (ModuleRecord rec : records) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("module_id", rec.moduleId());
+                m.put("name", rec.name());
+                m.put("version", rec.version());
+
+                Member owner = room.getMembers().get(rec.ownerMemberId());
+                Map<String, String> ownerMap = new LinkedHashMap<>();
+                ownerMap.put("member_id", rec.ownerMemberId());
+                ownerMap.put("display_name", owner != null ? owner.getDisplayName() : rec.ownerMemberId());
+                m.put("owner", ownerMap);
+
+                if (rec.savedByMemberId() != null || rec.savedByDisplayName() != null) {
+                    Map<String, String> lastSavedBy = new LinkedHashMap<>();
+                    lastSavedBy.put("member_id", rec.savedByMemberId());
+                    lastSavedBy.put("display_name",
+                            rec.savedByDisplayName() != null ? rec.savedByDisplayName() : rec.savedByMemberId());
+                    m.put("last_saved_by", lastSavedBy);
+                } else {
+                    m.put("last_saved_by", null);
+                }
+                m.put("saved_at", rec.savedAt() != null ? rec.savedAt().toString() : null);
+                moduleList.add(m);
+            }
+        }
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("room_id", roomId);
+        resp.put("modules", moduleList);
         return ResponseEntity.ok(resp);
     }
 
@@ -573,10 +634,15 @@ public class InternalMessageController {
             return null;
         }
 
-        // Runner display name: read ONLY runner.display_name; never persist session_id
+        // Runner display name and public member_id only; never persist session_id
         String runnerDisplayName = "";
+        String runnerMemberId = null;
         JsonNode runnerNode = node.get("runner");
         if (runnerNode != null) {
+            if (runnerNode.isObject() && runnerNode.hasNonNull("member_id")
+                    && runnerNode.get("member_id").isTextual()) {
+                runnerMemberId = runnerNode.get("member_id").asText();
+            }
             if (runnerNode.isObject() && runnerNode.hasNonNull("display_name")
                     && runnerNode.get("display_name").isTextual()) {
                 runnerDisplayName = runnerNode.get("display_name").asText();
@@ -668,6 +734,7 @@ public class InternalMessageController {
 
         return new RunRecord(
                 roomId,
+                runnerMemberId,
                 runnerDisplayName,
                 ranAt,
                 language,

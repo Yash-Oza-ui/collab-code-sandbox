@@ -1,16 +1,18 @@
 package com.collabcode.syncservice.room;
 
+import com.collabcode.syncservice.persistence.MemberRights;
+import com.collabcode.syncservice.persistence.ModuleChanges;
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.RoomPersistence;
 import com.collabcode.syncservice.run.RunRecordStore;
 import com.collabcode.syncservice.run.SavedTestCaseStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.text.Normalizer;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Join and roster logic (T-17 V2.3, V2.4; FR42).
@@ -19,6 +21,11 @@ import java.util.Locale;
  * done where the control/document sockets are split (the Bhavya part of T-20).
  * A member is identified publicly by its member_id; the private session_id
  * is never exposed.
+ *
+ * <p>Write-through (docs/decisions/persistence.md section 4.3): every mutating
+ * method checks against memory, writes the change to PostgreSQL in one
+ * transaction, and only then changes memory. If the write fails it throws
+ * {@code PersistenceUnavailableException} and memory is unchanged.
  */
 @Component
 public class RoomService {
@@ -32,8 +39,12 @@ public class RoomService {
     private HostDepartureManager hostDepartures;
     private RoomCleanupCoordinator roomCleanup;
     private SavedTestCaseStore savedTests;
+    private RoomPersistence persistence = NoOpRoomPersistence.INSTANCE;
     @Autowired(required = false)
     public void setSavedTestCaseStore(SavedTestCaseStore store) { this.savedTests = store; }
+
+    @Autowired(required = false)
+    public void setPersistence(RoomPersistence persistence) { this.persistence = persistence; }
 
     @Autowired(required = false)
     public void setRoomCleanupCoordinator(RoomCleanupCoordinator roomCleanup) {
@@ -63,6 +74,20 @@ public class RoomService {
      */
     public synchronized JoinOutcome join(String roomId, String sessionId,
                                          String displayName, String ownerToken) {
+        return join(roomId, sessionId, displayName, ownerToken, false);
+    }
+
+    /**
+     * Apply a join, optionally requiring the Host to be in a Pair room first.
+     *
+     * <p>With {@code requireHost} set, a new joiner without the owner token is refused with
+     * {@code HOST_NOT_PRESENT} in a Pair room until the Host has joined. The control socket
+     * uses this; the plain overload above never applies the rule, so server-side callers
+     * (and unit tests) that build a roster directly are not affected.
+     */
+    public synchronized JoinOutcome join(String roomId, String sessionId,
+                                         String displayName, String ownerToken,
+                                         boolean requireHost) {
         Room room = store.get(roomId);
         if (room == null || room.isClosed()) {
             return JoinOutcome.refused("ROOM_CLOSED");
@@ -80,6 +105,13 @@ public class RoomService {
         if (existing != null) {
             return JoinOutcome.joined(existing);
         }
+        // Pair mode: nobody but the Host can enter while the Host is not in the room.
+        // A returning member (same session) was accepted above, so only new joiners wait.
+        if (requireHost && room.getMode() == RoomMode.PAIR
+                && !isOwner(room, ownerToken) && !hostIsPresent(room)) {
+            return JoinOutcome.refused("HOST_NOT_PRESENT");
+        }
+
         // FR42: uniqueness is case-insensitive, across different sessions only.
         // Check before approval: a taken name must not enter an approval queue.
         if (findByName(room, displayName) != null) {
@@ -106,6 +138,7 @@ public class RoomService {
         boolean canEdit = computeCanEdit(room, role);
 
         Member member = new Member(MemberIds.generate(), sessionId, displayName, role, canEdit, canRun);
+        persistence.addMember(roomId, member);
         room.getMembers().put(member.getMemberId(), member);
         return JoinOutcome.joined(member);
     }
@@ -145,12 +178,15 @@ public class RoomService {
         if (member == null) {
             return null;
         }
-        // Change what the member may do before the role label, so a frame that arrives while
-        // this runs never sees the old access together with the new role.
-        member.setCanEdit(computeCanEdit(room, newRole));
+        boolean canEdit = computeCanEdit(room, newRole);
         // A role change starts from the role's default permissions (V2.17 rule 4), so a
         // Run restriction (US-60) is cleared here; the Host can set it again afterwards.
-        member.setCanRun(newRole != Role.OBSERVER);
+        boolean canRun = newRole != Role.OBSERVER;
+        persistence.updateMemberRights(roomId, List.of(new MemberRights(memberId, newRole, canEdit, canRun)));
+        // Change what the member may do before the role label, so a frame that arrives while
+        // this runs never sees the old access together with the new role.
+        member.setCanEdit(canEdit);
+        member.setCanRun(canRun);
         member.setRole(newRole);
         return member;
     }
@@ -172,6 +208,8 @@ public class RoomService {
         if (member == null) {
             return null;
         }
+        persistence.updateMemberRights(roomId,
+                List.of(new MemberRights(memberId, member.getRole(), member.isCanEdit(), allowed)));
         member.setCanRun(allowed);
         return member;
     }
@@ -193,6 +231,8 @@ public class RoomService {
         if (member == null) {
             return null;
         }
+        persistence.updateMemberRights(roomId,
+                List.of(new MemberRights(memberId, member.getRole(), canEdit, member.isCanRun())));
         member.setCanEdit(canEdit);
         return member;
     }
@@ -201,6 +241,7 @@ public class RoomService {
     public synchronized Room setAiEnabled(String roomId, boolean enabled) {
         Room room = store.get(roomId);
         if (room == null || room.isClosed()) return null;
+        persistence.updateRoomSettings(roomId, enabled, room.isRequiresApproval(), room.isHostOnlyRun());
         room.setAiEnabled(enabled);
         return room;
     }
@@ -215,6 +256,7 @@ public class RoomService {
         if (room == null) {
             return null;
         }
+        persistence.updateRoomSettings(roomId, room.isAiEnabled(), room.isRequiresApproval(), hostOnlyRun);
         room.setHostOnlyRun(hostOnlyRun);
         return room;
     }
@@ -227,6 +269,17 @@ public class RoomService {
      * caller uses to close its sockets), or null if the room or member is unknown.
      */
     public synchronized Member removeMember(String roomId, String memberId) {
+        return removeMember(roomId, memberId, ModuleChanges.NONE);
+    }
+
+    /**
+     * {@link #removeMember(String, String)} together with the module changes the
+     * removal causes (US-42: ownership to the Host, writer revocation, pending
+     * requests deleted). The member removal, the block and the module changes are
+     * written in ONE transaction; the caller applies the module changes to memory
+     * after this returns a member.
+     */
+    public synchronized Member removeMember(String roomId, String memberId, ModuleChanges moduleChanges) {
         Room room = store.get(roomId);
         if (room == null) {
             return null;
@@ -235,7 +288,11 @@ public class RoomService {
         if (member == null) {
             return null;
         }
-        room.block(member.getSessionId(), member.getMemberId(), member.getDisplayName(), Instant.now());
+        Instant removedAt = Instant.now();
+        persistence.removeMember(roomId, memberId, removedAt, moduleChanges);
+        // Keyed by the session-id hash, so a member loaded at start-up (whose plain
+        // session id is not known yet) is blocked as well.
+        room.blockSessionHash(member.getSessionIdHash(), member.getMemberId(), member.getDisplayName(), removedAt);
         room.getMembers().remove(memberId);
         return member;
     }
@@ -252,9 +309,10 @@ public class RoomService {
      */
     public synchronized boolean readmit(String roomId, String memberId) {
         Room room = store.get(roomId);
-        if (room == null) {
+        if (room == null || !room.isMemberBlocked(memberId)) {
             return false;
         }
+        persistence.unblockMember(roomId, memberId);
         return room.unblockByMemberId(memberId);
     }
 
@@ -280,11 +338,16 @@ public class RoomService {
             return null;
         }
         Room fresh = old.withNewId(RoomIds.generate());
-        store.put(fresh);
-        store.remove(roomId);
+        persistence.changeRoomId(roomId, fresh.getRoomId());
+        store.rekey(roomId, fresh);
         // Move the run history to the new id (US-52/US-68); the old id is retired.
         if (runRecordStore != null) {
             runRecordStore.moveRoom(roomId, fresh.getRoomId());
+        }
+        // Saved tests belong to members, who keep their member_ids (V2.3); the
+        // database keeps them with the room row, so memory moves them as well.
+        if (savedTests != null) {
+            savedTests.moveRoom(roomId, fresh.getRoomId());
         }
         return fresh;
     }
@@ -306,15 +369,25 @@ public class RoomService {
         if (target == null) {
             return null;
         }
+        // Exactly one Host at all times: demote every current Host, then promote the target.
+        List<Member> demoted = new ArrayList<>();
+        List<MemberRights> rights = new ArrayList<>();
+        for (Member m : room.getMembers().values()) {
+            if (m.getRole() == Role.HOST && m != target) {
+                demoted.add(m);
+                rights.add(new MemberRights(m.getMemberId(), Role.PARTICIPANT,
+                        computeCanEdit(room, Role.PARTICIPANT), true));
+            }
+        }
+        rights.add(new MemberRights(targetMemberId, Role.HOST, computeCanEdit(room, Role.HOST), true));
+        // New owner-token hash and every role change in one transaction (US-54).
+        persistence.transferHost(roomId, newOwnerTokenHash, rights);
         // Reissue the owner token: the previous token no longer matches (T-10).
         room.setOwnerTokenHash(newOwnerTokenHash);
-        // Exactly one Host at all times: demote every current Host, then promote the target.
-        for (Member m : room.getMembers().values()) {
-            if (m.getRole() == Role.HOST) {
-                m.setRole(Role.PARTICIPANT);
-                m.setCanEdit(computeCanEdit(room, Role.PARTICIPANT));
-                m.setCanRun(true);
-            }
+        for (Member m : demoted) {
+            m.setRole(Role.PARTICIPANT);
+            m.setCanEdit(computeCanEdit(room, Role.PARTICIPANT));
+            m.setCanRun(true);
         }
         target.setRole(Role.HOST);
         target.setCanEdit(computeCanEdit(room, Role.HOST));
@@ -324,6 +397,11 @@ public class RoomService {
     }
 
     // ----- helpers -----
+
+    /** Whether the room has a Host on its roster, that is, the Host has joined. */
+    private boolean hostIsPresent(Room room) {
+        return room.getMembers().values().stream().anyMatch(m -> m.getRole() == Role.HOST);
+    }
 
     private boolean isOwner(Room room, String ownerToken) {
         return ownerToken != null && OwnerTokens.matches(ownerToken, room.getOwnerTokenHash());
@@ -348,7 +426,7 @@ public class RoomService {
 
     private Member findBySession(Room room, String sessionId) {
         for (Member m : room.getMembers().values()) {
-            if (m.getSessionId().equals(sessionId)) {
+            if (m.matchesSession(sessionId)) {
                 return m;
             }
         }
@@ -357,21 +435,11 @@ public class RoomService {
 
     private Member findByName(Room room, String displayName) {
         for (Member m : room.getMembers().values()) {
-            if (nameKey(m.getDisplayName()).equals(nameKey(displayName))) {
+            if (DisplayNames.key(m.getDisplayName()).equals(DisplayNames.key(displayName))) {
                 return m;
             }
         }
         return null;
-    }
-
-    /**
-     * Comparison key only: keep the display spelling unchanged in the roster.
-     * Locale-independent case matching also treats full-width Unicode variants
-     * like "Ａｄａ" as the same name as "Ada".
-     */
-    private static String nameKey(String name) {
-        return Normalizer.normalize(name.strip(), Normalizer.Form.NFKC)
-                .toLowerCase(Locale.ROOT);
     }
 
     /**

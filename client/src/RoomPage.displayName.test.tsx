@@ -1422,12 +1422,19 @@ describe('US-03 live cursor and presence', () => {
       expect(container.textContent).toContain('Bob')
       expect(container.textContent).toContain('participant')
 
+      type CursorDecoration = {
+        options?: { after?: { content?: string; inlineClassName?: string }; hoverMessage?: { value?: string } }
+      }
       const decorationCalls = mockDeltaDecorations.mock.calls
-      const allDecorations = decorationCalls.flatMap((call) => call[1])
+      const allDecorations = decorationCalls.flatMap((call) => call[1]) as CursorDecoration[]
       expect(JSON.stringify(allDecorations)).toContain('Bob')
       expect(JSON.stringify(allDecorations)).toContain('participant')
+      expect(JSON.stringify(allDecorations)).toContain('remote-cursor-caret-1')
       expect(JSON.stringify(allDecorations)).toContain('remote-cursor-label-1')
       expect(JSON.stringify(allDecorations)).not.toContain('host')
+      const bobWriterDec = allDecorations.find((d) => d?.options?.after?.content === 'Bob')
+      expect(bobWriterDec?.options?.after?.inlineClassName).not.toContain('is-idle')
+      expect(bobWriterDec?.options?.hoverMessage?.value).toBe('Bob · participant')
       // Simulate the server changing Bob's role to Observer.
       await act(async () => {
         getControlSocket(relay, 'room-demo').receiveText(
@@ -1454,11 +1461,13 @@ describe('US-03 live cursor and presence', () => {
       expect(container.textContent).toContain('observer')
 
       const latestDecorations =
-        mockDeltaDecorations.mock.calls[
+        (mockDeltaDecorations.mock.calls[
           mockDeltaDecorations.mock.calls.length - 1
-        ]?.[1]
+        ]?.[1] ?? []) as CursorDecoration[]
 
       expect(JSON.stringify(latestDecorations)).toContain('observer')
+      expect(latestDecorations[0]?.options?.after?.inlineClassName).toContain('is-idle')
+      expect(latestDecorations[0]?.options?.hoverMessage?.value).toBe('Bob · observer')
     } finally {
       remoteAwareness.destroy()
       remoteDoc.destroy()

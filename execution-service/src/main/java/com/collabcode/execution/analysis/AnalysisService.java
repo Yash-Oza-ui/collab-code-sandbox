@@ -52,6 +52,7 @@ public class AnalysisService {
             ObjectMapper objectMapper,
             @Autowired(required = false) com.collabcode.execution.store.RunResultStore runResultStore) {
         this(properties, broadcastService, objectMapper, HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getTimeoutSeconds())))
                 .build(), Executors.newCachedThreadPool(), runResultStore);
     }
@@ -287,9 +288,19 @@ public class AnalysisService {
                 if (aiMap.containsKey("suggested_fix")) {
                     resultPayload.put("suggested_fix", aiMap.get("suggested_fix"));
                 }
+                for (String verificationKey : List.of(
+                        "verified",
+                        "verified_speedup_pct",
+                        "original_runtime_ms",
+                        "patch_runtime_ms",
+                        "verification_reason")) {
+                    if (aiMap.containsKey(verificationKey) && aiMap.get(verificationKey) != null) {
+                        resultPayload.put(verificationKey, aiMap.get(verificationKey));
+                    }
+                }
             }
 
-            if ("skipped".equalsIgnoreCase(aiStatus) || errorCode != null) {
+            if (errorCode != null && !errorCode.isBlank()) {
                 // Blocked AI step -> produce fallback message (FR40.5, US-78)
                 String fallbackMsg = FallbackMessageMapper.getFallbackMessage(errorCode);
                 return emitFallbackOnce(
@@ -297,10 +308,12 @@ public class AnalysisService {
                         task, errorCode, resultPayload, fallbackMsg
                 );
             } else {
-                // AI step succeeded -> deliver ok status
-                String msg = (respMap.get("message") instanceof String s)
+                // Analysis completed cleanly (either AI succeeded or deterministic/rules step resolved without error)
+                String msg = (respMap.get("message") instanceof String s && !s.isBlank())
                         ? s
-                        : (respMap.get("summary") instanceof String sum ? "Crash explained: " + sum : "Analysis completed successfully.");
+                        : (respMap.get("summary") instanceof String sum && !sum.isBlank()
+                            ? "Crash explained: " + sum
+                            : "Analysis completed successfully.");
 
                 AnalysisResultMessage message = new AnalysisResultMessage(
                         requestId,
@@ -308,7 +321,7 @@ public class AnalysisService {
                         roomId,
                         task,
                         "ok",
-                        new AnalysisResultMessage.AIStep("ok", null),
+                        new AnalysisResultMessage.AIStep(aiStatus, null),
                         resultPayload,
                         msg
                 );
@@ -341,6 +354,9 @@ public class AnalysisService {
             if (!envelopeKeys.contains(entry.getKey())) {
                 result.put(entry.getKey(), entry.getValue());
             }
+        }
+        if (respMap.get("message") instanceof String msgStr && !msgStr.isBlank()) {
+            result.putIfAbsent("analysis_message", msgStr);
         }
 
         return result;

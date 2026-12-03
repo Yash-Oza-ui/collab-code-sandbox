@@ -1392,12 +1392,14 @@ The relay decides from the **first two bytes** of a binary frame and never parse
 | `4410` | Room closed (FR31.2, FR32) | V2.5 |
 | `4411` | Room link regenerated — reconnect with the new link (US-28) | V2.18 |
 | `1009` | Binary frame larger than 1 MiB | v0 §3.6 |
+| `1011` | A new member could not be stored at `join` (database unavailable); reconnect as usual | Persistence section |
 
 ### All HTTP error codes in one place
 
 | Code | HTTP | Service | Defined in |
 |---|---|---|---|
 | `QUEUE_FULL` | 503 | execution-service | §7.1 |
+| `PERSISTENCE_UNAVAILABLE` | 503 | sync-service | Persistence section |
 | `UNSUPPORTED_LANGUAGE` | 422 | execution-service, sync-service (room creation) | §7.1, V2.1 |
 | `INVALID_REQUEST` | 422 | both | §7.1, V2.1, V2.6, V2.8 |
 | `REQUEST_TOO_LARGE` | 413 | execution-service | §7.1 |
@@ -2160,6 +2162,7 @@ Success returns `200 OK` and `{"room_id":"Zq8-Lw2Ef6Th0Yx4Rn7JbA","status":"clea
 | v2 (save module) | 24 Nov 2026 | V2.24 added (US-45): `POST /v1/rooms/{room_id}/modules/{module_id}/save` body `{ "text" }`, `saved_by` / `saved_at` / `dirty` fields on module objects and `module-updated`, and `NOT_MODULE_WRITER` in V2.12 (FR24.1, FR24.2). |
 | v2 (saved module run) | 24 Nov 2026 | Added MODULE_NOT_SAVED (422) for never-saved modules (US-47, FR25.1, FR25.2). |
 | v2 (module size limit) | 25 Nov 2026 | V2.24 rule 2 (US-63, NFR15): the size refusal `409 LIMIT_REACHED` is checked after permission, names the limit in bytes, and leaves the previous saved version, `version`, `saved_by`, `saved_at` and `dirty` unchanged with no `module-updated`. Example `v2-error-limit-reached-module-size.json`. The US-42 row above, lost in a later edit, is restored. |
+| v2 (persistence) | 3 Dec 2026 | Persistence section added (Femina Rathod, `docs/decisions/persistence.md`): new code `503 PERSISTENCE_UNAVAILABLE` and close code `1011` at `join` when sync-service cannot store a change. Room state now survives a sync-service restart. Audit `id` values become `aud_<number>` (still opaque) and a run record's `ran_at` read back after a restart is in normalised UTC form. No field added, removed or renamed. |
 
 ### Runner infrastructure error (v1 proposal addition)
 
@@ -2527,3 +2530,82 @@ All errors conform to the standard error shape (section 7):
 4. **Applying content:** Upon successful HTTP 200 response, the client replaces the editor content via standard document edits (relayed across the room via Yjs).
 5. **Errors:** Displays a brief error alert with the server's error message; the editor content remains completely untouched.
 6. **Execution:** Code is never automatically executed upon import.
+
+
+## Proposed: US-53 server-authenticated line author envelope (FR30)
+
+**Status: Proposed — Femina Rathod and Jay Limbasiya must agree before merge.**
+
+Only when relaying a canonical Open-room Yjs incremental update (binary
+prefix 0,2), sync-service sends this server-generated text frame immediately
+before the existing binary update on the SAME document socket:
+
+```json
+{"type":"doc-update-author","member_id":"server-issued-member-id","updated_at":"2026-12-03T00:00:00Z"}
+```
+
+Each text+binary pair is serialized per recipient socket. The relay takes the
+member_id from the authenticated room session, never from awareness, and does
+not parse, persist or log document code. Yjs sync-step-2/history is not
+attributed to its retransmitting peer. Clients consume the attribution for
+one binary frame only. Unverified, old, or mixed-author text is displayed
+as "Author unknown". This is UI-only metadata; no changes are written to
+shared Yjs documents. Pair rooms preserve their original binary protocol.
+
+The optional `updated_at` field is the server UTC relay time for a live update.
+Local edits use the browser clock. The hover reports the latest known insertion
+time of surviving characters; deletion-only changes are not tracked as edits.
+Unknown historical timestamps stay unknown.
+
+
+## Persistence: sync-service state survives a restart — Proposed
+
+**Traceability:** FR9.5, FR9.6, FR21.3, FR24.1, FR25.1, FR29, FR32, FR34, FR38.2, CR04 · `docs/decisions/persistence.md`
+
+sync-service stores rooms, members, the block list, modules with their latest
+saved version, run records, saved test cases and the audit log in PostgreSQL,
+and reads them back when it starts. Every request and message keeps its shape;
+only the following is new.
+
+1. **`503 PERSISTENCE_UNAVAILABLE`.** If sync-service cannot store a change (the
+   database is down), the request that would change room state is refused with
+   the common envelope of section 7, and **nothing is changed**:
+
+   ```json
+   {
+     "request_id": null,
+     "error": {
+       "code": "PERSISTENCE_UNAVAILABLE",
+       "message": "The change could not be saved, so it was not applied. Try again.",
+       "retry_after_seconds": null
+     }
+   }
+   ```
+
+   It applies to every sync-service REST call that changes room state (room
+   creation, member and module operations, save, saved tests), and to the
+   internal run-record purge `DELETE /internal/rooms/{room_id}/runs`. Reads, live
+   editing and the relay are not affected. The client shows the message; it
+   does not retry in a loop.
+2. **Close code `1011` at `join`.** If a new member cannot be stored, the control
+   socket is closed with `1011` (server error) instead of `joined`. A reconnect
+   (the same `session_id`) is not affected, because nothing new is stored. The
+   client treats `1011` as a normal, retryable disconnect.
+3. **What does not need the database to answer.** Delivering a run result
+   (`POST /internal/rooms/{room_id}/messages`) never fails because of the
+   database, because the run has already happened: the run record is kept in
+   memory if it cannot be stored. An
+   audit entry that cannot be stored is kept in memory only; the change it
+   records still stands.
+4. **After a restart.** Open rooms, members (by `member_id`), roles, permissions,
+   the block list, modules, owners, writers, saved versions, run records, saved
+   tests and the audit log are back; a member's existing `session_id` and the
+   Host's owner token keep working. Closed rooms still answer `4410`. Not kept:
+   live Yjs documents (unchanged, US-53 section), pending Pair edit requests, the
+   `dirty` flag (it reappears on the next edit), GitHub sessions. Every restored
+   room gets a Host-leaves deadline of `max(APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS,
+   APP_ROOM_RESTART_GRACE_MS)` (FR31.2).
+5. **Opaque value changes.** Audit entry `id` values become `aud_<number>` (V2.23
+   already treats them as opaque). A run record's `ran_at` read back after a
+   restart is in normalised UTC form (for example `2026-12-03T10:15:30.000Z`
+   comes back as `2026-12-03T10:15:30Z`); it is the same instant.

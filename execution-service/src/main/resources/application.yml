@@ -43,7 +43,7 @@ app:
   # AI/ML service connection (US-78, NFR9, T-18)
   ai-ml-service:
     url: ${AI_ML_SERVICE_URL:http://localhost:8000}
-    timeout-seconds: ${AI_ML_TIMEOUT_SECONDS:5}
+    timeout-seconds: ${AI_ML_TIMEOUT_SECONDS:90}
 
   # ---------------------------------------------------------------
   # Resource limits for sandboxed code execution (DR3, NFR4, US-13)
@@ -82,3 +82,5 @@ app:
       max-runs-per-request: 10
       # NFR14 / US-64 – seconds sent in Retry-After and error.retry_after_seconds on RUN_BUDGET_EXCEEDED
       budget-retry-after-seconds: 30
+      # Ephemeral workspace directory shared with the Docker daemon (must allow execution of compiled binaries)
+      workspaces-dir: ${EXECUTION_WORKSPACES_DIR:/tmp/collab-code-workspaces}

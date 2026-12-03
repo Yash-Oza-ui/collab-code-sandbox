@@ -1,5 +1,7 @@
 package com.collabcode.syncservice.internal;
 
+import com.collabcode.syncservice.module.ModuleRecord;
+import com.collabcode.syncservice.module.ModuleService;
 import com.collabcode.syncservice.room.Member;
 import com.collabcode.syncservice.room.OwnerTokens;
 import com.collabcode.syncservice.room.Role;
@@ -13,7 +15,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.collabcode.syncservice.persistence.InMemoryOnlyPersistence;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.web.socket.handler.AbstractWebSocketHandler;
 import org.springframework.web.socket.BinaryMessage;
@@ -47,6 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "INTERNAL_API_TOKEN=test-token-t20-internal"
         }
 )
+// Fixtures put rooms straight into memory with placeholder owner hashes and reused
+// room ids, so this class opts out of the database (see InMemoryOnlyPersistence).
+@Import(InMemoryOnlyPersistence.class)
 class InternalEndpointsIntegrationTest {
 
     @LocalServerPort
@@ -60,6 +67,9 @@ class InternalEndpointsIntegrationTest {
 
     @Autowired
     private RoomRegistry roomRegistry;
+
+    @Autowired
+    private ModuleService moduleService;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -779,6 +789,58 @@ class InternalEndpointsIntegrationTest {
 
         JsonNode respJson = objectMapper.readTree(resp.body());
         assertThat(respJson.get("delivered").asInt()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("GET /internal/rooms/{roomId}/modules returns actual last_saved_by when saved and null when never saved")
+    void getModules_returnsLastSavedByWhenSavedAndNullWhenNeverSaved() throws Exception {
+        String roomId = "room-internal-modules-savedby";
+        Room room = new Room(roomId, RoomMode.OPEN, null, "python", OwnerTokens.hash("token-owner"));
+        roomStore.put(room);
+        Member alice = roomService.join(roomId, SESSION_1, "Alice", "token-owner").getMember();
+        Member bob = roomService.join(roomId, SESSION_2, "Bob", null).getMember();
+
+        ModuleRecord helper = moduleService.createApprovedModule(roomId, alice, "helper.py");
+        moduleService.grantWriteAccess(roomId, helper.moduleId(), alice, "token-owner", bob.getMemberId());
+        moduleService.saveModule(roomId, helper.moduleId(), bob, "def add(a, b):\n    return a + b\n");
+
+        ModuleRecord unsaved = moduleService.createApprovedModule(roomId, alice, "unsaved.py");
+
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + "/internal/rooms/" + roomId + "/modules"))
+                .header("X-Internal-Token", TOKEN)
+                .GET()
+                .build();
+        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(resp.statusCode()).isEqualTo(200);
+
+        JsonNode json = objectMapper.readTree(resp.body());
+        JsonNode modules = json.get("modules");
+        assertThat(modules.isArray()).isTrue();
+        assertThat(modules).hasSize(2);
+
+        JsonNode helperNode = null;
+        JsonNode unsavedNode = null;
+        for (JsonNode m : modules) {
+            if (helper.moduleId().equals(m.get("module_id").asText())) {
+                helperNode = m;
+            } else if (unsaved.moduleId().equals(m.get("module_id").asText())) {
+                unsavedNode = m;
+            }
+        }
+
+        assertThat(helperNode).isNotNull();
+        assertThat(helperNode.get("owner").get("member_id").asText()).isEqualTo(alice.getMemberId());
+        assertThat(helperNode.get("owner").get("display_name").asText()).isEqualTo("Alice");
+        assertThat(helperNode.get("last_saved_by").isObject()).isTrue();
+        assertThat(helperNode.get("last_saved_by").get("member_id").asText()).isEqualTo(bob.getMemberId());
+        assertThat(helperNode.get("last_saved_by").get("display_name").asText()).isEqualTo("Bob");
+        assertThat(helperNode.get("saved_at").isTextual()).isTrue();
+
+        assertThat(unsavedNode).isNotNull();
+        assertThat(unsavedNode.get("last_saved_by").isNull()).isTrue();
+        assertThat(unsavedNode.get("saved_at").isNull()).isTrue();
     }
 
     // -----------------------------------------------------------------------

@@ -1,8 +1,8 @@
 # Sprint 5 AI/ML Service Evaluation Report (T-24)
 
 > **Consolidated Evaluation Document for Sprint 5**
-> Covers Tasks 1 & 2 (T-24a; Prince), Task 3 (T-24b; #222), and Tasks 4 & 5 (T-24c; Digvijay).
-> Tracking Issues: #222, #223
+> Covers Tasks 1 & 2 (T-24a; Prince, #221), Task 3 (T-24b; #222), and Tasks 4 & 5 (T-24c; Digvijay, #223).
+> Tracking Issues: #221, #222, #223
 
 ---
 
@@ -12,7 +12,7 @@ This document provides empirical evaluation evidence for all AI/ML subsystems im
 
 This is the shared report for the three owners. Results must be measured, not assumed. Other owners can fill their own sections without replacing this file.
 
-- **T-24a (Tasks 1 & 2)** — Complexity Analysis & Slowdown Detection *(Reserved for Prince; Pending)*
+- **T-24a (Tasks 1 & 2)** — Complexity Analysis, Verified Fixes, Slowdown Detection & Changed-Line Highlight *(Contributed by Prince, #221)*
 - **T-24b (Task 3)** — Failing Input Search & Containerized Test Batching *(Contributed by Task 3 Owner, #222)*
 - **T-24c (Tasks 4 & 5)** — Sanitizer Crash Parsing, Plain-Language Crash Explanation, AI Usage Counters, Monthly AI Cost Cap, Fallback Behavior & Multi-Room Load Evaluation *(Contributed by Digvijay, #223)*
 
@@ -22,29 +22,135 @@ This is the shared report for the three owners. Results must be measured, not as
 
 | Subsystem / Evaluation Task | Owner | Implementation Scope | Evaluation Status | Empirical Evidence & Methodology |
 |---|---|---|---|---|
-| **T-24a: Task 1** — Complexity Measurement | Prince | US-65 | **PENDING** | Pending Task 1 owner's measured section |
-| **T-24a: Task 2** — Slowdown Analysis | Prince | US-68 | **PENDING** | Pending Task 2 owner's measured section |
+| **T-24a: Task 1** — Complexity & Verified Fixes | Prince (#221) | US-65, US-66 | **COMPLETED (BUG #264 FILED)** | 18 Docker cases (`34/36` overall T-24a PASS, `2` FAIL on non-compiling fix verification tracked in #264); 8/8 mocked-AI pytest evaluation tests PASS |
+| **T-24a: Task 2** — Slowdown & Changed Lines | Prince (#221) | US-68, US-69 | **COMPLETED** | 18/18 Docker cases PASS (8x boundary sweep, `0/100` false flags on noisy series, input-hash isolation, US-69 diff lines); no-earlier-normal-run verified in pytest |
 | **T-24b: Task 3** — Failing-Input Search & Minimisation | Task 3 Owner (#222) | US-70, US-71, US-72 | **COMPLETED** | Verified via Docker CI runs #553 and #563 (11/11 passing); US-71 single container batch verified |
 | **T-24c: Task 4** — Sanitizer Crash Parsing & Explanation | Digvijay (#223) | US-73, US-74, US-76, US-22 | **COMPLETED** | 16/16 sanitizer parsing matrix PASS; 3-sentence limit & canary isolation PASS; cache hits PASS |
 | **T-24c: Task 5** — Usage Counters, Cost Cap, Fallback & Concurrency | Digvijay (#223) | US-75, US-24, US-78 | **COMPLETED** | Multi-room counters PASS; atomic cost cap reservations PASS; fallback mapping PASS; concurrency & stampede analysis documented |
 
 > [!NOTE]
-> **Consolidated Evaluation Summary Status:** In accordance with evaluation guidelines, results are measured and not assumed. Because T-24a (Tasks 1 & 2) measurements have not yet been submitted by the Task 1 & 2 owner, the overall summary table remains partially incomplete with T-24a explicitly marked as **PENDING**. Detailed empirical measurements for T-24b and T-24c are fully reported in their respective sections below.
+> **Consolidated Evaluation Summary Status:** All three evaluation sections (T-24a, T-24b, T-24c) now contain measured empirical results. Failures discovered during T-24a Docker evaluation (non-compiling fix verification) are recorded explicitly as **FAIL** with root-cause evidence rather than hidden or masked.
 
 ---
 
-## T-24a — Complexity Analysis & Slowdown Detection (Tasks 1 & 2)
+## T-24a — Complexity Analysis, Verified Fixes, Slowdown Detection & Changed Lines (Tasks 1 & 2; #221)
 
-> *Status: PENDING MERGE — To be populated by Task 1 & 2 owner (Prince) upon branch consolidation.*
-> *(Placeholder preserved for T-24a evaluation matrix, empirical observations, and commit references.)*
+**Author / Evaluator:** Prince (`docs/T-24a-evaluation-tasks-1-2`)
+**Evaluation Target:** Task 1 (`US-65`, `US-66`) & Task 2 (`US-68`, `US-69`)
+**Commit Evaluated:** `f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98` (code and fixtures evaluated by the raw artifacts; subsequent commit reconciles report and artifacts)
+**Raw Artifacts:** `tests/integration/results/t24a-evaluation.json` and `tests/integration/results/t24a-evaluation.md`
 
-### Task 1 — Complexity measurement (T-24a; Prince)
+### Method
 
-Pending Task 1 owner's measured section.
+All fixtures are made-up synthetic Python programs and seeded numeric timing series in `ai-ml-service/tests/t24a_evaluation.py`. **No seed or user source code is ever executed on the host.**
 
-### Task 2 — Slowdown analysis (T-24a; Prince)
+1. **Docker-Backed Real Runner Evaluation:** `ai-ml-service/tests/t24a_evaluation.py` sends HTTP requests to `ai-ml-service` (`POST /v1/analyses/complexity` and `POST /v1/analyses/slowdown`). For Task 1 (`USE_STUB_RUNNER=false`), `ai-ml-service` delegates every run through `HttpInternalRunClient` to `execution-service` `POST /internal/runs` (`purpose="measurement"`), which runs inside isolated Docker containers (`collab-sandbox-python:0.2.0`, 128 MB RAM, 5 s wall-time limit, 20,000 ms aggregate budget, 10-run cap, `--network none`). Where a finite `projected_timeout_input_size` is predicted and feasible within the 5 s sandbox limit, the script additionally runs a single verification check at that predicted input size via `POST /internal/runs`.
+2. **Repeatable Mocked Unit Evaluation:** `ai-ml-service/tests/test_t24a_evaluation.py` exercises all Task 1 and Task 2 claims using `StubMeasurementRunner`, `TestClient(app)`, and a mocked `LLMClient.complete` (`AsyncMock`) so **zero paid model calls** are made. In Docker runs, `consent=False` and `ai_enabled=False` (or `consent=True, ai_enabled=False`) ensure zero outbound model calls while still exercising sandbox verification and statistical analysis.
+3. **Unmodified Thresholds:** All limits come from `ai-ml-service/app/config.py` and `.env.example`: `COMPLEXITY_TIMEOUT_MS=5000.0`, `COMPLEXITY_R2_POOR_FIT_THRESHOLD=0.85`, `VERIFICATION_NOISE_MARGIN_PCT=5.0`, `SLOWDOWN_FACTOR_THRESHOLD=8.0`, `SLOWDOWN_OUTLIER_THRESHOLD=3.0`, `SLOWDOWN_MIN_SAMPLES=3`.
 
-Pending Task 2 owner's measured section.
+Reproduction commands:
+
+```bash
+# Unit evaluation (mocked runner & mocked LLM client, 8 tests)
+cd ai-ml-service
+pytest -k "evaluation and (complexity or fix or slowdown or changed)" -v
+
+# Real Docker evaluation (requires Docker stack via tests/integration/up.sh)
+bash tests/integration/test-t24a-tasks1-2-evaluation.sh
+```
+
+---
+
+### Task 1 — Growth Estimate (US-65, Real Docker Runner)
+
+| Case ID | Input (Made-Up Seed) | True Class | Expected Outcome | Observed Outcome (Estimated Class, $m$, $R^2$, Predicted Limit, Measured Limit) | Pass/Fail | Commit | Reproduce |
+|---|---|---|---|---|---|---|---|
+| `t1_growth_constant` | `PROG_CONSTANT` (`base_n=100`, `repeats=2`, 13M ops) | $O(1)$ | `O(1)`, `proj="limit not reached"` | `O(1)`, `m=-0.01`, `R²=0.257`, `proj="limit not reached"` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_constant --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_growth_linear` | `PROG_LINEAR` (`base_n=100`, `repeats=2`, `n*55k` ops) | $O(n)$ | `O(n)`, `R²>=0.85`, int limit | `O(n)`, `m=0.94`, `R²=1.0`, `proj=793`, **measured@793 = `5002.329 ms`** | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_linear --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_growth_nlogn` | `PROG_NLOGN` (`base_n=4`, `repeats=2`, `n*log2(n)*450k` ops) | $O(n \log n)$ | `O(n log n)`, `R²>=0.85`, int limit | `O(n log n)`, `m=1.39`, `R²=1.0`, `proj=22`, **measured@22 = `4981.047 ms`** | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_growth_nlogn_base100` | `PROG_NLOGN_BASE100` (`base_n=100`, `n*log2(n)*5k` ops) | $O(n \log n)$ | Local slope $\approx 1.19 < 1.3$ classifies as `O(n)` at `[100,200,400]` | `O(n)`, `m=1.14`, `R²=1.0`, `proj=884`, **measured@884 = `5002.751 ms`** (timeout) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_nlogn_base100 --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_growth_quadratic` | `PROG_QUADRATIC` (`base_n=100`, `repeats=2`, `0.26*(n/100)^2` s) | $O(n^2)$ | `O(n^2)`, `R²>=0.85`, int limit | `O(n^2)`, `m=1.86`, `R²=0.999`, `proj=443`, **measured@443 = `5003.234 ms`** (timeout) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_quadratic --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_growth_cubic` | `PROG_CUBIC` (`base_n=50`, `repeats=2`, `0.065*(n/50)^3` s) | $O(n^3)$ | `O(n^3)`, `R²>=0.85`, int limit | `O(n^3)`, `m=2.58`, `R²=0.995`, `proj=220`, **measured@220 = `5003.388 ms`** (timeout) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_growth_cubic --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+
+### Task 1 — Edge Cases (US-65, Real Docker Runner)
+
+| Case ID | Input (Made-Up Seed) | Expected Outcome | Observed Outcome | Pass/Fail | Commit | Reproduce |
+|---|---|---|---|---|---|---|
+| `t1_edge_timeout_4n` | `PROG_TIMEOUT_4N` (sleeps 6s at `n=400`) | `est="no estimate"`, `timeout_at_size=400`, no 2-point fit | HTTP 200, `est="no estimate"`, `growth_rate=None`, `timeout_at_size=400` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_timeout_4n --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_edge_budget_max_runs` | `4` inputs `["100","200","400","800"]` $\times$ `3` repeats (`12` runs > `10` cap) | HTTP 429 `RUN_BUDGET_EXCEEDED` (`max_runs_per_request`), no estimate | HTTP 429, `code=RUN_BUDGET_EXCEEDED`, `reason=max_runs_per_request` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_max_runs --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_edge_budget_aggregate_time` | `PROG_BUDGET_AGG_TIME` (`2.5s` $\times$ `9` runs > `20s` aggregate budget) | HTTP 429 `RUN_BUDGET_EXCEEDED` (`aggregate_time_budget`), no estimate | HTTP 429, `code=RUN_BUDGET_EXCEEDED`, `reason=aggregate_time_budget` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_budget_aggregate_time --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_edge_noisy_poor_fit` | `PROG_NOISY` (`0.25s`, `0.02s`, `0.35s`) | `R² < 0.85`, `is_poor_fit=True`, weak-estimate warning | HTTP 200, `R²=0.019`, `is_poor_fit=True`, `est=O(log n)` (low confidence) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_noisy_poor_fit --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_edge_flat_limit_not_reached` | `PROG_FLAT_SLEEP` (`0.20s` flat) | `growth_rate <= 0.05`, `proj_timeout="limit not reached"` | HTTP 200, `m=-0.0`, `R²=0.062`, `proj_timeout="limit not reached"` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_edge_flat_limit_not_reached --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+
+### Task 1 — Verified Fix (US-66, Real Docker Runner & Mocked AI Step)
+
+| Case ID | Input (Made-Up Seed) | Expected Outcome | Observed Outcome | Pass/Fail | Commit | Reproduce |
+|---|---|---|---|---|---|---|
+| `t1_fix_verified_faster` | `PROG_FIX_ORIG_SLOW_PRINT` vs `PROG_FIX_FAST_PRINT` (`consent=False`) | `verified=True`, speedup > `5.0%`, both runtimes reported | `verified=True`, `orig=116.643 ms`, `patch=34.385 ms`, `speedup=70.5%`, `error_code=CONSENT_MISSING` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_verified_faster --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_not_verified_slower` | `PROG_FIX_ORIG_SLOW_PRINT` vs `PROG_FIX_SLOWER_PRINT` (`160ms` sleep) | `verified=False`, `speedup=None`, slower reason | `verified=False`, `orig=116.558 ms`, `patch=217.351 ms`, `speedup=None`, `"86.5% slowdown"` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_slower --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_not_verified_noise_margin` | `PROG_FIX_NOISE_ORIG` (`1.50s`) vs `PROG_FIX_NOISE_MARGIN` (`1.49s`, `repeats=2`) | `verified=False`, `speedup=None`, within `5.0%` noise margin (or jitter-slower) | `verified=False`, `orig=1572.686 ms`, `patch=1547.398 ms`, `speedup=None`, `"1.6% is within the 5.0% noise margin"` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_noise_margin --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_not_verified_compile_err_stdout` | `PROG_FIX_ORIG_SLOW_PRINT` vs `PROG_FIX_COMPILE_ERROR` (`def broken(:`) | `verified=False` with compile/execution failure reason | `verified=False`, `orig=116.478 ms`, `patch=34.725 ms`, reason=`"Output mismatch on input '100'"` (did NOT report compile error) | **FAIL** *(Bug #264)* | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_stdout --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_not_verified_compile_err_silent` | `PROG_FIX_ORIG_SLOW_SILENT` (no stdout) vs `PROG_FIX_COMPILE_ERROR` (`def broken(:`) | `verified=False` (non-compiling fix must never verify) | **`verified=True`**, `orig=116.776 ms`, `patch=34.405 ms`, **`speedup=70.5%`** (`SyntaxError` exited fast with empty stdout) | **FAIL** *(Bug #264)* | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_compile_err_silent --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_not_verified_output_mismatch` | `PROG_FIX_ORIG_SLOW_PRINT` vs `PROG_FIX_WRONG_OUTPUT` (`wrong:{n}`) | `verified=False`, `speedup=None`, `"Output mismatch on input ..."` | `verified=False`, `orig=117.053 ms`, `patch=34.232 ms`, `speedup=None`, `"Output mismatch on input '100'"` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_not_verified_output_mismatch --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t1_fix_ai_disabled_no_ai_call` | `PROG_FIX_ORIG_SLOW_PRINT` vs `PROG_FIX_FAST_PRINT` (`consent=True, ai_enabled=False`) | `error_code=AI_DISABLED`, `suggested_fix=None`, `verified=True` | `verified=True`, `orig=116.768 ms`, `patch=34.365 ms`, `speedup=70.6%`, `error_code=AI_DISABLED` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t1_fix_ai_disabled_no_ai_call --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `test_evaluation_fix_verification_outcomes_mocked_ai` | Pytest mocked `LLMClient.complete` + `StubMeasurementRunner` | Mocked AI fix verified (`90.0%`); slower/margin/compile/mismatch unverified (`0` paid calls) | All 5 outcomes asserted with `mock_complete.await_count == 1` (consent on) and `0` calls (consent off) | **PASS** *(Unit/Mocked)* | `f9a5e0ea9c` | `cd ai-ml-service && pytest -k test_evaluation_fix_verification_outcomes_mocked_ai` |
+
+---
+
+### Task 2 — Slowdown Detection (US-68, Live `POST /v1/analyses/slowdown`)
+
+Baseline for factor sweep: `[98.0, 99.0, 100.0, 101.0, 102.0]` ms (`median = 100.0 ms`, `MAD = 1.0 ms`, `outlier_threshold = 3.0` $\rightarrow$ outlier cutoff `103.0 ms`, `factor_threshold = 8.0` $\rightarrow$ factor cutoff `800.0 ms`).
+
+| Case ID | Input (Seeded Timing / Hash) | Expected Outcome | Observed Outcome | Pass/Fail | Commit | Reproduce |
+|---|---|---|---|---|---|---|
+| `t2_slowdown_factor_1_0x` | `100.0 ms` (`1.00x`) | `is_slowdown=False` | `is_slowdown=False`, `factor=1.0x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_1_0x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_2_0x` | `200.0 ms` (`2.00x`) | `is_slowdown=False` | `is_slowdown=False`, `factor=2.0x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_2_0x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_5_0x` | `500.0 ms` (`5.00x`) | `is_slowdown=False` | `is_slowdown=False`, `factor=5.0x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_5_0x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_7_9x` | `790.0 ms` (`7.90x`) | `is_slowdown=False` | `is_slowdown=False`, `factor=7.9x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_9x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_7_99x` | `799.0 ms` (`7.99x`) | `is_slowdown=False` | `is_slowdown=False`, `factor=7.99x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_7_99x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_8_0x` | `800.0 ms` (`8.00x`) | `is_slowdown=True` | `is_slowdown=True`, `factor=8.0x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_0x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_8_01x` | `801.0 ms` (`8.01x`) | `is_slowdown=True` | `is_slowdown=True`, `factor=8.01x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_01x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_8_1x` | `810.0 ms` (`8.10x`) | `is_slowdown=True` | `is_slowdown=True`, `factor=8.1x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_8_1x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_factor_12_0x` | `1200.0 ms` (`12.00x`) | `is_slowdown=True` | `is_slowdown=True`, `factor=12.0x` (`median=100.0`, `mad=1.0`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_factor_12_0x --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_different_input_hash` | Baseline on `HASH_PRIMARY`; `1500.0 ms` on `HASH_SECONDARY` | Not compared (`is_slowdown=False`, `sample_count=1`) | `is_slowdown=False`, `sample_count=1` (`Baseline establishing (1 of 3 minimum samples collected).`) | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_different_input_hash --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_mad_zero` | `[100, 100, 100]` (`MAD=0`); probes `105 ms` & `800 ms` | `105 ms -> False`, `800 ms -> True` | `105 ms -> False (1.05x)`, `800 ms -> True (8.0x)` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_mad_zero --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_slowdown_long_noisy_series` | `100` seeded runs (`seed=2026`, $\mu=100\text{ ms}, \sigma=12\text{ ms}$ + 4 spikes `<4x`) | `false_flags=0` (`factor_threshold=8.0`, `outlier_threshold=3.0`) | **`false_flags=0/100`**, `max_factor=3.72x`, `final_median=99.3 ms`, `final_mad=8.5 ms` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_slowdown_long_noisy_series --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+
+### Task 2 — Changed Lines Highlight (US-69, Live `POST /v1/analyses/slowdown` & Unit Verification)
+
+| Case ID | Input (Seeded Change) | Expected Outcome | Observed Outcome | Pass/Fail | Commit | Reproduce |
+|---|---|---|---|---|---|---|
+| `t2_changed_single_modified` | Modify line 2 (`b = 99`) on `9x` slow run | `is_slowdown=True`, `changed_lines=[2]`, `removed=0` | `is_slowdown=True`, `changed_lines=[2]`, `removed=0`, `avail=True` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_modified --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_changed_single_added` | Insert line 3 (`extra = 5`) on `9x` slow run | `is_slowdown=True`, `changed_lines=[3]`, `removed=0` | `is_slowdown=True`, `changed_lines=[3]`, `removed=0`, `avail=True` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_single_added --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_changed_multi_add_mod` | Modify line 2 + add lines 4, 5 on `9x` slow run | `is_slowdown=True`, `changed_lines=[2, 4, 5]`, `removed=0` | `is_slowdown=True`, `changed_lines=[2, 4, 5]`, `removed=0`, `avail=True` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_multi_add_mod --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_changed_removed_replaced` | Remove line 2 + replace line 3 (`-> line 2`) on `9x` slow run | `is_slowdown=True`, `changed_lines=[2]`, `removed=1` | `is_slowdown=True`, `changed_lines=[2]`, `removed=1`, `avail=True` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_removed_replaced --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_changed_unflagged_normal` | Modify line 2 on normal `1.2x` run | `is_slowdown=False`, `changed_lines=[]`, `avail=False` | `is_slowdown=False`, `changed_lines=[]`, `removed=0`, `avail=False` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_unflagged_normal --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `t2_changed_no_poisoning` | Flagged run 1 edits line 2; flagged run 2 edits only line 1 | Run 1 `-> [2]`; Run 2 compares vs last normal `-> [1]` | Run 1 `-> [2]`; Run 2 `-> [1]` | **PASS** | `f9a5e0ea9c` | `python3 ai-ml-service/tests/t24a_evaluation.py --case t2_changed_no_poisoning --sha f9a5e0ea9c2d059584de85cfac1b0ff1f081ff98 --base-url <AI_ML_SERVICE_URL> --out <RESULT_JSON>` |
+| `test_evaluation_changed_lines_no_earlier_normal_run_and_privacy` | Baseline measurements recorded with `line_hashes=None` + `diff_line_hashes(None, code)` + canary string | `changed_lines=[]`, `comparison_available=False`, `"No earlier normal run to compare."`, canary absent from logs | `changed_lines=[]`, `comparison_available=False`, `"No earlier normal run to compare."`, `0` canary leaks | **PASS** *(Unit)* | `f9a5e0ea9c` | `cd ai-ml-service && pytest -k test_evaluation_changed_lines_no_earlier_normal_run_and_privacy` |
+
+---
+
+### Unmet Claims, Bugs Discovered & Boundary Observations (T-24a)
+
+1. **BUG (US-66 / `execution-service` + `ai-ml-service` contract) — Non-compiling or crashing fixes are not reported as `EXECUTION_FAILED` through `POST /internal/runs` (`purpose="measurement"`):**
+   - **Affected Rows:** `t1_fix_not_verified_compile_err_stdout` (**FAIL**: rejected only via `OUTPUT_MISMATCH` instead of compile failure) and `t1_fix_not_verified_compile_err_silent` (**FAIL — Critical**: non-compiling `SyntaxError` fix was falsely marked **`verified: true` with `70.5%` speedup**).
+   - **Root Cause:** `InternalRunController.runMeasurement()` (`execution-service/src/main/java/com/collabcode/execution/controller/InternalRunController.java`, lines 189–211) puts only `input`, `runtimes_ms`, and `output` (`stdout`) into `completed_runs` (matching `docs/schemas/internal-run-response.json` `additionalProperties: false`) and drops `exit_code`, `failure_kind`, `stderr`, and `failed`. Consequently `HttpInternalRunClient.run_measurement()` (`ai-ml-service/app/internal_runner.py`, lines 436–486) never sets `failed=True`. When original code produces empty stdout (`""`), the `SyntaxError` fix also produces empty stdout (`""`) and exits in ~34 ms, passing `verify_suggested_fix` output equivalence and beating the runtime margin.
+   - **Action / Tracking:** Filed as **[#264](https://github.com/Yash-Oza-ui/collab-code-sandbox/issues/264)** (extending `internal-run-response.json` `completed_runs` and `InternalRunController.runMeasurement` + `HttpInternalRunClient` to propagate `exit_code` / `failure_kind` / `failed` and fail verification closed on non-zero exit or compile error).
+
+2. **Boundary Note (US-65) — $O(n \log n)$ at default `[100, 200, 400]` & `README.md` vs `complexity.py` threshold wording:**
+   - For $T(N) = a \cdot N \log_2 N$, the local log-log exponent over `[100, 200, 400]` is mathematically $\frac{\ln(400 \log_2 400 / (100 \log_2 100))}{\ln 4} \approx 1.19$, which falls inside `O(n)` (`m < 1.3` in `ai-ml-service/app/complexity.py` and `m < 1.25` in `ai-ml-service/README.md`). Tested with `base_input_size=100` (`t1_growth_nlogn_base100`), Docker measured `m=1.14` (`O(n)`), whereas `base_input_size=4` (`[4, 8, 16]`, local exponent $1.50$) measured `m=1.39` (`O(n log n)`).
+   - Note also a minor threshold mismatch between `complexity.py` (`1.3` / `1.8`) and `ai-ml-service/README.md` (`1.25` / `1.75`).
+
+3. **Boundary Note (US-65) — $O(1)$ flat-line $R^2$ sensitivity & `0.05 < m < 0.20`:**
+   - Because Python container startup (~17–34 ms) + small OS scheduling jitter yields near-zero total variance ($SS_{\text{tot}} \approx 0$) on a constant-time curve, $R^2 = 1 - SS_{\text{res}}/SS_{\text{tot}}$ fluctuates (`0.062`–`0.257` in this run, and up to `0.749`–`0.829` across earlier runs) even on a true $O(1)$ program (`t1_growth_constant`, `t1_edge_flat_limit_not_reached`). Additionally, any $O(1)$ run whose jitter yields $0.05 < m < 0.20$ is classified `O(1)` yet bypasses the `m <= 0.05` `"limit not reached"` guard in `complexity.py`.
+
+4. **Boundary Note (US-65) — `runner.py` 50 ms polling quantization & $O(n^2)$ / $O(n^3)$ budget window:**
+   - `execution-service/runtime-images/python/runner.py` invokes `subprocess.Popen.wait(timeout=...)`, whose CPython stdlib polling loop caps at a `50 ms` interval once elapsed > 16 ms. Combined with the 5,000 ms per-run limit (`NFR4.1`) and 20,000 ms aggregate 9-run budget (`US-64`), an $O(n^3)$ Python CPU loop over `[n, 2n, 4n]` ($64\times$ growth) can spend at most ~60 ms at `n` and therefore straddles `m ≈ 2.44–2.56` across VM CPU speeds (`m=2.44` observed in CI run #46819400674 for pure CPU loops at `repeats=3`). Similarly, a CPU-bound $O(n^2)$ loop scaled to stay safely above `m=1.8` across faster CI runners can exceed the 20 s aggregate budget on slower local CPUs at `repeats=3`. Using `repeats=2` with CPU-independent delays (`0.26 * (n/100)^2` s for `PROG_QUADRATIC` and `0.065 * (n/50)^3` s for `PROG_CUBIC`) keeps 6 runs comfortably inside the 20 s budget and yields `m=1.86` (`O(n^2)`) and `m=2.58` (`O(n^3)`).
+
+5. **Scope Note (US-69) — Reachability of `"No earlier normal run to compare."` over HTTP:**
+   - `SlowdownAnalysisRequest.current_run.code` is a required `str`, so every baseline-establishing HTTP run (`min_samples >= 1`) stores `line_hashes` (`[]` when empty). `"No earlier normal run to compare."` therefore occurs only when historical numeric baseline entries exist with `line_hashes=None` (verified via `test_evaluation_changed_lines_no_earlier_normal_run_and_privacy`) or via `diff_line_hashes(None, code)`.
+
+6. **Language Scope:** All Docker-backed Task 1 & Task 2 fixtures in this evaluation used Python (`collab-sandbox-python:0.2.0`, the runtime image built by `tests/integration/up.sh`). Compiled languages (`c`, `cpp`, `java`) and `javascript` require building their corresponding runtime images in Docker before claiming per-language Docker coverage.
 
 ---
 

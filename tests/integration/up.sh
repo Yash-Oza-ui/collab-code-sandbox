@@ -48,7 +48,9 @@ for attempt in $(seq 1 "$attempts"); do
   fi
   if [ "$attempt" -lt "$attempts" ]; then
     echo "docker compose up failed (attempt $attempt/$attempts); cleaning up and retrying..."
-    docker compose down -v --remove-orphans || true
+    # No -v: deploy-vm.yml runs this script on the VM, and -v would delete the
+    # PostgreSQL volume, that is every stored room (docs/decisions/persistence.md).
+    docker compose down --remove-orphans || true
     sleep 5
   fi
 done

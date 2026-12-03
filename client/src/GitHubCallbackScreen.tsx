@@ -69,7 +69,7 @@ export default function GitHubCallbackScreen({
               {error}
             </p>
             <a href={returnPath} data-testid="github-callback-return-link">
-              Return to room
+              {returnPath === '/' ? 'Return to home' : 'Return to room'}
             </a>
           </>
         ) : (

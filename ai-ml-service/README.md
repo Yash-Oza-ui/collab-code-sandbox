@@ -77,7 +77,7 @@ The AI/ML microservice for **Collab Code Sandbox** (IT-314, Group 32). This serv
 |---|---|---|---|
 | `PORT` | Service listening port | `8000` | No |
 | `LLM_API_KEY` | API key for the external LLM provider | `None` | No (service starts without key) |
-| `LLM_MODEL` | Target LLM model name | `gemini-1.5-flash` | No |
+| `LLM_MODEL` | Target LLM model name (`gemini-1.5-flash` was retired in Sept 2025) | `gemini-3.6-flash` | No |
 | `ROOM_HOURLY_LIMIT` | Max outbound AI calls per room per rolling hour (NFR5.3) | `20` | No |
 
 > **Security & Privacy Note (NFR8.2, NFR10):**

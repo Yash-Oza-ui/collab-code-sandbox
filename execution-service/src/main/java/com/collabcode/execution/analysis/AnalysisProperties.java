@@ -17,7 +17,7 @@ public class AnalysisProperties {
     private String url = "http://localhost:8000";
 
     /** Maximum wall-clock seconds to wait for ai-ml-service before falling back. */
-    private int timeoutSeconds = 5;
+    private int timeoutSeconds = 90;
 
     public String getUrl() {
         return url;
@@ -32,6 +32,6 @@ public class AnalysisProperties {
     }
 
     public void setTimeoutSeconds(int timeoutSeconds) {
-        this.timeoutSeconds = (timeoutSeconds > 0) ? timeoutSeconds : 5;
+        this.timeoutSeconds = (timeoutSeconds > 0) ? timeoutSeconds : 90;
     }
 }

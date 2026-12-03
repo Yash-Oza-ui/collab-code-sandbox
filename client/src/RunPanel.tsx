@@ -7,6 +7,7 @@ export interface RunPanelProps {
   onRunStart?: () => void;
   onRunComplete?: (result: RunResult) => void;
   onLanguageChange?: (language: SupportedLanguage) => void;
+  onStdinChange?: (stdin: string) => void;
   disabled?: boolean;
   disabledReason?: string;
   initialLanguage?: SupportedLanguage;
@@ -33,6 +34,7 @@ export function RunPanel({
   onRunStart,
   onRunComplete,
   onLanguageChange,
+  onStdinChange,
   disabled = false,
   disabledReason,
   initialLanguage = 'python',
@@ -51,6 +53,10 @@ export function RunPanel({
   const [lastResult, setLastResult] = useState<RunResult | null>(null);
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setLanguage(initialLanguage);
+  }, [initialLanguage]);
 
   useEffect(() => {
     return () => {
@@ -187,7 +193,11 @@ export function RunPanel({
                 className="field mono"
                 style={{ height: 120, padding: 12, resize: 'vertical' }}
                 value={stdin}
-                onChange={(e) => setStdin(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setStdin(next);
+                  onStdinChange?.(next);
+                }}
                 placeholder="Type standard input passed to your program..."
               />
             </>
