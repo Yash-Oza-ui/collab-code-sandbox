@@ -1,25 +1,25 @@
 # Object Design: CollabCode (collaborative code sandbox)
 
-IT314 Software Engineering, Group 32. Companion of `docs/design/system-design.md`; covers all implemented sprints together.
+IT314 Software Engineering, Group 32. This document is the companion to `docs/design/system-design.md`. It covers all the implemented sprints together.
 
 | Item | Value |
 |---|---|
 | Project | CollabCode, repository `Yash-Oza-ui/collab-code-sandbox` |
 | Prepared by | Femina Rathod, Group 32 |
-| Code described | `main` at commit `7c0cddb` (3 December 2026) |
+| Code described | `main` at commit `096682f` (3 December 2026) |
 | Requirement sources | `docs/IT314_Group32_Requirements_v2_Final.md`, `docs/IT314_Group32_Backlog_v2_Final.md` |
 
-Every class, attribute and method in the diagrams exists in the code at that commit. Diagrams show the members that matter for the design, not every getter. A method reference is written as `Class.method` (`File.java:line`), with the line of the method declaration. Java packages are below `com.collabcode.syncservice` (sync-service) and `com.collabcode.execution` (execution-service).
+Every class, attribute and method in the diagrams exists in the code at that commit. The diagrams show the members that matter for the design, not every getter. We write a method reference as `Class.method` (`File.java:line`), where the line is the line of the method declaration. The Java packages are below `com.collabcode.syncservice` (sync-service) and `com.collabcode.execution` (execution-service).
 
 ## 1. Object design goals
 
 | Goal | How it shows in the classes |
 |---|---|
-| One owner for each kind of state | `RoomService` owns rooms and members, `ModuleService` owns modules, `AuditLogService` owns the audit log, `RunRecordStore` owns run records. Controllers and socket handlers never change state themselves. |
-| Rules checked in exactly one place | Run permission: `Room.runDeniedReason` (`Room.java:157`). Edit permission: `ModuleService.canEdit` (`ModuleService.java:597`) and `Member.isCanEdit`. Host check: `HostGuard.requireHost` (`HostGuard.java:54`). Join rules: `RoomService.join` (`RoomService.java:88`). |
-| Replaceable infrastructure | Every outside dependency is behind an interface: `RoomPersistence`, `CodeRunner`, `PermissionLookupService`, `SavedVersionReader`, `WorkspaceModuleLookup` (Java) and `MeasurementRunner` (Python). Tests and the `stub-*` Spring profiles swap the implementation. |
-| Thread safety without a database round trip on the hot path | `synchronized` service methods, `ConcurrentHashMap` state, `volatile` fields on `Room`, `Member` and `ModuleRecord`. |
-| No secret or user text in logs (NFR8.2, NFR10) | Owner tokens and session ids are stored only as hashes (`OwnerTokens`, `SessionIds`); `PersistenceUnavailableException` carries no cause. |
+| One owner for each kind of state | `RoomService` owns rooms and members, `ModuleService` owns modules, `AuditLogService` owns the audit log and `RunRecordStore` owns run records. Controllers and socket handlers never change state themselves. |
+| Each rule is checked in exactly one place | Run permission: `Room.runDeniedReason` (`Room.java:157`). Edit permission: `ModuleService.canEdit` (`ModuleService.java:597`) and `Member.isCanEdit`. Host check: `HostGuard.requireHost` (`HostGuard.java:54`). Join rules: `RoomService.join` (`RoomService.java:88`). |
+| Infrastructure that can be replaced | Every outside dependency sits behind an interface: `RoomPersistence`, `CodeRunner`, `PermissionLookupService`, `SavedVersionReader`, `WorkspaceModuleLookup` (Java) and `MeasurementRunner` (Python). Tests and the `stub-*` Spring profiles swap the implementation. |
+| Thread safety without a database round trip on the hot path | `synchronized` service methods, `ConcurrentHashMap` state, and `volatile` fields on `Room`, `Member` and `ModuleRecord`. |
+| No secrets or user text in logs (NFR8.2, NFR10) | Owner tokens and session ids are stored only as hashes (`OwnerTokens`, `SessionIds`). `PersistenceUnavailableException` carries no cause. |
 
 ## 2. Reuse
 
@@ -28,35 +28,35 @@ Every class, attribute and method in the diagrams exists in the code at that com
 | Component | Version (from build files) | Used for |
 |---|---|---|
 | Spring Boot (web, websocket, actuator, data-jpa, validation) | 3.2.5 (sync-service), 3.3.4 (execution-service) | REST controllers, WebSocket handlers, health, JPA |
-| Flyway + PostgreSQL JDBC | Spring Boot BOM | Schema `sync` migrations (`V1__initial_schema.sql`) |
+| Flyway + PostgreSQL JDBC | Spring Boot BOM | Migrations of schema `sync` (`V1__initial_schema.sql`) |
 | PostgreSQL | 16.4 (`postgres:16.4-alpine`) | Persistent store of sync-service |
 | Docker CLI | in the execution-service image (`apk add docker-cli`) | Starting sandbox containers through `ProcessBuilder` |
 | React, Vite, TypeScript | `react ^19.2.8`, `vite ^8.3.0` | Browser client |
-| Yjs, y-protocols, y-monaco, Monaco editor | `yjs ^13.6.33`, `y-protocols ^1.0.7`, `y-monaco ^0.1.6`, `monaco-editor ^0.57.0` | CRDT documents, sync and awareness wire format, editor binding |
-| FastAPI, uvicorn, httpx, pydantic | 0.115.0, 0.30.6, 0.27.2, 2.9.2 | ai-ml-service HTTP API and outgoing calls |
+| Yjs, y-protocols, y-monaco, Monaco editor | `yjs ^13.6.33`, `y-protocols ^1.0.7`, `y-monaco ^0.1.6`, `monaco-editor ^0.57.0` | CRDT documents, wire format for sync and awareness, editor binding |
+| FastAPI, uvicorn, httpx, pydantic | 0.115.0, 0.30.6, 0.27.2, 2.9.2 | HTTP API of ai-ml-service and its outgoing calls |
 
-`client/package.json` also lists `y-websocket ^3.1.0`, but the running client uses its own two-socket implementation of the same wire protocol in `client/src/awarenessWs.ts`; `WebsocketProvider` is imported only by `roomConnection.ts`, which only a test uses.
+`client/package.json` also lists `y-websocket ^3.1.0`, but the running client does not use it. Instead, it has its own two-socket implementation of the same wire protocol in `client/src/awarenessWs.ts`. `WebsocketProvider` is imported only by `roomConnection.ts`, and only a test uses that file.
 
 ### 2.2 Design patterns used
 
-| Pattern | Where (classes) | Why it is used |
+| Pattern | Where (classes) | Why we use it |
 |---|---|---|
-| **Publish/subscribe (Observer)** | `RoomRegistry` keeps the sockets of each room; `ControlHandler.broadcastRoster` (`ControlHandler.java:418`), `ControlHandler.broadcastModuleUpdated` (`ControlHandler.java:439`), `InternalMessageController.broadcast` (`InternalMessageController.java:292`) and `DocumentHandler.handleBinaryMessage` (`DocumentHandler.java:321`) publish to them | A change made by one person reaches everyone in the room (FR2, FR3, FR4.5) |
-| **Port and adapter + Null Object** | Port `RoomPersistence`; adapter `JpaRoomPersistence`; null object `NoOpRoomPersistence.INSTANCE` | Domain services do not depend on JPA; unit tests build services with `new` and no database |
-| **Repository** | 8 Spring Data `JpaRepository` interfaces in `persistence.repository`; `RoomStore`, `RunRecordStore` as in-memory repositories | Collection-like access to stored objects |
-| **Strategy (chosen by Spring profile)** | `CodeRunner` → `DockerRunner` / `FakeCodeRunner`; `PermissionLookupService` → `HttpPermissionLookupService` / `StubPermissionLookupService`; `SavedVersionReader` → `HttpSavedVersionReader` / `StubSavedVersionReader`; `WorkspaceModuleLookup` → `HttpWorkspaceModuleLookup` / `StubWorkspaceModuleLookup`; Python `MeasurementRunner` → `HttpInternalRunClient` / `StubMeasurementRunner` | Run the same controller logic with a real or a test implementation |
-| **Template Method** | `ControlHandler` and `DocumentHandler` override the hooks of Spring's `AbstractWebSocketHandler`; `DockerRunner.execute` (`DockerRunner.java:222`) is a fixed algorithm with protected hooks (`createContainerName`, `buildIsolatedContainerProcess`, `stopContainer`) that the tests override | Fixed control flow, variable steps |
-| **Facade / coordinator** | `RunController.run` (`RunController.java:111`) orchestrates validation, permission, snapshot, queue, runner, store, broadcast and analysis; `RoomCleanupCoordinator.endRoom` (`RoomCleanupCoordinator.java:51`); `chain.answer` in `app/chain.py` | One entry point for a multi-step use case |
-| **Chain of Responsibility** | `answer` in `ai-ml-service/app/chain.py` (`chain.py:415`): cache → rules → local model hook → paid model; stops at the first stage that answers | Cheapest method first (FR40.3) |
+| **Publish/subscribe (Observer)** | `RoomRegistry` keeps the sockets of each room. `ControlHandler.broadcastRoster` (`ControlHandler.java:418`), `ControlHandler.broadcastModuleUpdated` (`ControlHandler.java:439`), `InternalMessageController.broadcast` (`InternalMessageController.java:292`) and `DocumentHandler.handleBinaryMessage` (`DocumentHandler.java:321`) publish to them. | A change made by one person reaches everyone in the room (FR2, FR3, FR4.5) |
+| **Port and adapter + Null Object** | Port `RoomPersistence`, adapter `JpaRoomPersistence`, null object `NoOpRoomPersistence.INSTANCE` | Domain services do not depend on JPA. Unit tests build services with `new` and no database. |
+| **Repository** | 8 Spring Data `JpaRepository` interfaces in `persistence.repository`, plus `RoomStore` and `RunRecordStore` as in-memory repositories | Access to stored objects as if they were a collection |
+| **Strategy (chosen by Spring profile)** | `CodeRunner` → `DockerRunner` / `FakeCodeRunner`; `PermissionLookupService` → `HttpPermissionLookupService` / `StubPermissionLookupService`; `SavedVersionReader` → `HttpSavedVersionReader` / `StubSavedVersionReader`; `WorkspaceModuleLookup` → `HttpWorkspaceModuleLookup` / `StubWorkspaceModuleLookup`; Python `MeasurementRunner` → `HttpInternalRunClient` / `StubMeasurementRunner` | The same controller logic runs with a real or a test implementation |
+| **Template Method** | `ControlHandler` and `DocumentHandler` override the hooks of Spring's `AbstractWebSocketHandler`. `DockerRunner.execute` (`DockerRunner.java:222`) is a fixed algorithm with protected hooks (`createContainerName`, `buildIsolatedContainerProcess`, `stopContainer`) that the tests override. | The control flow is fixed, the steps can change |
+| **Facade / coordinator** | `RunController.run` (`RunController.java:111`) coordinates validation, permission, snapshot, queue, runner, store, broadcast and analysis. Also `RoomCleanupCoordinator.endRoom` (`RoomCleanupCoordinator.java:51`) and `chain.answer` in `app/chain.py`. | One entry point for a use case with many steps |
+| **Chain of Responsibility** | `answer` in `ai-ml-service/app/chain.py` (`chain.py:415`): cache → rules → local model hook → paid model. It stops at the first stage that answers. | Try the cheapest method first (FR40.3) |
 | **Guard / bulkhead** | `RunQueueGate` (a `Semaphore`), `RunBudget`, `UsageTracker.reserve_call`, `RoomRateLimiter.check_and_reserve`, `GitHubImportRateLimiter` | Protect shared resources (FR16, NFR14, NFR7.2, NFR5.3) |
-| **Factory / static factory** | `RunBudgetFactory.create`; `JoinOutcome.joined` / `refused`; `RoomMessages` message builders; `OwnerTokens.generate`, `RoomIds.generate`, `MemberIds.generate`; `ModuleChanges.upsert` | Objects created consistently in one place |
-| **Immutable value object** | `ModuleState` (with `with*` methods), `RunSpec`, `BatchRunSpec`, `ExecutionResult`, `MemberRights`, `RestoredState` | Safe to share between threads and to write to the database before applying to memory |
-| **Polymorphic DTO** | `RunSource` with `@JsonSubTypes` `InlineSource` (`kind: inline`) and `SavedSource` (`kind: saved`); `UnknownSource` as the default | One `source` field, two run shapes (Pair vs Open, `docs/api-contracts.md` V2.8) |
-| **Intercepting filter** | `RequestBodySizeLimitFilter` (a `OncePerRequestFilter`) on `POST /v1/runs` and `POST /internal/runs` | Reject bodies over 1 MiB before parsing |
-| **Exception translation (controller advice)** | `GlobalExceptionHandler`, `QueueFullExceptionHandler`, `RunBudgetExceededExceptionHandler`, `PersistenceErrorAdvice` | One error envelope and status per error code |
-| **Retry with exponential backoff** | `RoomEndedNotifier.retryPending` (`RoomEndedNotifier.java:67`); client `scheduleReconnect` in `awarenessWs.ts` | Survive short outages (US-56, FR11.1) |
+| **Factory / static factory** | `RunBudgetFactory.create`; `JoinOutcome.joined` / `refused`; `RoomMessages` message builders; `OwnerTokens.generate`, `RoomIds.generate`, `MemberIds.generate`; `ModuleChanges.upsert` | Objects are created the same way, in one place |
+| **Immutable value object** | `ModuleState` (with `with*` methods), `RunSpec`, `BatchRunSpec`, `ExecutionResult`, `MemberRights`, `RestoredState` | Safe to share between threads, and safe to write to the database before the change is applied in memory |
+| **Polymorphic DTO** | `RunSource` with `@JsonSubTypes` `InlineSource` (`kind: inline`) and `SavedSource` (`kind: saved`), with `UnknownSource` as the default | One `source` field for two run shapes (Pair vs Open, `docs/api-contracts.md` V2.8) |
+| **Intercepting filter** | `RequestBodySizeLimitFilter` (a `OncePerRequestFilter`) on `POST /v1/runs` and `POST /internal/runs` | Reject bodies over 1 MiB before they are parsed |
+| **Exception translation (controller advice)** | `GlobalExceptionHandler`, `QueueFullExceptionHandler`, `RunBudgetExceededExceptionHandler`, `PersistenceErrorAdvice` | Each error code gets one error envelope and one status |
+| **Retry with exponential backoff** | `RoomEndedNotifier.retryPending` (`RoomEndedNotifier.java:67`), and `scheduleReconnect` in the client's `awarenessWs.ts` | Get through short outages (US-56, FR11.1) |
 
-No class implements a Builder, and there is no per-language Strategy class: language-specific behaviour is a `switch` in `DockerRunner.buildCompileCommand` (`DockerRunner.java:876`), `DockerRunner.buildRunCommand` (`DockerRunner.java:927`) and `FailureParser.parseFailingModule` (`FailureParser.java:101`).
+No class implements a Builder. There is also no Strategy class for each language. Behaviour that depends on the language is a `switch` in `DockerRunner.buildCompileCommand` (`DockerRunner.java:876`), `DockerRunner.buildRunCommand` (`DockerRunner.java:927`) and `FailureParser.parseFailingModule` (`FailureParser.java:101`).
 
 ## 3. Class diagrams
 
@@ -195,12 +195,12 @@ classDiagram
     HostDepartureManager --> RoomCleanupCoordinator
 ```
 
-*Figure 1b. The two socket handlers and the room lifecycle classes (`handler`, `room` packages). Both handlers are created as beans in `WebSocketConfig`.*
+*Figure 1b. The two socket handlers and the room lifecycle classes (`handler` and `room` packages). Both handlers are created as beans in `WebSocketConfig`.*
 
 Notes:
 
-- `Room` and `Member` are plain classes kept in memory; `RoomStore.put` (`RoomStore.java:33`) writes the room to the database before adding it to the map.
-- Roles and rights are separate on purpose: `role` says who someone is, `canEdit` and `canRun` are the rights the Host can change. `RoomService.computeCanEdit` (`RoomService.java:414`) gives the default: Observer never; Open mode never (rights are per module); Pair Host always; Pair participant only with the `debug_together` preset (FR19.2).
+- `Room` and `Member` are plain classes kept in memory. `RoomStore.put` (`RoomStore.java:33`) writes the room to the database before it adds the room to the map.
+- We keep roles and rights separate on purpose. `role` says who someone is. `canEdit` and `canRun` are the rights that the Host can change. `RoomService.computeCanEdit` (`RoomService.java:414`) gives the default edit right. Observer: never. Open mode: never, because rights are per module. Pair Host: always. Pair participant: only with the `debug_together` preset (FR19.2).
 
 ### 3.2 sync-service: Open mode workspace
 
@@ -287,9 +287,9 @@ classDiagram
     class ControlHandler
 ```
 
-*Figure 2. Workspace classes (`module` package, `ModuleController`).*
+*Figure 2. Workspace classes (`module` package and `ModuleController`).*
 
-Invariants kept by `ModuleService` (stated as OCL-style constraints):
+`ModuleService` keeps these invariants (written as OCL-style constraints):
 
 ```
 context ModuleRecord inv oneOwner:      self.ownerMemberId <> null                         -- FR21.3
@@ -368,7 +368,7 @@ classDiagram
     RoomStateLoader --> RoomPersistence
 ```
 
-*Figure 3. Persistence port and adapter (`persistence` package; three more repositories, `ModuleWriterRepository`, `RunSavedVersionRepository`, `SavedTestCaseRepository`, are left out of the figure).*
+*Figure 3. Persistence port and adapter (`persistence` package). Three more repositories are left out of the figure: `ModuleWriterRepository`, `RunSavedVersionRepository` and `SavedTestCaseRepository`.*
 
 ### 3.4 execution-service
 
@@ -426,7 +426,7 @@ classDiagram
     AnalysisService --> RoomBroadcastService
 ```
 
-*Figure 4a. The run use case in execution-service: `RunController` and its collaborators.*
+*Figure 4a. The run use case in execution-service: `RunController` and the classes it works with.*
 
 ```mermaid
 classDiagram
@@ -473,7 +473,7 @@ classDiagram
     RunSource <|-- UnknownSource
 ```
 
-*Figure 4b. Interfaces and their implementations. The `Stub*` and `Fake*` classes are active only under the `stub-permissions`, `stub-snapshot` and `stub-runner` Spring profiles; `StubSavedVersionReader` and the `WorkspaceModuleLookup` pair follow the same pattern and are left out.*
+*Figure 4b. Interfaces and their implementations. The `Stub*` and `Fake*` classes are active only under the `stub-permissions`, `stub-snapshot` and `stub-runner` Spring profiles. `StubSavedVersionReader` and the `WorkspaceModuleLookup` pair follow the same pattern and are left out.*
 
 ```mermaid
 classDiagram
@@ -526,7 +526,7 @@ classDiagram
 
 ### 3.5 ai-ml-service
 
-ai-ml-service is written in Python. Most of it is functions in modules; the classes below are the ones that hold state or define an interface.
+ai-ml-service is written in Python. Most of it is functions in modules. The classes below are the ones that hold state or define an interface.
 
 ```mermaid
 classDiagram
@@ -590,11 +590,11 @@ classDiagram
     call_llm_with_consent --> UsageTracker
 ```
 
-*Figure 5. ai-ml-service classes and the two central functions. `MeasurementRunner` is defined at `internal_runner.py:286`, `HttpInternalRunClient` at `internal_runner.py:514`, `LLMClient` at `client.py:131`, `UsageTracker` at `counters.py:192`, `RoomRateLimiter` at `limiter.py:17`, `AnalysisCache` at `cache.py:710`, `SlowdownStore` at `slowdown.py:163`.*
+*Figure 5. ai-ml-service classes and the two main functions. `MeasurementRunner` is defined at `internal_runner.py:286`, `HttpInternalRunClient` at `internal_runner.py:514`, `LLMClient` at `client.py:131`, `UsageTracker` at `counters.py:192`, `RoomRateLimiter` at `limiter.py:17`, `AnalysisCache` at `cache.py:710` and `SlowdownStore` at `slowdown.py:163`.*
 
 ### 3.6 Client modules
 
-The client has no classes of its own; it is React function components and TypeScript modules in `client/src` (flat folder).
+The client has no classes of its own. It is made of React function components and TypeScript modules in `client/src`, which is a flat folder.
 
 ```mermaid
 flowchart LR
@@ -621,77 +621,86 @@ flowchart LR
 
 ## 4. Interface specification (contracts)
 
-Pre- and postconditions are written from the code. "Throws X" means the method raises it and the controller maps it to the error code shown.
+We wrote the pre- and postconditions from the code. "Throws X" means the method raises X and the controller maps it to the error code shown.
 
 ### 4.1 `RoomService.join` (`RoomService.java:88`)
 
 `synchronized JoinOutcome join(String roomId, String sessionId, String displayName, String ownerToken, boolean requireHost)`
 
-- **Pre:** `sessionId` is a UUID v4 and `displayName` is 1 to 50 characters (both checked by `ControlHandler` before the call).
-- **Post (refused):** returns `refused(reason)` and changes nothing. Reasons in the order they are checked: `ROOM_CLOSED` (unknown or closed room), `USER_BLOCKED` (FR9.6), then a returning session is accepted as it is, `HOST_NOT_PRESENT` (Pair mode, Host absent, `requireHost`), `NAME_TAKEN` (FR42, case-insensitive), `ROOM_FULL` (member count ≥ `max-members-per-room`, unless the owner token matches, NFR15), `APPROVAL_PENDING` (FR9.3).
-- **Post (joined):** a returning session gets its existing `Member`. Otherwise a new `Member` with `role = HOST` if `OwnerTokens.matches(ownerToken, ownerTokenHash)` else `PARTICIPANT`, `canRun = true`, `canEdit = computeCanEdit(room, role)`, is written through `RoomPersistence.addMember` and then added to `room.members`.
-- **Throws:** `PersistenceUnavailableException` if the database refuses; memory is unchanged and the control socket is closed with `1011`.
+- **Pre:** `sessionId` is a UUID v4 and `displayName` is 1 to 50 characters long. `ControlHandler` checks both before the call.
+- **Post (refused):** returns `refused(reason)` and changes nothing. The checks run in this order:
+  1. `ROOM_CLOSED` (unknown or closed room).
+  2. `USER_BLOCKED` (FR9.6).
+  3. A returning session is accepted as it is.
+  4. `HOST_NOT_PRESENT` (Pair mode, the Host is absent and `requireHost` is set).
+  5. `NAME_TAKEN` (FR42, case-insensitive).
+  6. `ROOM_FULL` (member count ≥ `max-members-per-room`, unless the owner token matches, NFR15).
+  7. `APPROVAL_PENDING` (FR9.3).
+- **Post (joined):** a returning session gets its existing `Member` back. Any other session gets a new `Member`. Its `role = HOST` if `OwnerTokens.matches(ownerToken, ownerTokenHash)`, else `PARTICIPANT`. It has `canRun = true` and `canEdit = computeCanEdit(room, role)`. The new member is written through `RoomPersistence.addMember` first and then added to `room.members`.
+- **Throws:** `PersistenceUnavailableException` if the database refuses. Memory stays unchanged and the control socket is closed with `1011`.
 
 ### 4.2 `DocumentHandler.isDocumentChange` (`DocumentHandler.java:473`) and the edit check
 
 `static boolean isDocumentChange(byte[] bytes)`
 
-- **Post:** `false` for an empty frame, an awareness frame (first byte 1), a query-awareness frame (3) and Yjs sync step 1 (`0,0`); `true` for every other frame. Only the first two bytes are read (CR13).
+- **Post:** returns `false` for an empty frame, an awareness frame (first byte 1), a query-awareness frame (3) and Yjs sync step 1 (`0,0`). Returns `true` for every other frame. Only the first two bytes are read (CR13).
 
 `DocumentHandler.handleBinaryMessage` (`DocumentHandler.java:321`):
 
-- **Pre:** the socket passed `afterConnectionEstablished` (joined member, known `doc_id`).
-- **Post:** a frame larger than 1 MiB closes the socket with `1009`. A document change from a sender who may not edit (Pair: `member.isCanEdit()`; Open: `ModuleService.canEdit`) is dropped and `edit-rejected` is sent to the sender's control socket. Every other frame is forwarded unchanged to the other sockets of the same room **and the same `doc_id`**; awareness frames are sanitised and also echoed back to the sender.
+- **Pre:** the socket has passed `afterConnectionEstablished`, so the member has joined and the `doc_id` is known.
+- **Post:** a frame larger than 1 MiB closes the socket with `1009`. A document change from a sender who may not edit is dropped, and `edit-rejected` is sent to the sender's control socket. The edit check is `member.isCanEdit()` in Pair mode and `ModuleService.canEdit` in Open mode. Every other frame is forwarded unchanged to the other sockets of the same room **and the same `doc_id`**. Awareness frames are sanitised and also echoed back to the sender.
 - **Invariant:** the handler never stores or parses document content.
 
 ### 4.3 `ModuleService.approve` (`ModuleService.java:169`)
 
 `synchronized ModuleRecord approve(String roomId, String moduleId, Member caller, String ownerToken, String optionalNewOwnerId)`
 
-- **Pre:** room is Open (`requireOpenRoom`), `caller.role == HOST` and `OwnerTokens.matches(ownerToken, room.ownerTokenHash)` (else `SecurityException("NOT_OWNER")` → 403); the module exists (else `MODULE_NOT_FOUND`); the new owner, if given, is a member and not an Observer.
-- **Post:** if the module was pending and the number of approved modules is already `max-modules-per-room`, throws `LIMIT_REACHED` (→ 409) and nothing changes. Otherwise the module is no longer pending and is owned by `optionalNewOwnerId` or by the requester (FR21.2); the change is written to the database before memory (`persistAndApply`).
+- **Pre:** the room is Open (`requireOpenRoom`). `caller.role == HOST` and `OwnerTokens.matches(ownerToken, room.ownerTokenHash)`, otherwise `SecurityException("NOT_OWNER")` → 403. The module exists, otherwise `MODULE_NOT_FOUND`. If a new owner is given, that person is a member and not an Observer.
+- **Post:** if the module was pending and the number of approved modules is already `max-modules-per-room`, it throws `LIMIT_REACHED` (→ 409) and nothing changes. Otherwise the module is no longer pending. Its owner is `optionalNewOwnerId` if given, or else the requester (FR21.2). The change is written to the database before memory (`persistAndApply`).
 
 ### 4.4 `ModuleService.saveModule` (`ModuleService.java:637`)
 
 `synchronized ModuleRecord saveModule(String roomId, String moduleId, Member caller, String text)`
 
-- **Pre:** Open room; module exists and is not pending (`MODULE_PENDING`); `caller` is not an Observer and `module.canEdit(caller.memberId)` (else `NOT_MODULE_WRITER`); `text != null`.
-- **Pre (NFR15):** UTF-8 length of `text` ≤ `max-module-size-bytes` when that is > 0, else `LIMIT_REACHED` and the previous saved version is kept.
-- **Post:** `version` = old version + 1, `savedText = text`, `savedByMemberId = caller.memberId`, `savedAt = now`, `dirty = false`; written to the database first (FR24.1, FR25.1).
+- **Pre:** the room is Open. The module exists and is not pending (`MODULE_PENDING`). `caller` is not an Observer and `module.canEdit(caller.memberId)` is true, otherwise `NOT_MODULE_WRITER`. `text != null`.
+- **Pre (NFR15):** the UTF-8 length of `text` is ≤ `max-module-size-bytes` when that limit is > 0. Otherwise the result is `LIMIT_REACHED` and the previous saved version is kept.
+- **Post:** `version` = old version + 1, `savedText = text`, `savedByMemberId = caller.memberId`, `savedAt = now`, `dirty = false`. The change is written to the database first (FR24.1, FR25.1).
 
 ### 4.5 `RoomPersistence` (port)
 
-- **Contract for every method:** one database transaction, which first locks the room row; on failure it throws `PersistenceUnavailableException` and has written nothing. Callers apply the change to memory only after the method returns.
-- `loadAll()` returns open rooms with all children, tombstones and pending remote clean-ups; it is called once by `RoomStateLoader.afterSingletonsInstantiated` (`RoomStateLoader.java:54`).
-- `NoOpRoomPersistence` satisfies the contract trivially (stores nothing, `loadAll` returns empty state).
+- **Contract for every method:** the method runs as one database transaction, which first locks the room row. If it fails, it throws `PersistenceUnavailableException` and has written nothing. Callers apply the change to memory only after the method returns.
+- `loadAll()` returns the open rooms with all their children, the tombstones and the pending remote clean-ups. It is called once, by `RoomStateLoader.afterSingletonsInstantiated` (`RoomStateLoader.java:54`).
+- `NoOpRoomPersistence` meets the contract in the simplest way: it stores nothing, and `loadAll` returns an empty state.
 
 ### 4.6 `CodeRunner.execute` (`CodeRunner.java:25`) / `DockerRunner.execute` (`DockerRunner.java:222`)
 
 `ExecutionResult execute(RunSpec spec)`
 
-- **Pre:** `spec.language` is one of `cpp`, `c`, `java`, `javascript`, `python` (DR1); file names are plain names with the language extension (DR4); the entry file is one of the files.
-- **Post:** exactly one new container ran the code (plus one compile container for C, C++ and Java); both are removed and the workspace directory is deleted, also on failure (FR5.1, FR5.2). The result always carries `stdout` and `stderr` (FR4.2), `exitCode`, `executionTimeMs`, `peakMemoryMb`, `timedOut`, `oomKilled` and `failureKind` (`compile_error`, `timeout`, `non_zero_exit` or null).
+- **Pre:** `spec.language` is one of `cpp`, `c`, `java`, `javascript`, `python` (DR1). File names are plain names with the language's extension (DR4). The entry file is one of the files.
+- **Post:** exactly one new container ran the code, plus one compile container for C, C++ and Java. Both are removed and the workspace directory is deleted, even when something fails (FR5.1, FR5.2). The result always carries `stdout` and `stderr` (FR4.2). It also carries `exitCode`, `executionTimeMs`, `peakMemoryMb`, `timedOut`, `oomKilled` and `failureKind` (`compile_error`, `timeout`, `non_zero_exit` or null).
 
 ### 4.7 `RunQueueGate.run` (`RunQueueGate.java:59`)
 
 `<T> T run(String requestId, Supplier<T> work)`
 
-- **Pre:** none. **Post:** if fewer than `max-queue-length` runs are in flight, `work` is executed and its value returned, and the slot is released in `finally`; otherwise `QueueFullException` is thrown and `work` is **not** called (→ 503 `QUEUE_FULL` with `Retry-After`, FR16).
+- **Pre:** none.
+- **Post:** if fewer than `max-queue-length` runs are in flight, `work` is executed and its value is returned. The slot is released in `finally`. Otherwise `QueueFullException` is thrown and `work` is **not** called (→ 503 `QUEUE_FULL` with `Retry-After`, FR16).
 - **Invariant:** `0 ≤ inFlight() ≤ maxQueueLength`.
 
 ### 4.8 `RunBudget` (`RunBudget.java:36`)
 
-- `checkBudgetBeforeNextRun` (`RunBudget.java:126`): **Post:** throws `RunBudgetExceededException(MAX_RUNS_PER_REQUEST)` when `runsCompleted ≥ maxRuns`, or `(AGGREGATE_TIME_BUDGET)` when `totalRunTimeMs ≥ aggregateTimeBudgetMs`; otherwise returns (NFR14).
-- `recordRun` (`RunBudget.java:163`): **Post:** `runsCompleted` + 1 and `totalRunTimeMs` += max(wall time, execution + compile time).
+- `checkBudgetBeforeNextRun` (`RunBudget.java:126`): **Post:** throws `RunBudgetExceededException(MAX_RUNS_PER_REQUEST)` when `runsCompleted ≥ maxRuns`. Throws it with `(AGGREGATE_TIME_BUDGET)` when `totalRunTimeMs ≥ aggregateTimeBudgetMs`. Otherwise it simply returns (NFR14).
+- `recordRun` (`RunBudget.java:163`): **Post:** `runsCompleted` goes up by 1, and `totalRunTimeMs` += max(wall time, execution + compile time).
 
 ### 4.9 `PermissionLookupService.lookup` (`PermissionLookupService.java:18`)
 
-- **Post:** returns the caller's `member_id`, `display_name`, `role`, `mode`, `language`, `can_run`, `run_denied_reason`, `ai_enabled` as sync-service sees them now; never cached (FR41.4). **Throws:** `RoomNotFoundException`, `RunNotAllowedException("not_in_room")` for an unknown session, `RoomServiceUnavailableException` when sync-service does not answer (fail closed).
+- **Post:** returns the caller's `member_id`, `display_name`, `role`, `mode`, `language`, `can_run`, `run_denied_reason` and `ai_enabled`, as sync-service sees them right now. The result is never cached (FR41.4).
+- **Throws:** `RoomNotFoundException`. `RunNotAllowedException("not_in_room")` for an unknown session. `RoomServiceUnavailableException` when sync-service does not answer (fail closed).
 
 ### 4.10 `call_llm_with_consent` (`client.py:388`, ai-ml-service)
 
 - **Pre:** `consent` is true (else `ConsentMissingError`, FR12.2) and `ai_enabled` is true (else `AIDisabledError`, FR35.3).
-- **Post:** a call is reserved against the monthly cap before it is sent (`UsageTracker.reserve_call`, `COST_CAP_REACHED` when the projected spend is over `MONTHLY_BUDGET_USD`, NFR7.2), then made through `LLMClient`, and token usage is committed.
+- **Post:** before the call is sent, it is reserved against the monthly cap with `UsageTracker.reserve_call`. This gives `COST_CAP_REACHED` when the projected spend is over `MONTHLY_BUDGET_USD` (NFR7.2). The call is then made through `LLMClient`, and the token usage is committed.
 
 ## 5. Sequence diagrams
 
@@ -851,7 +860,7 @@ sequenceDiagram
     end
 ```
 
-*Figure 10a. Code run in Open mode (saved versions). All calls from `PermissionLookup` and `SavedVersionReader` to sync-service carry `X-Internal-Token`.*
+*Figure 10a. Code run in Open mode (saved versions). Every call from `PermissionLookup` and `SavedVersionReader` to sync-service carries `X-Internal-Token`.*
 
 ```mermaid
 sequenceDiagram
@@ -878,7 +887,7 @@ sequenceDiagram
     end
 ```
 
-*Figure 10b. Analysis after the run, and sharing a result. Code for Figures 10a and 10b: `RunController.run` (`RunController.java:111`), `RunController.shareRun` (`RunController.java:261`), `HttpPermissionLookupService.lookup` (`HttpPermissionLookupService.java:73`), `HttpSavedVersionReader.readSnapshot` (`HttpSavedVersionReader.java:78`), `RunQueueGate.run` (`RunQueueGate.java:59`), `DockerRunner.execute` (`DockerRunner.java:222`), `RoomBroadcastService.broadcast` (`RoomBroadcastService.java:72`), `AnalysisService.performAnalysisWithFreshSwitchAsync` (`AnalysisService.java:122`), `InternalMessageController.broadcast` (`InternalMessageController.java:292`); client `executeRun` (`runCode.ts:459`). In Pair mode the source is `{kind:"inline"}`, there is no snapshot read and the result goes to the whole room (FR4.5).*
+*Figure 10b. Analysis after the run, and sharing a result. Code for Figures 10a and 10b: `RunController.run` (`RunController.java:111`), `RunController.shareRun` (`RunController.java:261`), `HttpPermissionLookupService.lookup` (`HttpPermissionLookupService.java:73`), `HttpSavedVersionReader.readSnapshot` (`HttpSavedVersionReader.java:78`), `RunQueueGate.run` (`RunQueueGate.java:59`), `DockerRunner.execute` (`DockerRunner.java:222`), `RoomBroadcastService.broadcast` (`RoomBroadcastService.java:72`), `AnalysisService.performAnalysisWithFreshSwitchAsync` (`AnalysisService.java:122`), `InternalMessageController.broadcast` (`InternalMessageController.java:292`); client `executeRun` (`runCode.ts:459`). In Pair mode the source is `{kind:"inline"}`, there is no snapshot read, and the result goes to the whole room (FR4.5).*
 
 ## 6. State diagram: module lifecycle
 
@@ -897,11 +906,11 @@ stateDiagram-v2
     Active --> [*] : owner deletes (deleteModule) or room ends
 ```
 
-*Figure 11. Module states. A module whose owner is removed goes to the Host in the same transaction (`ModuleService.removeMemberAndReassignModules` (`ModuleService.java:395`), FR21.5).*
+*Figure 11. Module states. When a module's owner is removed, the module goes to the Host in the same transaction (FR21.5). This happens in `ModuleService.removeMemberAndReassignModules` (`ModuleService.java:395`).*
 
 ## 7. Mapping to code: error codes
 
-Errors are signalled with exceptions in the services and mapped to one error code each at the controller boundary.
+The services signal errors with exceptions. At the controller boundary, each one is mapped to a single error code.
 
 | Code | HTTP | Raised by | Mapped in |
 |---|---|---|---|
@@ -914,7 +923,7 @@ Errors are signalled with exceptions in the services and mapped to one error cod
 | `QUEUE_FULL` | 503 | `QueueFullException` | `QueueFullExceptionHandler` |
 | `RUN_BUDGET_EXCEEDED` | 429 | `RunBudgetExceededException` | `RunBudgetExceededExceptionHandler` |
 | `ROOM_SERVICE_UNAVAILABLE` | 503 | `RoomServiceUnavailableException` | `GlobalExceptionHandler` |
-| `MODULE_NOT_RUNNABLE`, `MODULE_NOT_SAVED`, `NO_ENTRY_FILE` | 422 | snapshot read | `GlobalExceptionHandler` |
+| `MODULE_NOT_RUNNABLE`, `MODULE_NOT_SAVED`, `NO_ENTRY_FILE` | 422 | the snapshot read | `GlobalExceptionHandler` |
 | `REQUEST_TOO_LARGE` / 413 | 413 | `RequestBodySizeLimitFilter` | the filter itself |
 
 The full list, with response bodies, is in `docs/api-contracts.md` (section V2.12, "All HTTP error codes in one place").

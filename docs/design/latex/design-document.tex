@@ -1,0 +1,229 @@
+% Design Document - CollabCode (IT314 Group 32)
+% Compiles with pdfLaTeX, XeLaTeX or LuaLaTeX (Overleaf default works). Figures are in ./figures.
+\documentclass[11pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+\usepackage{lmodern}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[margin=18mm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{pdflscape}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\definecolor{headblue}{HTML}{000000}
+\definecolor{thead}{HTML}{FFFFFF}
+\titleformat{\section}{\Large\bfseries\color{headblue}}{}{0pt}{}[{\color{black}\titlerule}]
+\titleformat{\subsection}{\large\bfseries}{}{0pt}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0pt}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{8pt}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,backgroundcolor=\color{gray!8}}
+\sloppy
+\hypersetup{pdftitle={Design Document - CollabCode (IT314 Group 32)},pdfauthor={Femina Rathod}}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries\color{headblue} Design Document: CollabCode (collaborative code sandbox)\par}
+\vspace{2pt}{\color{headblue}\rule{\linewidth}{1.2pt}}
+\end{center}
+
+IT314 Software Engineering, Group 32.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.189\linewidth}|>{\raggedright\arraybackslash}p{0.755\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endhead
+Project & CollabCode, repository \texttt{Yash-\allowbreak{}Oza-\allowbreak{}ui/\allowbreak{}collab-\allowbreak{}code-\allowbreak{}sandbox} \\ \hline
+Prepared by & Femina Rathod, Group 32 \\ \hline
+Code described & \texttt{main} at commit \texttt{096682f} (3 December 2026) \\ \hline
+Related documents & System Design (\texttt{docs/\allowbreak{}design/\allowbreak{}system-\allowbreak{}design.\allowbreak{}md}), Object Design (\texttt{docs/\allowbreak{}design/\allowbreak{}object-\allowbreak{}design.\allowbreak{}md}) \\ \hline
+\end{longtable}
+}
+
+\vspace{6pt}
+{\small\tableofcontents}
+\clearpage
+
+This document collects the UML diagrams of our project in one place: class diagrams, sequence diagrams, activity diagrams and state diagrams. Many of them also appear in the System Design and Object Design documents, where they are explained in more detail. The activity diagrams and the Host-departure state diagram are new here. Every diagram was drawn from the code at the commit above, and the caption of each new diagram names the code it comes from.
+
+\section*{1. Class diagrams}
+\addcontentsline{toc}{section}{1. Class diagrams}
+
+The class diagrams show the main classes of each service. We left out getters, setters and small helper classes so the diagrams stay readable.
+
+\subsection*{1.1 Rooms and members (sync-service)}
+\addcontentsline{toc}{subsection}{1.1 Rooms and members (sync-service)}
+
+A \texttt{Room} holds its members, its mode (Pair or Open) and the Host settings. \texttt{Room\allowbreak{}Service} applies every change to a room, and \texttt{Room\allowbreak{}Store} keeps the rooms in memory.
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/dd-fig1.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 1. Room model of sync-service (\texttt{room} package).\par}
+\end{figure}
+\end{landscape}
+
+\subsection*{1.2 Open mode workspace (sync-service)}
+\addcontentsline{toc}{subsection}{1.2 Open mode workspace (sync-service)}
+
+In Open mode a room has modules. Each module has one owner and a set of writers. \texttt{Module\allowbreak{}Service} checks the rules (one owner, one entry file, the module limit, unique names) before it changes anything.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig2.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 2. Workspace classes (\texttt{module} package and \texttt{Module\allowbreak{}Controller}).\par}
+\end{figure}
+
+\subsection*{1.3 Running code (execution-service)}
+\addcontentsline{toc}{subsection}{1.3 Running code (execution-service)}
+
+\texttt{Run\allowbreak{}Controller} handles one run from start to end. It asks sync-service for permission, reads the saved versions, waits for a free slot in \texttt{Run\allowbreak{}Queue\allowbreak{}Gate} and calls the \texttt{Code\allowbreak{}Runner}, which is \texttt{Docker\allowbreak{}Runner} in production.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig3.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 3. The run use case in execution-service: \texttt{Run\allowbreak{}Controller} and the classes it uses.\par}
+\end{figure}
+
+\subsection*{1.4 AI analyses (ai-ml-service)}
+\addcontentsline{toc}{subsection}{1.4 AI analyses (ai-ml-service)}
+
+ai-ml-service is written in Python. Its main parts are the analysis routes, the LLM client, the usage counters, the rate limiter, the cache and the slowdown store.
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/dd-fig4.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 4. ai-ml-service classes and the two main functions. \texttt{Measurement\allowbreak{}Runner} is defined at \texttt{internal\_\allowbreak{}runner.\allowbreak{}py:\allowbreak{}286}, \texttt{Http\allowbreak{}Internal\allowbreak{}Run\allowbreak{}Client} at \texttt{internal\_\allowbreak{}runner.\allowbreak{}py:\allowbreak{}514}, \texttt{LLMClient} at \texttt{client.\allowbreak{}py:\allowbreak{}131}, \texttt{Usage\allowbreak{}Tracker} at \texttt{counters.\allowbreak{}py:\allowbreak{}192}, \texttt{Room\allowbreak{}Rate\allowbreak{}Limiter} at \texttt{limiter.\allowbreak{}py:\allowbreak{}17}, \texttt{Analysis\allowbreak{}Cache} at \texttt{cache.\allowbreak{}py:\allowbreak{}710} and \texttt{Slowdown\allowbreak{}Store} at \texttt{slowdown.\allowbreak{}py:\allowbreak{}163}.\par}
+\end{figure}
+\end{landscape}
+
+\section*{2. Sequence diagrams}
+\addcontentsline{toc}{section}{2. Sequence diagrams}
+
+The sequence diagrams show the order of calls for the three most important use cases: joining a room, getting a module approved and running code.
+
+\subsection*{2.1 Joining a room}
+\addcontentsline{toc}{subsection}{2.1 Joining a room}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig5.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 5. Join. Code: \texttt{Control\allowbreak{}Handler.\allowbreak{}after\allowbreak{}Connection\allowbreak{}Established} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}121}), \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}312}), \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}); client \texttt{connect\allowbreak{}Awareness\allowbreak{}Ws} (\texttt{awareness\allowbreak{}Ws.\allowbreak{}ts:\allowbreak{}492}), \texttt{send\allowbreak{}Join} (\texttt{awareness\allowbreak{}Ws.\allowbreak{}ts:\allowbreak{}741}).\par}
+\end{figure}
+
+\subsection*{2.2 Requesting a module and getting it approved (Open mode)}
+\addcontentsline{toc}{subsection}{2.2 Requesting a module and getting it approved (Open mode)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig6.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 6. Module request and approval (US-40, FR21.1, FR21.2). Code: \texttt{Module\allowbreak{}Controller.\allowbreak{}create\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}137}), \texttt{Module\allowbreak{}Controller.\allowbreak{}approve\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}209}), \texttt{Module\allowbreak{}Service.\allowbreak{}create\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}104}), \texttt{Module\allowbreak{}Service.\allowbreak{}approve} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}169}); client \texttt{request\allowbreak{}Module} (\texttt{workspace\allowbreak{}Api.\allowbreak{}ts:\allowbreak{}202}), \texttt{approve\allowbreak{}Module} (\texttt{workspace\allowbreak{}Api.\allowbreak{}ts:\allowbreak{}212}).\par}
+\end{figure}
+
+\subsection*{2.3 Running code (Open mode)}
+\addcontentsline{toc}{subsection}{2.3 Running code (Open mode)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig7.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 7. Code run in Open mode (saved versions). Every call from \texttt{Permission\allowbreak{}Lookup} and \texttt{Saved\allowbreak{}Version\allowbreak{}Reader} to sync-service carries \texttt{X-\allowbreak{}Internal-\allowbreak{}Token}.\par}
+\end{figure}
+
+\section*{3. Activity diagrams}
+\addcontentsline{toc}{section}{3. Activity diagrams}
+
+The activity diagrams show the decisions the server makes, in the same order as the code makes them.
+
+\subsection*{3.1 Joining a room}
+\addcontentsline{toc}{subsection}{3.1 Joining a room}
+
+When a browser sends \texttt{join} on the control socket, \texttt{Room\allowbreak{}Service.\allowbreak{}join} checks the request step by step. The first check that fails decides the refusal reason.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig8.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 8. Activity of a join request. Code: \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}), \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}312}).\par}
+\end{figure}
+
+\subsection*{3.2 Handling an edit frame}
+\addcontentsline{toc}{subsection}{3.2 Handling an edit frame}
+
+Every binary frame on a document socket goes through \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message}. The handler only reads the first bytes of a frame. It never parses or stores the document.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig9.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 9. Activity of the edit check. Code: \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}), \texttt{Document\allowbreak{}Handler.\allowbreak{}is\allowbreak{}Document\allowbreak{}Change} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}473}), \texttt{Module\allowbreak{}Service.\allowbreak{}can\allowbreak{}Edit} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}597}).\par}
+\end{figure}
+
+\subsection*{3.3 Saving a module (Open mode)}
+\addcontentsline{toc}{subsection}{3.3 Saving a module (Open mode)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig10.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 10. Activity of saving a module. Code: \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}637}).\par}
+\end{figure}
+
+\subsection*{3.4 Running code}
+\addcontentsline{toc}{subsection}{3.4 Running code}
+
+This diagram shows a run request from the moment it reaches execution-service until the result is sent back.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig11.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 11. Control flow of one run (the order of checks comes from \texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md}, \textquotedbl{}Order of checks on POST /v1/runs\textquotedbl{}).\par}
+\end{figure}
+
+\section*{4. State diagrams}
+\addcontentsline{toc}{section}{4. State diagrams}
+
+\subsection*{4.1 Room lifecycle}
+\addcontentsline{toc}{subsection}{4.1 Room lifecycle}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig12.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 12. Room lifecycle.\par}
+\end{figure}
+
+\subsection*{4.2 Module states (Open mode)}
+\addcontentsline{toc}{subsection}{4.2 Module states (Open mode)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig13.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 13. Module states. When a module's owner is removed, the module goes to the Host in the same transaction (FR21.5). This happens in \texttt{Module\allowbreak{}Service.\allowbreak{}remove\allowbreak{}Member\allowbreak{}And\allowbreak{}Reassign\allowbreak{}Modules} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}395}).\par}
+\end{figure}
+
+\subsection*{4.3 Host departure timer}
+\addcontentsline{toc}{subsection}{4.3 Host departure timer}
+
+When the Host's last connection closes, sync-service does not close the room at once. It starts a timer (30 s by default, \texttt{app.\allowbreak{}room.\allowbreak{}limits.\allowbreak{}host-\allowbreak{}leaves-\allowbreak{}timeout-\allowbreak{}ms}). After a restart every open room gets the longer of this timeout and the restart grace (120 s by default, \texttt{app.\allowbreak{}room.\allowbreak{}restart-\allowbreak{}grace-\allowbreak{}ms}), so a Host who is still reconnecting does not lose the room. A scheduled check runs every second.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/dd-fig14.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 14. States of the Host departure timer. Code: \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}host\allowbreak{}Disconnected} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}60}), \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}schedule\allowbreak{}After\allowbreak{}Restart} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}78}), \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}host\allowbreak{}Returned} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}84}), \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}check\allowbreak{}Expired\allowbreak{}Departures} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}95}).\par}
+\end{figure}
+
+\end{document}

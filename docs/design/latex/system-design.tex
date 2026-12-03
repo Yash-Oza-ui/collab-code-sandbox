@@ -1,0 +1,552 @@
+% System Design - CollabCode (IT314 Group 32)
+% Compiles with pdfLaTeX, XeLaTeX or LuaLaTeX (Overleaf default works). Figures are in ./figures.
+\documentclass[11pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+\usepackage{lmodern}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[margin=18mm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{pdflscape}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\definecolor{headblue}{HTML}{000000}
+\definecolor{thead}{HTML}{FFFFFF}
+\titleformat{\section}{\Large\bfseries\color{headblue}}{}{0pt}{}[{\color{black}\titlerule}]
+\titleformat{\subsection}{\large\bfseries}{}{0pt}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0pt}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{8pt}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,backgroundcolor=\color{gray!8}}
+\sloppy
+\hypersetup{pdftitle={System Design - CollabCode (IT314 Group 32)},pdfauthor={Femina Rathod}}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries\color{headblue} System Design: CollabCode (collaborative code sandbox)\par}
+\vspace{2pt}{\color{headblue}\rule{\linewidth}{1.2pt}}
+\end{center}
+
+IT314 Software Engineering, Group 32. This document covers all the sprints we implemented, taken together (Sprint 2 to Sprint 6 of \texttt{docs/\allowbreak{}IT314\_\allowbreak{}Group32\_\allowbreak{}Backlog\_\allowbreak{}v2\_\allowbreak{}Final.\allowbreak{}md}, section 9).
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.179\linewidth}|>{\raggedright\arraybackslash}p{0.765\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endhead
+Project & CollabCode, repository \texttt{Yash-\allowbreak{}Oza-\allowbreak{}ui/\allowbreak{}collab-\allowbreak{}code-\allowbreak{}sandbox} \\ \hline
+Prepared by & Femina Rathod, Group 32 \\ \hline
+Code described & \texttt{main} at commit \texttt{096682f} (3 December 2026) \\ \hline
+Live client & \texttt{https:\allowbreak{}/\allowbreak{}/\allowbreak{}collab-\allowbreak{}code-\allowbreak{}sandbox.\allowbreak{}vercel.\allowbreak{}app/} \\ \hline
+Requirement sources & \texttt{docs/\allowbreak{}IT314\_\allowbreak{}Group32\_\allowbreak{}Requirements\_\allowbreak{}v2\_\allowbreak{}Final.\allowbreak{}md} (FR, NFR, DR, CR ids), \texttt{docs/\allowbreak{}IT314\_\allowbreak{}Group32\_\allowbreak{}Backlog\_\allowbreak{}v2\_\allowbreak{}Final.\allowbreak{}md} (US and T ids) \\ \hline
+Companion document & \texttt{docs/\allowbreak{}design/\allowbreak{}object-\allowbreak{}design.\allowbreak{}md} (classes, interfaces, patterns, sequence diagrams) \\ \hline
+\end{longtable}
+}
+
+\vspace{6pt}
+{\small\tableofcontents}
+\clearpage
+
+We read every class, method and line number below from the code at that commit. File references are written as \texttt{File.\allowbreak{}java:\allowbreak{}line}. When something is not in the repository (for example the TLS set-up on the server), the text says so.
+
+\section*{1. Purpose and scope}
+\addcontentsline{toc}{section}{1. Purpose and scope}
+
+CollabCode is a code editor that runs in the browser. Several people can edit the same code live and run it in an isolated Docker container. Each room has one of two modes, which is fixed when the room is created (FR17, \texttt{docs/\allowbreak{}decisions/\allowbreak{}two-\allowbreak{}room-\allowbreak{}modes.\allowbreak{}md}):
+
+\begin{itemize}
+  \item \textbf{Pair mode}: one shared file. The Host decides who may edit it (FR18, FR19.1 to FR19.3).
+  \item \textbf{Open mode}: a workspace of modules. Each module has one owner and can have extra writers. Runs use the last saved version of each module (FR20 to FR28).
+\end{itemize}
+
+On top of this, the system offers optional AI analyses of a run (time complexity, slowdown detection, failing inputs and C/C++ crash explanation, FR36 to FR40), GitHub sign-in and public file import (FR10), an audit log (FR34) and room limits (NFR15).
+
+This document describes the architecture: the design goals, subsystems, deployment, stored data, access control, control flow and boundary conditions. The object-level design is in the companion document.
+
+\section*{2. Design goals}
+\addcontentsline{toc}{section}{2. Design goals}
+
+The design goals come from the non-functional and domain requirements. For each goal, the table says where the code meets it.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.060\linewidth}|>{\raggedright\arraybackslash}p{0.158\linewidth}|>{\raggedright\arraybackslash}p{0.142\linewidth}|>{\raggedright\arraybackslash}p{0.529\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{\#} & \textbf{Design goal} & \textbf{Requirements} & \textbf{How the design meets it} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{\#} & \textbf{Design goal} & \textbf{Requirements} & \textbf{How the design meets it} \\ \hline
+\endhead
+G1 & Low edit latency & NFR1, NFR2, CR13 & sync-service passes Yjs binary frames on without parsing the document. The permission check on each frame reads only the first two bytes (\texttt{Document\allowbreak{}Handler.\allowbreak{}is\allowbreak{}Document\allowbreak{}Change} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}473})) and a member lookup kept in memory. The relay path never touches the database (\texttt{docs/\allowbreak{}decisions/\allowbreak{}persistence.\allowbreak{}md}, D1). \\ \hline
+G2 & Conflict-free merging & FR2, FR11.2 & The client holds Yjs CRDT documents (a CRDT is a data structure that merges edits from many people without conflicts). The server only forwards updates. There is one Yjs document per Pair room (\texttt{main}) or per module (\texttt{doc\_\allowbreak{}id =\allowbreak{} module\_\allowbreak{}id}). \\ \hline
+G3 & Server-side enforcement of rights & NFR13, FR9.4, FR18, FR22.2, FR41.4 & Edit rights are checked on every document frame (\texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321})). Host actions need the owner token. Run permission is asked from sync-service on every run (\texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md} V2.11). \\ \hline
+G4 & Safe execution of untrusted code & NFR3.1 to NFR3.4, NFR4.1 to NFR4.5, FR5.1, FR5.2, DR2 & execution-service starts a new Docker container for every run. The container has no network and has limits on memory, PIDs, time and output (section 7.3). \\ \hline
+G5 & Responsiveness under load & FR16, NFR14 & execution-service has a bounded run queue (\texttt{QUEUE\_\allowbreak{}FULL}) and a per-request run budget for repeated runs. \\ \hline
+G6 & AI never blocks or leaks & NFR9, NFR5.1, FR12, FR35, NFR7.2, NFR8.2 & We return and broadcast the run result first. The AI analysis runs afterwards, asynchronously. AI steps need user consent and the Host AI switch. A monthly cap and an hourly room limit stop paid calls. \\ \hline
+G7 & Configurable limits per host & DR3, NFR15 & Every limit is a Spring property or an environment variable (\texttt{docs/\allowbreak{}host-\allowbreak{}config.\allowbreak{}md}), for example \texttt{app.\allowbreak{}room.\allowbreak{}limits.\allowbreak{}max-\allowbreak{}members-\allowbreak{}per-\allowbreak{}room}. \\ \hline
+G8 & Rooms survive a redeploy & FR9.5, FR21.3, FR25.1, FR34 & sync-service owns a write-through PostgreSQL store (each change is written to the database, then to memory). State is loaded again at start-up (section 6). \\ \hline
+G9 & Privacy and secrets & NFR10, NFR8.2, NFR16 & No secret is kept in git (gitleaks runs in CI). We store only hashes of session ids and owner tokens. Room ids have 128 random bits (\texttt{Room\allowbreak{}Ids.\allowbreak{}generate} (\texttt{Room\allowbreak{}Ids.\allowbreak{}java:\allowbreak{}22})). \\ \hline
+G10 & Maintainability & NFR11 & Four parts (the client and the three services), each built separately, with written contracts (\texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md}, \texttt{docs/\allowbreak{}ai-\allowbreak{}ml-\allowbreak{}contract.\allowbreak{}md}). Every change goes through a reviewed pull request with a green CI build. \\ \hline
+\end{longtable}
+}
+
+We made these trade-offs on purpose:
+
+\begin{itemize}
+  \item \textbf{Latency over parsing (CR13).} The relay does not parse Yjs content. Because of this, the live document of a module can grow past the saved-size limit between saves. The limit is checked when saving (\texttt{docs/\allowbreak{}us63-\allowbreak{}limit-\allowbreak{}rationale.\allowbreak{}md}).
+  \item \textbf{One sync-service instance.} The WebSocket registry and the memory cache live in one process. The database is a safety net for restarts. It is not a design for running several instances (\texttt{docs/\allowbreak{}decisions/\allowbreak{}persistence.\allowbreak{}md}, limitation 5).
+  \item \textbf{Saved-version runs in Open mode (FR25.1).} A half-typed line cannot break a run. The cost is that users have to press Save before Run.
+\end{itemize}
+
+\section*{3. Architecture overview}
+\addcontentsline{toc}{section}{3. Architecture overview}
+
+The system has three back-end services (sync-service, execution-service and ai-ml-service) and a thin browser client that talks to them directly. There is no API gateway (\texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md}, section 1). We use these architectural styles:
+
+\begin{itemize}
+  \item \textbf{Client/server} between the browser and the services (REST over HTTPS, WebSocket over WSS).
+  \item \textbf{Publish/subscribe relay} inside sync-service. A room is a topic, and each connected socket is a subscriber (\texttt{Room\allowbreak{}Registry}).
+  \item \textbf{Service-oriented decomposition.} Each service owns its own data and is reached only through its API.
+  \item \textbf{Sandbox.} User code runs in short-lived Docker containers. execution-service starts them through the host Docker socket.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/sd-fig1.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 1. Component view of the deployed system.\par}
+\end{figure}
+
+\section*{4. Subsystem decomposition}
+\addcontentsline{toc}{section}{4. Subsystem decomposition}
+
+\subsection*{4.1 Subsystems and their responsibilities}
+\addcontentsline{toc}{subsection}{4.1 Subsystems and their responsibilities}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.116\linewidth}|>{\raggedright\arraybackslash}p{0.138\linewidth}|>{\raggedright\arraybackslash}p{0.456\linewidth}|>{\raggedright\arraybackslash}p{0.179\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Subsystem} & \textbf{Folder / package} & \textbf{Responsibility} & \textbf{Main requirements} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Subsystem} & \textbf{Folder / package} & \textbf{Responsibility} & \textbf{Main requirements} \\ \hline
+\endhead
+Web client & \texttt{client/\allowbreak{}src} & Create and join rooms, Monaco editor bound to Yjs, presence, Host controls, module workspace, run panel and output, insights, GitHub import, zip export & FR1, FR3, FR11, FR14, FR24.2, FR33, NFR12 \\ \hline
+Room management & \texttt{sync-\allowbreak{}service} \texttt{room} & Room, member and role model, join rules, Host transfer, removal and block list, Host-departure timer, room end & FR1, FR9, FR17, FR31, FR32, FR42, NFR15 \\ \hline
+Real-time relay & \texttt{sync-\allowbreak{}service} \texttt{handler}, \texttt{config.\allowbreak{}Web\allowbreak{}Socket\allowbreak{}Config} & Control socket (JSON messages) and document socket (Yjs frames), with the edit-permission check & FR2, FR3, FR18, FR22.2, NFR1, NFR13 \\ \hline
+Workspace & \texttt{sync-\allowbreak{}service} \texttt{module} & Modules, ownership, writers, save, runnable flag, entry file, snapshot for runs & FR20 to FR25, FR28, DR4 \\ \hline
+Room REST API & \texttt{sync-\allowbreak{}service} \texttt{controller} & Host and member operations over HTTP (\texttt{/\allowbreak{}v1/\allowbreak{}.\allowbreak{}.\allowbreak{}.}) & FR9, FR19, FR21.1 to FR21.5, FR22.1, FR34, FR35.1, FR41 \\ \hline
+Internal API & \texttt{sync-\allowbreak{}service} \texttt{internal} & Permission lookup, saved-version snapshot, result delivery and run history, for execution-service & FR4.5, FR26, FR27, FR29, FR41.4 \\ \hline
+Audit & \texttt{sync-\allowbreak{}service} \texttt{audit} & Audit log of role and permission changes & FR34 \\ \hline
+Run records & \texttt{sync-\allowbreak{}service} \texttt{run} & Run history, retention sweep, saved test cases & FR15, FR29, FR38.2 \\ \hline
+Persistence & \texttt{sync-\allowbreak{}service} \texttt{persistence} & Write-through PostgreSQL store, restore at start-up & FR9.5, FR32, FR34 (durability of the above) \\ \hline
+GitHub platform & \texttt{sync-\allowbreak{}service} \texttt{platform.\allowbreak{}github} & OAuth sign-in and public file import, outside the sandbox & FR10.1, FR10.2, CR05 \\ \hline
+Execution & \texttt{execution-\allowbreak{}service} & Run API, request validation, permission lookup, snapshot read, queue, budget, Docker runner, result broadcast, share, analysis trigger & FR4, FR5, FR6, FR16, FR26 to FR28, NFR3, NFR4, NFR14 \\ \hline
+AI/ML & \texttt{ai-\allowbreak{}ml-\allowbreak{}service/\allowbreak{}app} & Analyses (Task 1 to Task 4), cache, rate limit, counters, cost cap, LLM client & FR36 to FR40, NFR5, NFR7, NFR8 \\ \hline
+Data store & PostgreSQL 16 (\texttt{postgres} service) & Rooms, members, modules, writers, run records, saved tests, audit entries & see section 6 \\ \hline
+\end{longtable}
+}
+
+We decided in \texttt{docs/\allowbreak{}decisions/\allowbreak{}platform-\allowbreak{}home.\allowbreak{}md} (T-05) to place the platform features (room state, block list, GitHub import, retention) in sync-service, and AI consent and the cost cap in ai-ml-service.
+
+\subsection*{4.2 Layers inside sync-service}
+\addcontentsline{toc}{subsection}{4.2 Layers inside sync-service}
+
+sync-service is the largest subsystem. Its packages form layers, and each layer calls only the layers below it.
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/sd-fig2.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 2. Layers of sync-service.\par}
+\end{figure}
+\end{landscape}
+
+\texttt{handler.\allowbreak{}Relay\allowbreak{}Handler} (the single-socket relay from Sprint 1) is still in the source tree. It is not registered in \texttt{Web\allowbreak{}Socket\allowbreak{}Config.\allowbreak{}register\allowbreak{}Web\allowbreak{}Socket\allowbreak{}Handlers} (\texttt{Web\allowbreak{}Socket\allowbreak{}Config.\allowbreak{}java:\allowbreak{}113}), so it is not used at run time.
+
+\subsection*{4.3 Service interfaces}
+\addcontentsline{toc}{subsection}{4.3 Service interfaces}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.106\linewidth}|>{\raggedright\arraybackslash}p{0.179\linewidth}|>{\raggedright\arraybackslash}p{0.179\linewidth}|>{\raggedright\arraybackslash}p{0.232\linewidth}|>{\raggedright\arraybackslash}p{0.165\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Interface} & \textbf{Provider} & \textbf{Consumer} & \textbf{Protocol and path} & \textbf{Authentication} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Interface} & \textbf{Provider} & \textbf{Consumer} & \textbf{Protocol and path} & \textbf{Authentication} \\ \hline
+\endhead
+Room REST API & sync-service & client & HTTPS \texttt{POST /\allowbreak{}v1/\allowbreak{}rooms}, \texttt{/\allowbreak{}v1/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\allowbreak{}Id\}/\allowbreak{}.\allowbreak{}.\allowbreak{}.} (modules, members, edit requests, run policy, AI switch, audit log, saved tests, import) & \texttt{X-\allowbreak{}Session-\allowbreak{}Id} header. Host actions also need \texttt{X-\allowbreak{}Owner-\allowbreak{}Token} \\ \hline
+Control socket & sync-service & client & WSS \texttt{/\allowbreak{}ws/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\_\allowbreak{}id\}?session\_\allowbreak{}id=\allowbreak{}.\allowbreak{}.\allowbreak{}.}, JSON text frames (\texttt{join}, \texttt{joined}, \texttt{join-\allowbreak{}refused}, \texttt{roster}, \texttt{module-\allowbreak{}updated}, \texttt{edit-\allowbreak{}rejected}, \texttt{run-\allowbreak{}result}, \texttt{analysis-\allowbreak{}result}, \texttt{audit-\allowbreak{}entry}, ...) & Session id in the query. The Origin must equal \texttt{CLIENT\_\allowbreak{}ORIGIN} \\ \hline
+Document socket & sync-service & client & WSS \texttt{/\allowbreak{}ws/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\_\allowbreak{}id\}/\allowbreak{}docs/\allowbreak{}\{\allowbreak{}doc\_\allowbreak{}id\}?session\_\allowbreak{}id=\allowbreak{}.\allowbreak{}.\allowbreak{}.}, Yjs binary frames (max 1 MiB) & The client must have joined on the control socket first (otherwise close \texttt{4406}) \\ \hline
+GitHub auth & sync-service & client & \texttt{/\allowbreak{}v1/\allowbreak{}auth/\allowbreak{}github/\allowbreak{}login}, \texttt{/\allowbreak{}callback}, \texttt{/\allowbreak{}session}, \texttt{/\allowbreak{}logout} & HttpOnly \texttt{SESSION} cookie \\ \hline
+Run API & execution-service & client & HTTPS \texttt{POST /\allowbreak{}v1/\allowbreak{}runs}, \texttt{POST /\allowbreak{}v1/\allowbreak{}runs/\allowbreak{}\{\allowbreak{}request\allowbreak{}Id\}/\allowbreak{}share}, \texttt{POST /\allowbreak{}v1/\allowbreak{}analyses} & Session id in the body, checked through the permission lookup \\ \hline
+Internal room API & sync-service & execution-service & \texttt{GET /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}sessions/\allowbreak{}\{\allowbreak{}sid\}}, \texttt{POST /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}snapshot}, \texttt{POST /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}messages}, \texttt{GET}/\texttt{DELETE /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}runs}, \texttt{GET /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}modules} & \texttt{X-\allowbreak{}Internal-\allowbreak{}Token} = \texttt{INTERNAL\_\allowbreak{}API\_\allowbreak{}TOKEN} \\ \hline
+Room-ended notice & execution-service & sync-service & \texttt{POST /\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\allowbreak{}Id\}/\allowbreak{}ended} (\texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}notify\allowbreak{}Once} (\texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}java:\allowbreak{}95})) & \texttt{X-\allowbreak{}Internal-\allowbreak{}Token} \\ \hline
+AI/ML API & ai-ml-service & execution-service & HTTP \texttt{POST /\allowbreak{}v1/\allowbreak{}analyses/\allowbreak{}\{\allowbreak{}complexity,\allowbreak{}slowdown,\allowbreak{}failing-\allowbreak{}input,\allowbreak{}crash-\allowbreak{}explanation\}}, \texttt{DELETE /\allowbreak{}v1/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\_\allowbreak{}id\}/\allowbreak{}state}; base \texttt{AI\_\allowbreak{}ML\_\allowbreak{}SERVICE\_\allowbreak{}URL} & None checked on these paths (see section 7.3, item K5) \\ \hline
+Internal runs & execution-service & ai-ml-service & HTTP \texttt{POST /\allowbreak{}internal/\allowbreak{}runs} with \texttt{purpose} = \texttt{measurement}, \texttt{test\_\allowbreak{}batch} or \texttt{sanitizer}; base \texttt{EXECUTION\_\allowbreak{}SERVICE\_\allowbreak{}URL} & \texttt{X-\allowbreak{}Internal-\allowbreak{}Token}, compared in constant time (\texttt{Internal\allowbreak{}Run\allowbreak{}Controller.\allowbreak{}is\allowbreak{}Valid\allowbreak{}Token} (\texttt{Internal\allowbreak{}Run\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}454})) \\ \hline
+\end{longtable}
+}
+
+The full request and response shapes are in \texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md} (T-06, T-17) and \texttt{docs/\allowbreak{}ai-\allowbreak{}ml-\allowbreak{}contract.\allowbreak{}md} (T-07, T-18).
+
+\subsection*{4.4 execution-service and ai-ml-service}
+\addcontentsline{toc}{subsection}{4.4 execution-service and ai-ml-service}
+
+\textbf{execution-service} (Spring Boot 3.3.4, Java 21, package \texttt{com.\allowbreak{}collabcode.\allowbreak{}execution}) is split into packages by responsibility:
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.125\linewidth}|>{\raggedright\arraybackslash}p{0.381\linewidth}|>{\raggedright\arraybackslash}p{0.410\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Package} & \textbf{Classes} & \textbf{Responsibility} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Package} & \textbf{Classes} & \textbf{Responsibility} \\ \hline
+\endhead
+\texttt{controller} & \texttt{Run\allowbreak{}Controller}, \texttt{Analysis\allowbreak{}Controller}, \texttt{Internal\allowbreak{}Run\allowbreak{}Controller}, \texttt{Room\allowbreak{}Ended\allowbreak{}Controller}, \texttt{Global\allowbreak{}Exception\allowbreak{}Handler}, \texttt{Queue\allowbreak{}Full\allowbreak{}Exception\allowbreak{}Handler}, \texttt{Run\allowbreak{}Budget\allowbreak{}Exceeded\allowbreak{}Exception\allowbreak{}Handler} & Public run API (\texttt{/\allowbreak{}v1/\allowbreak{}runs}, \texttt{/\allowbreak{}v1/\allowbreak{}runs/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}share}, \texttt{/\allowbreak{}v1/\allowbreak{}analyses}), internal runs for ai-ml-service (\texttt{/\allowbreak{}internal/\allowbreak{}runs}), clean-up when a room ends, error mapping \\ \hline
+\texttt{permission}, \texttt{snapshot}, \texttt{lookup} & \texttt{Permission\allowbreak{}Lookup\allowbreak{}Service}, \texttt{Saved\allowbreak{}Version\allowbreak{}Reader}, \texttt{Workspace\allowbreak{}Module\allowbreak{}Lookup} and their \texttt{Http*} / \texttt{Stub*} implementations & Ask sync-service who the caller is, read saved versions and read module owners. Answers are never cached \\ \hline
+\texttt{queue}, \texttt{budget} & \texttt{Run\allowbreak{}Queue\allowbreak{}Gate}, \texttt{Queue\allowbreak{}Health\allowbreak{}Indicator}, \texttt{Run\allowbreak{}Budget}, \texttt{Run\allowbreak{}Budget\allowbreak{}Factory} & At most \texttt{max-\allowbreak{}queue-\allowbreak{}length} runs at once (FR16). A per-request run count and time budget for repeated runs (NFR14) \\ \hline
+\texttt{runner} & \texttt{Code\allowbreak{}Runner}, \texttt{Batch\allowbreak{}Runner}, \texttt{Docker\allowbreak{}Runner}, \texttt{Fake\allowbreak{}Code\allowbreak{}Runner}, \texttt{Execution\allowbreak{}Result} & Compile and run code in Docker containers. Run a batch of tests in one container (FR38.4) \\ \hline
+\texttt{failure} & \texttt{Failure\allowbreak{}Attributor}, \texttt{Failure\allowbreak{}Parser} & Name the failing module, its owner and its last saver (FR28) \\ \hline
+\texttt{broadcast}, \texttt{store} & \texttt{Room\allowbreak{}Broadcast\allowbreak{}Service}, \texttt{Run\allowbreak{}Result\allowbreak{}Store}, \texttt{Stored\allowbreak{}Run} & Deliver results through sync-service. Keep results for Share (FR27) \\ \hline
+\texttt{analysis} & \texttt{Analysis\allowbreak{}Service}, \texttt{Fallback\allowbreak{}Message\allowbreak{}Mapper}, \texttt{Analysis\allowbreak{}Result\allowbreak{}Message} & Call ai-ml-service asynchronously after the run (NFR9). Turn failures into fallback messages (FR40.5) \\ \hline
+\texttt{config}, \texttt{model}, \texttt{exception}, \texttt{util} & \texttt{Execution\allowbreak{}Limits\allowbreak{}Properties}, \texttt{Execution\allowbreak{}Language\allowbreak{}Properties}, \texttt{Request\allowbreak{}Body\allowbreak{}Size\allowbreak{}Limit\allowbreak{}Filter}, \texttt{Cors\allowbreak{}Config}, \texttt{Run\allowbreak{}Request}, \texttt{Run\allowbreak{}Spec}, \texttt{Run\allowbreak{}Source} and subclasses, \texttt{Input\allowbreak{}Hasher}, ... & Limits (DR3), 1 MiB body limit, CORS, request and result types \\ \hline
+\end{longtable}
+}
+
+\textbf{ai-ml-service} (Python, FastAPI 0.115, entry point \texttt{app/\allowbreak{}main.\allowbreak{}py}) holds the AI/ML tasks described in \texttt{docs/\allowbreak{}ai-\allowbreak{}ml-\allowbreak{}service.\allowbreak{}md}:
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.249\linewidth}|>{\raggedright\arraybackslash}p{0.525\linewidth}|>{\raggedright\arraybackslash}p{0.142\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Module} & \textbf{Responsibility} & \textbf{Requirements} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Module} & \textbf{Responsibility} & \textbf{Requirements} \\ \hline
+\endhead
+\texttt{app/\allowbreak{}routers/\allowbreak{}analyses.\allowbreak{}py}, \texttt{app/\allowbreak{}failing\_\allowbreak{}input.\allowbreak{}py}, \texttt{app/\allowbreak{}routers/\allowbreak{}explain.\allowbreak{}py} & HTTP routes \texttt{/\allowbreak{}v1/\allowbreak{}analyses/\allowbreak{}complexity}, \texttt{/\allowbreak{}slowdown}, \texttt{/\allowbreak{}failing-\allowbreak{}input}, \texttt{/\allowbreak{}crash-\allowbreak{}explanation}, plus usage and room-state clean-up & FR36 to FR39 \\ \hline
+\texttt{app/\allowbreak{}complexity.\allowbreak{}py}, \texttt{app/\allowbreak{}verification.\allowbreak{}py}, \texttt{app/\allowbreak{}rules/\allowbreak{}patterns.\allowbreak{}py} & Fit the growth rate on input sizes n, 2n and 4n. Verify a suggested fix. Apply slow-pattern rules before AI & FR36.1 to FR36.4 \\ \hline
+\texttt{app/\allowbreak{}slowdown.\allowbreak{}py}, \texttt{app/\allowbreak{}diff.\allowbreak{}py} & Median and MAD (median absolute deviation) baseline per input hash. Hashes of changed lines & FR37.1 to FR37.4 \\ \hline
+\texttt{app/\allowbreak{}failing\_\allowbreak{}input.\allowbreak{}py}, \texttt{app/\allowbreak{}minimizer.\allowbreak{}py} & Edge-case inputs, test batches through execution-service, input minimisation & FR38.1 to FR38.5 \\ \hline
+\texttt{app/\allowbreak{}sanitizer.\allowbreak{}py}, \texttt{app/\allowbreak{}section.\allowbreak{}py}, \texttt{app/\allowbreak{}llm/\allowbreak{}explainer.\allowbreak{}py} & Parse sanitizer reports. Send only the relevant section of code & FR39.2, FR39.3, FR40.2 \\ \hline
+\texttt{app/\allowbreak{}chain.\allowbreak{}py} & Cheapest method first: cache, rules, local model hook, paid model & FR40.3 \\ \hline
+\texttt{app/\allowbreak{}cache.\allowbreak{}py}, \texttt{app/\allowbreak{}limiter.\allowbreak{}py}, \texttt{app/\allowbreak{}counters.\allowbreak{}py}, \texttt{app/\allowbreak{}llm/\allowbreak{}client.\allowbreak{}py} & Cache keyed by a hash of the normalised code. Hourly room limit. Usage counters and monthly cost cap. The single LLM gate \texttt{call\_\allowbreak{}llm\_\allowbreak{}with\_\allowbreak{}consent} & NFR5.2, NFR5.3, FR40.1, NFR7.1, NFR7.2, FR12.2, FR35.3 \\ \hline
+\texttt{app/\allowbreak{}internal\_\allowbreak{}runner.\allowbreak{}py} & Client for execution-service \texttt{/\allowbreak{}internal/\allowbreak{}runs} (measurement, sanitizer) & FR36.1, FR39.1 \\ \hline
+\end{longtable}
+}
+
+Only execution-service calls ai-ml-service. The browser and sync-service never do. ai-ml-service calls back into execution-service for every sandbox run it needs. So it never starts containers itself and never has Docker access.
+
+\section*{5. Hardware/software mapping (deployment)}
+\addcontentsline{toc}{section}{5. Hardware/software mapping (deployment)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/sd-fig3.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 3. Deployment view.\par}
+\end{figure}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.105\linewidth}|>{\raggedright\arraybackslash}p{0.516\linewidth}|>{\raggedright\arraybackslash}p{0.295\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Node} & \textbf{What runs there} & \textbf{Source of truth} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Node} & \textbf{What runs there} & \textbf{Source of truth} \\ \hline
+\endhead
+Vercel & The static client build. \texttt{client/\allowbreak{}vercel.\allowbreak{}json} rewrites every path to \texttt{/\allowbreak{}index.\allowbreak{}html}, so \texttt{/\allowbreak{}room/\allowbreak{}\{\allowbreak{}id\}} links work. & \texttt{client/\allowbreak{}vercel.\allowbreak{}json}. No workflow in the repository deploys to Vercel. Vercel builds from the Git repository through its own integration. \\ \hline
+Azure VM & The \texttt{docker compose} stack: \texttt{postgres}, \texttt{sync-\allowbreak{}service}, \texttt{execution-\allowbreak{}service}, \texttt{ai-\allowbreak{}ml-\allowbreak{}service}. & \texttt{docker-\allowbreak{}compose.\allowbreak{}yml}, \texttt{tests/\allowbreak{}integration/\allowbreak{}up.\allowbreak{}sh} \\ \hline
+Sandbox containers & One short-lived container per run. execution-service creates it through the mounted host Docker socket, from the images in \texttt{execution-\allowbreak{}service/\allowbreak{}runtime-\allowbreak{}images/\allowbreak{}\{\allowbreak{}c,\allowbreak{}cpp,\allowbreak{}java,\allowbreak{}javascript,\allowbreak{}python\}}. & \texttt{docker-\allowbreak{}compose.\allowbreak{}yml} (volume \texttt{/\allowbreak{}var/\allowbreak{}run/\allowbreak{}docker.\allowbreak{}sock}), section 7.3 \\ \hline
+PostgreSQL & Reachable only on the compose network. Data is kept in the named volume \texttt{sync-\allowbreak{}db-\allowbreak{}data}. & \texttt{docker-\allowbreak{}compose.\allowbreak{}yml} \\ \hline
+\end{longtable}
+}
+
+\textbf{Continuous deployment.} \texttt{.\allowbreak{}github/\allowbreak{}workflows/\allowbreak{}deploy-\allowbreak{}vm.\allowbreak{}yml} runs on every push to \texttt{main}. It connects to the VM over SSH (\texttt{appleboy/\allowbreak{}ssh-\allowbreak{}action@v1.\allowbreak{}2.\allowbreak{}0}, with host, user and key taken from repository secrets) and resets \texttt{\textasciitilde{}/\allowbreak{}collab-\allowbreak{}code-\allowbreak{}sandbox} to \texttt{origin/\allowbreak{}main}. It writes the GitHub OAuth values into the VM's \texttt{.\allowbreak{}env}, but only when those secrets are set. Then it runs \texttt{bash tests/\allowbreak{}integration/\allowbreak{}up.\allowbreak{}sh}, which rebuilds and restarts the containers. When \texttt{up.\allowbreak{}sh} retries, it uses \texttt{docker compose down -\allowbreak{}-\allowbreak{}remove-\allowbreak{}orphans} without \texttt{-\allowbreak{}v}, so the database volume survives a redeploy.
+
+\textbf{How the client finds the backend.} The client reads three build-time variables in \texttt{client/\allowbreak{}src/\allowbreak{}config.\allowbreak{}ts} (\texttt{get\allowbreak{}Client\allowbreak{}Config}, line 25): \texttt{VITE\_\allowbreak{}SYNC\_\allowbreak{}WS\_\allowbreak{}URL}, \texttt{VITE\_\allowbreak{}PLATFORM\_\allowbreak{}API\_\allowbreak{}URL} and \texttt{VITE\_\allowbreak{}EXECUTION\_\allowbreak{}API\_\allowbreak{}URL}. Their defaults are \texttt{ws:\allowbreak{}/\allowbreak{}/\allowbreak{}localhost:\allowbreak{}8081/\allowbreak{}ws/\allowbreak{}rooms}, \texttt{http:\allowbreak{}/\allowbreak{}/\allowbreak{}localhost:\allowbreak{}8081} and \texttt{http:\allowbreak{}/\allowbreak{}/\allowbreak{}localhost:\allowbreak{}8082}. In the live build they point at the VM's Azure DNS name. sync-service REST and WebSocket use port \textbf{8443} (\texttt{https:\allowbreak{}/\allowbreak{}/\allowbreak{}.\allowbreak{}.\allowbreak{}.\allowbreak{}:\allowbreak{}8443}, \texttt{wss:\allowbreak{}/\allowbreak{}/\allowbreak{}.\allowbreak{}.\allowbreak{}.\allowbreak{}:\allowbreak{}8443/\allowbreak{}ws/\allowbreak{}rooms}), and execution-service uses port \textbf{9443}. We read these values from the published client bundle, because they are set in Vercel's project settings and are not committed. TLS termination on 8443 and 9443 is configured on the VM itself. Nothing in the repository sets it up, so we do not describe its exact software here.
+
+\textbf{Continuous integration.} \texttt{.\allowbreak{}github/\allowbreak{}workflows/\allowbreak{}ci.\allowbreak{}yml} runs on every pull request and every push to \texttt{main}. It runs the client build and tests (Node 20), the ai-ml-service tests (Python 3.11), \texttt{mvn -\allowbreak{}B verify} for both Spring services (Temurin 21), pre-commit and gitleaks. It also has an integration job that starts the stack with a random \texttt{POSTGRES\_\allowbreak{}PASSWORD} and runs \texttt{tests/\allowbreak{}integration/\allowbreak{}run-\allowbreak{}all.\allowbreak{}sh} (NFR10, NFR11).
+
+\section*{6. Persistent data management}
+\addcontentsline{toc}{section}{6. Persistent data management}
+
+\subsection*{6.1 What is stored where}
+\addcontentsline{toc}{subsection}{6.1 What is stored where}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.258\linewidth}|>{\raggedright\arraybackslash}p{0.179\linewidth}|>{\raggedright\arraybackslash}p{0.158\linewidth}|>{\raggedright\arraybackslash}p{0.294\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Data} & \textbf{Owner} & \textbf{Store} & \textbf{Lifetime} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Data} & \textbf{Owner} & \textbf{Store} & \textbf{Lifetime} \\ \hline
+\endhead
+Rooms, members, roles, rights, block list, room switches (AI, Host-only run) & sync-service & PostgreSQL schema \texttt{sync} + memory (write-through) & Until the room ends. After that a tombstone row (a small \textquotedbl{}this room is closed\textquotedbl{} record) remains (\texttt{closed\_\allowbreak{}at}, \texttt{close\_\allowbreak{}reason}), so old links get close code \texttt{4410} \\ \hline
+Modules, owners, writers, entry/runnable flags, latest saved text & sync-service & PostgreSQL + memory & Until the module is deleted or the room ends \\ \hline
+Run records (runner, time, language, files, saved versions, input hash, time, memory) & sync-service & PostgreSQL + memory & Until the FR15 sweep (default 86 400 s, provisional) or room end \\ \hline
+Saved test cases, audit entries & sync-service & PostgreSQL + memory & Until the room ends. The audit log is trimmed to \texttt{app.\allowbreak{}audit-\allowbreak{}log.\allowbreak{}max-\allowbreak{}entries} (100) \\ \hline
+Live Yjs documents & clients & browser memory only & Never stored on the server (CR13) \\ \hline
+Run output and shareable results, run queue & execution-service & memory (\texttt{Run\allowbreak{}Result\allowbreak{}Store}) & Process lifetime / room end \\ \hline
+AI cache, counters, rate limiter, slowdown history & ai-ml-service & memory & Process lifetime (FR37.4, FR40.1) \\ \hline
+Session id, owner token, AI consent & client & browser \texttt{local\allowbreak{}Storage} (\texttt{collab\_\allowbreak{}session\_\allowbreak{}id}, \texttt{collab\_\allowbreak{}owner\_\allowbreak{}token:\allowbreak{}\{\allowbreak{}room\allowbreak{}Id\}}) & Browser \\ \hline
+GitHub sign-in session & sync-service & memory (\texttt{Git\allowbreak{}Hub\allowbreak{}Session\allowbreak{}Store}) & Until its TTL runs out. Lost on restart \\ \hline
+\end{longtable}
+}
+
+The database was added in PR \#279 (\texttt{docs/\allowbreak{}decisions/\allowbreak{}persistence.\allowbreak{}md}). There is one PostgreSQL 16 database, and it is used \textbf{only by sync-service}. execution-service and ai-ml-service have no database and no database credentials.
+
+\subsection*{6.2 Schema}
+\addcontentsline{toc}{subsection}{6.2 Schema}
+
+Flyway creates the schema from \texttt{sync-\allowbreak{}service/\allowbreak{}src/\allowbreak{}main/\allowbreak{}resources/\allowbreak{}db/\allowbreak{}migration/\allowbreak{}V1\_\allowbreak{}\_\allowbreak{}initial\_\allowbreak{}schema.\allowbreak{}sql} (8 tables in schema \texttt{sync}). Hibernate runs with \texttt{ddl-\allowbreak{}auto=\allowbreak{}validate}, so only Flyway changes the schema.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/sd-fig4.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 4. Persistent data model (main columns only, the full definition is in \texttt{V1\_\allowbreak{}\_\allowbreak{}initial\_\allowbreak{}schema.\allowbreak{}sql}).\par}
+\end{figure}
+
+The database itself enforces these rules (constraint names are from \texttt{V1\_\allowbreak{}\_\allowbreak{}initial\_\allowbreak{}schema.\allowbreak{}sql}):
+
+\begin{itemize}
+  \item One active member per session (\texttt{ux\_\allowbreak{}room\_\allowbreak{}member\_\allowbreak{}active\_\allowbreak{}session}).
+  \item Display names are unique per room, compared on an NFKC lower-case key (\texttt{ux\_\allowbreak{}room\_\allowbreak{}member\_\allowbreak{}active\_\allowbreak{}name}, FR42).
+  \item An Observer can neither edit nor run (\texttt{room\_\allowbreak{}member\_\allowbreak{}observer\_\allowbreak{}rights}, FR9.4).
+  \item A room has at most one entry file (\texttt{ux\_\allowbreak{}module\_\allowbreak{}one\_\allowbreak{}entry}, FR20.3).
+  \item Module names are unique per room (\texttt{module\_\allowbreak{}room\_\allowbreak{}name\_\allowbreak{}key}, DR4).
+  \item A closed room keeps no owner hash (\texttt{room\_\allowbreak{}open\_\allowbreak{}or\_\allowbreak{}tombstone}).
+\end{itemize}
+
+\subsection*{6.3 Write-through rule}
+\addcontentsline{toc}{subsection}{6.3 Write-through rule}
+
+Every sync-service method that changes state is \texttt{synchronized}. Inside the lock it (1) validates the change against memory, (2) writes it to PostgreSQL in one transaction through the \texttt{Room\allowbreak{}Persistence} port, and (3) only after the commit, applies the same change to memory. Each transaction first locks the room row (\texttt{Room\allowbreak{}Repository.\allowbreak{}find\allowbreak{}By\allowbreak{}Room\allowbreak{}Id\allowbreak{}For\allowbreak{}Update}, \texttt{PESSIMISTIC\_\allowbreak{}WRITE}), so a write cannot overlap with a room end. All reads come from memory, including the edit check on each frame, so the database adds no latency to editing (G1). If the database refuses a write, the request fails with HTTP 503 \texttt{PERSISTENCE\_\allowbreak{}UNAVAILABLE} (\texttt{Persistence\allowbreak{}Error\allowbreak{}Advice}), or with WebSocket close \texttt{1011} at join, and memory stays unchanged. Run records and audit entries are best effort. If their insert fails, they are kept in memory only.
+
+\section*{7. Access control and security}
+\addcontentsline{toc}{section}{7. Access control and security}
+
+\subsection*{7.1 Identity}
+\addcontentsline{toc}{subsection}{7.1 Identity}
+
+The product has no user accounts (GitHub login is optional, FR10.1). Identity is built from three values:
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.088\linewidth}|>{\raggedright\arraybackslash}p{0.345\linewidth}|>{\raggedright\arraybackslash}p{0.268\linewidth}|>{\raggedright\arraybackslash}p{0.188\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Value} & \textbf{Created by} & \textbf{Used for} & \textbf{Stored on the server as} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Value} & \textbf{Created by} & \textbf{Used for} & \textbf{Stored on the server as} \\ \hline
+\endhead
+\texttt{session\_\allowbreak{}id} (UUID v4) & The client, once per browser (\texttt{local\allowbreak{}Storage} key \texttt{collab\_\allowbreak{}session\_\allowbreak{}id}) & Who the caller is in a room (FR42). Block list (FR9.6) & SHA-256 hash (\texttt{Session\allowbreak{}Ids.\allowbreak{}hash}) \\ \hline
+\texttt{owner\_\allowbreak{}token} (256 random bits) & sync-service at room creation (\texttt{Owner\allowbreak{}Tokens.\allowbreak{}generate} (\texttt{Owner\allowbreak{}Tokens.\allowbreak{}java:\allowbreak{}25})). Returned once in \texttt{Create\allowbreak{}Room\allowbreak{}Response}. Issued again to the new Host on transfer & Proves who the Host is (FR9.5). Sent as \texttt{X-\allowbreak{}Owner-\allowbreak{}Token} or in the \texttt{join} frame, never in a URL & SHA-256 hash, compared in constant time (\texttt{Owner\allowbreak{}Tokens.\allowbreak{}matches} (\texttt{Owner\allowbreak{}Tokens.\allowbreak{}java:\allowbreak{}48})) \\ \hline
+\texttt{member\_\allowbreak{}id} & sync-service at join (\texttt{Member\allowbreak{}Ids.\allowbreak{}generate}) & Public id of a person inside a room (roster, attribution) & Plain value \\ \hline
+\end{longtable}
+}
+
+\subsection*{7.2 Access matrix}
+\addcontentsline{toc}{subsection}{7.2 Access matrix}
+
+The rows are operations. The columns are the three roles of \texttt{room.\allowbreak{}Role} (\texttt{HOST}, \texttt{PARTICIPANT}, \texttt{OBSERVER}). The table shows how the server behaves. Its source is the requirement table in section 2.2 of the Requirements document.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.157\linewidth}|>{\raggedright\arraybackslash}p{0.105\linewidth}|>{\raggedright\arraybackslash}p{0.130\linewidth}|>{\raggedright\arraybackslash}p{0.094\linewidth}|>{\raggedright\arraybackslash}p{0.374\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Operation} & \textbf{Host} & \textbf{Participant} & \textbf{Observer} & \textbf{Enforced in} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Operation} & \textbf{Host} & \textbf{Participant} & \textbf{Observer} & \textbf{Enforced in} \\ \hline
+\endhead
+Join a room (live read of every document) & yes & yes (unless blocked, the room is full, the Host is not present in Pair mode, or the name is taken) & yes & \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}) \\ \hline
+Edit the Pair file & yes & only with edit access (\texttt{can\allowbreak{}Edit}) & no & \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}), \texttt{Room\allowbreak{}Service.\allowbreak{}compute\allowbreak{}Can\allowbreak{}Edit} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}414}) \\ \hline
+Edit an Open module & only as owner or writer & only as owner or writer & no & \texttt{Module\allowbreak{}Service.\allowbreak{}can\allowbreak{}Edit} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}597}), \texttt{Module\allowbreak{}Record.\allowbreak{}can\allowbreak{}Edit} (\texttt{Module\allowbreak{}Record.\allowbreak{}java:\allowbreak{}146}) \\ \hline
+Save a module & owner or writer & owner or writer & no & \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}637}) \\ \hline
+Request a module / edit access & (approves) & yes & no & \texttt{Module\allowbreak{}Controller.\allowbreak{}create\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}137}), \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Request\allowbreak{}Edit\allowbreak{}Access} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}269}) \\ \hline
+Approve or decline module / edit requests & yes & no & no & \texttt{Module\allowbreak{}Service.\allowbreak{}approve} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}169}), \texttt{Edit\allowbreak{}Request\allowbreak{}Controller.\allowbreak{}approve} (\texttt{Edit\allowbreak{}Request\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}71}) \\ \hline
+Grant or revoke module write access & yes & as module owner & no & \texttt{Module\allowbreak{}Service.\allowbreak{}grant\allowbreak{}Write\allowbreak{}Access\allowbreak{}Result} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}471}) \\ \hline
+Rename, delete, transfer a module, mark runnable & as owner & as owner & no & \texttt{Module\allowbreak{}Service.\allowbreak{}require\allowbreak{}Owned\allowbreak{}Approved\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}763}) \\ \hline
+Set the entry file & yes & no & no & \texttt{Module\allowbreak{}Service.\allowbreak{}set\allowbreak{}Entry} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}786}) \\ \hline
+Run code & yes & yes, unless Run was taken away or Host-only is on & no & \texttt{Room.\allowbreak{}run\allowbreak{}Denied\allowbreak{}Reason} (\texttt{Room.\allowbreak{}java:\allowbreak{}157}), read by execution-service through \texttt{/\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}sessions/\allowbreak{}\{\allowbreak{}sid\}} \\ \hline
+Remove, re-admit, regenerate link, transfer Host, change role, restrict Run, AI switch & yes & no & no & \texttt{Host\allowbreak{}Guard.\allowbreak{}require\allowbreak{}Host} (\texttt{Host\allowbreak{}Guard.\allowbreak{}java:\allowbreak{}54}) \\ \hline
+Read the audit log & yes & yes & yes & \texttt{Audit\allowbreak{}Log\allowbreak{}Controller.\allowbreak{}get\allowbreak{}Audit\allowbreak{}Log} (\texttt{Audit\allowbreak{}Log\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}45}) \\ \hline
+\end{longtable}
+}
+
+A refused document frame is never forwarded. The sender gets an \texttt{edit-\allowbreak{}rejected} message on its control socket, with reason \texttt{observer}, \texttt{not\_\allowbreak{}module\_\allowbreak{}writer} or \texttt{no\_\allowbreak{}edit\_\allowbreak{}access} (\texttt{Document\allowbreak{}Handler.\allowbreak{}send\allowbreak{}Edit\allowbreak{}Rejected} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}494})). The server rewrites awareness frames, so nobody can fake the name and member id shown with a cursor (\texttt{Document\allowbreak{}Handler.\allowbreak{}sanitize\allowbreak{}Awareness\allowbreak{}Frame} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}590})).
+
+\subsection*{7.3 Service-to-service and sandbox security}
+\addcontentsline{toc}{subsection}{7.3 Service-to-service and sandbox security}
+
+\textbf{Between services.} Internal endpoints use a shared secret header, \texttt{X-\allowbreak{}Internal-\allowbreak{}Token}. Its value is the environment variable \texttt{INTERNAL\_\allowbreak{}API\_\allowbreak{}TOKEN}, which is never committed (NFR10). sync-service checks it on every \texttt{/\allowbreak{}internal/\allowbreak{}**} call and otherwise answers 401 \texttt{UNAUTHORIZED} (\texttt{Internal\allowbreak{}Message\allowbreak{}Controller}). execution-service checks it on \texttt{/\allowbreak{}internal/\allowbreak{}runs} and \texttt{/\allowbreak{}internal/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}id\}/\allowbreak{}ended} with a constant-time comparison (\texttt{Message\allowbreak{}Digest.\allowbreak{}is\allowbreak{}Equal}). execution-service keeps no permission state of its own. For every run, analysis and share it asks sync-service (\texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}lookup} (\texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}java:\allowbreak{}73})), and it fails closed (refuses) if sync-service does not answer.
+
+\textbf{Sandbox (NFR3, NFR4, FR5).} \texttt{Docker\allowbreak{}Runner.\allowbreak{}build\allowbreak{}Isolated\allowbreak{}Container\allowbreak{}Process} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}127}) starts every run as a new container with these settings:
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.814\linewidth}|>{\raggedright\arraybackslash}p{0.130\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Flag} & \textbf{Requirement} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Flag} & \textbf{Requirement} \\ \hline
+\endhead
+\texttt{-\allowbreak{}-\allowbreak{}network none} & NFR3.1 (no network) \\ \hline
+\texttt{-\allowbreak{}-\allowbreak{}user 1001:\allowbreak{}1001} (for Python, a root supervisor \texttt{runner.\allowbreak{}py} drops the child process to UID 1001), \texttt{-\allowbreak{}-\allowbreak{}cap-\allowbreak{}drop=\allowbreak{}ALL}, \texttt{-\allowbreak{}-\allowbreak{}security-\allowbreak{}opt=\allowbreak{}no-\allowbreak{}new-\allowbreak{}privileges} & NFR3.2 (non-root) \\ \hline
+\texttt{-\allowbreak{}-\allowbreak{}read-\allowbreak{}only}, code bind-mounted \texttt{readonly} at \texttt{/\allowbreak{}sandbox/\allowbreak{}code}, \texttt{-\allowbreak{}-\allowbreak{}tmpfs /\allowbreak{}tmp:\allowbreak{}rw,\allowbreak{}noexec,\allowbreak{}nosuid,\allowbreak{}size=\allowbreak{}16m} & NFR3.3, NFR3.4 \\ \hline
+\texttt{-\allowbreak{}-\allowbreak{}memory N m -\allowbreak{}-\allowbreak{}memory-\allowbreak{}swap N m} (N = 128, or 512 for sanitizer runs, DR5) & NFR4.2 \\ \hline
+\texttt{-\allowbreak{}-\allowbreak{}pids-\allowbreak{}limit 64} & NFR4.3 \\ \hline
+Output is cut at \texttt{max-\allowbreak{}output-\allowbreak{}bytes} (1 MiB), counting stdout and stderr together & NFR4.4 \\ \hline
+A separate compile container with a 10 s timeout for C, C++ and Java & NFR4.5 \\ \hline
+The container is removed (\texttt{docker rm -\allowbreak{}f}) and the workspace is deleted after the run (\texttt{cleanup\allowbreak{}After\allowbreak{}Execution}) & FR5.2 \\ \hline
+\end{longtable}
+}
+
+Images: \texttt{collab-\allowbreak{}sandbox-\allowbreak{}cpp:\allowbreak{}0.\allowbreak{}1.\allowbreak{}0}, \texttt{collab-\allowbreak{}sandbox-\allowbreak{}c:\allowbreak{}0.\allowbreak{}1.\allowbreak{}0}, \texttt{collab-\allowbreak{}sandbox-\allowbreak{}java:\allowbreak{}0.\allowbreak{}1.\allowbreak{}0}, \texttt{collab-\allowbreak{}sandbox-\allowbreak{}javascript:\allowbreak{}0.\allowbreak{}1.\allowbreak{}0}, \texttt{collab-\allowbreak{}sandbox-\allowbreak{}python:\allowbreak{}0.\allowbreak{}2.\allowbreak{}0} (\texttt{execution-\allowbreak{}service/\allowbreak{}runtime-\allowbreak{}images/\allowbreak{}*/\allowbreak{}Dockerfile}). All of them run as user \texttt{sandbox}, UID 1001. \texttt{Request\allowbreak{}Body\allowbreak{}Size\allowbreak{}Limit\allowbreak{}Filter} limits the request body to 1 MiB before any JSON is parsed.
+
+\textbf{Limitations and future work.} We found these points while writing this document, by reading the code at \texttt{096682f}. We record them here so the team can decide what to do about them. They are not fixed in this change.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.060\linewidth}|>{\raggedright\arraybackslash}p{0.632\linewidth}|>{\raggedright\arraybackslash}p{0.224\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Id} & \textbf{What is missing today, and what would fix it} & \textbf{Evidence} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Id} & \textbf{What is missing today, and what would fix it} & \textbf{Evidence} \\ \hline
+\endhead
+K1 & No CPU limit (\texttt{-\allowbreak{}-\allowbreak{}cpus}) is set on any container. No requirement asks for one, but one run can use all CPU cores of the VM. Adding a CPU limit to the run container would fix this. & \texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}127-\allowbreak{}197} \\ \hline
+K2 & The 5 s wall-time limit (NFR4.1) is enforced inside the container only for Python (\texttt{runner.\allowbreak{}py}). For C, C++, Java and JavaScript, the run is stopped only after \texttt{wall-\allowbreak{}time-\allowbreak{}seconds + 30 s} of startup grace has passed. Peak memory is reported as 0 for these languages, because only the Python image writes metrics (FR6). Adding the same in-container time limit and metrics to the other images would fix this. & \texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}431-\allowbreak{}434}, \texttt{CONTAINER\_\allowbreak{}STARTUP\_\allowbreak{}GRACE\_\allowbreak{}SECONDS} \\ \hline
+K3 & The compile container does not pass \texttt{-\allowbreak{}-\allowbreak{}cap-\allowbreak{}drop=\allowbreak{}ALL} or \texttt{-\allowbreak{}-\allowbreak{}security-\allowbreak{}opt=\allowbreak{}no-\allowbreak{}new-\allowbreak{}privileges}. It already runs without network, as UID 1001 and read-only. Adding the two missing flags would fix this. & \texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}291-\allowbreak{}305} \\ \hline
+K4 & \texttt{Run\allowbreak{}Spec.\allowbreak{}sanitizers} is accepted but not used. Sanitizer builds always use \texttt{-\allowbreak{}fsanitize=\allowbreak{}address,\allowbreak{}undefined}. Passing the requested sanitizers to the compile command would fix this. & \texttt{Docker\allowbreak{}Runner.\allowbreak{}build\allowbreak{}Compile\allowbreak{}Command} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}876}) \\ \hline
+K5 & Calls from execution-service to ai-ml-service \texttt{/\allowbreak{}v1/\allowbreak{}analyses/\allowbreak{}*} carry no \texttt{X-\allowbreak{}Internal-\allowbreak{}Token}, and ai-ml-service does not check the token on \texttt{DELETE /\allowbreak{}v1/\allowbreak{}rooms/\allowbreak{}\{\allowbreak{}room\_\allowbreak{}id\}/\allowbreak{}state}. Also, \texttt{docker-\allowbreak{}compose.\allowbreak{}yml} publishes port 8000 on the host. Sending and checking the token on these paths, and not publishing that port, would fix this. & \texttt{Analysis\allowbreak{}Service.\allowbreak{}perform\allowbreak{}Analysis} (\texttt{Analysis\allowbreak{}Service.\allowbreak{}java:\allowbreak{}148}), \texttt{app/\allowbreak{}routers/\allowbreak{}analyses.\allowbreak{}py:\allowbreak{}994} \\ \hline
+K6 & \texttt{Run\allowbreak{}Queue\allowbreak{}Gate} is a cap on runs in flight (\texttt{Semaphore.\allowbreak{}try\allowbreak{}Acquire}), not a waiting queue. A run beyond the cap is refused at once with 503 \texttt{QUEUE\_\allowbreak{}FULL}. This matches FR16's \textquotedbl{}busy, try again\textquotedbl{}. If runs should wait for a free slot instead, a real waiting queue could be added later. & \texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}run} (\texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}java:\allowbreak{}59}) \\ \hline
+\end{longtable}
+}
+
+\subsection*{7.4 Other controls}
+\addcontentsline{toc}{subsection}{7.4 Other controls}
+
+\begin{itemize}
+  \item \textbf{Origin checks.} Both WebSocket paths accept only \texttt{CLIENT\_\allowbreak{}ORIGIN} (\texttt{Web\allowbreak{}Socket\allowbreak{}Config.\allowbreak{}java:\allowbreak{}113}). For the sync-service REST API, CORS on \texttt{/\allowbreak{}v1/\allowbreak{}**} is limited to the same origin (\texttt{Room\allowbreak{}Cors\allowbreak{}Config}).
+  \item \textbf{Unguessable room links (NFR16).} \texttt{Room\allowbreak{}Ids.\allowbreak{}generate} uses 128 bits from \texttt{Secure\allowbreak{}Random}.
+  \item \textbf{Block list (FR9.6, CR04).} A removed session is blocked at join with \texttt{USER\_\allowbreak{}BLOCKED}, so automatic reconnect cannot get around the block. Regenerating the link moves the room to a new id and clears the list (US-28).
+  \item \textbf{GitHub import (CR05).} It runs in sync-service, never in a sandbox. Only public repositories are allowed, with the scopes \texttt{read:\allowbreak{}user user:\allowbreak{}email}. URL parsing is strict (\texttt{Git\allowbreak{}Hub\allowbreak{}Repo\allowbreak{}Coordinates.\allowbreak{}parse}), redirects are not followed (\texttt{Git\allowbreak{}Hub\allowbreak{}Api\allowbreak{}Client}), and there is a rate limit per room (\texttt{Git\allowbreak{}Hub\allowbreak{}Import\allowbreak{}Rate\allowbreak{}Limiter}).
+  \item \textbf{Secrets (NFR10).} \texttt{INTERNAL\_\allowbreak{}API\_\allowbreak{}TOKEN}, \texttt{POSTGRES\_\allowbreak{}PASSWORD}, the GitHub client secret and the LLM keys come only from the git-ignored \texttt{.\allowbreak{}env} file. gitleaks runs in CI and as a pre-commit hook.
+  \item \textbf{Logs (NFR8.2).} No SQL or bind values are logged. The PostgreSQL server runs with \texttt{log\_\allowbreak{}error\_\allowbreak{}verbosity=\allowbreak{}terse} and \texttt{log\_\allowbreak{}min\_\allowbreak{}error\_\allowbreak{}statement=\allowbreak{}panic} (\texttt{docker-\allowbreak{}compose.\allowbreak{}yml}).
+\end{itemize}
+
+\section*{8. Global software control}
+\addcontentsline{toc}{section}{8. Global software control}
+
+On the server side the system is \textbf{event-driven}. There is no central controller:
+
+\begin{itemize}
+  \item \textbf{WebSocket events.} For each socket, Spring calls \texttt{after\allowbreak{}Connection\allowbreak{}Established}, \texttt{handle\allowbreak{}Text\allowbreak{}Message}, \texttt{handle\allowbreak{}Binary\allowbreak{}Message} and \texttt{after\allowbreak{}Connection\allowbreak{}Closed} on \texttt{Control\allowbreak{}Handler} and \texttt{Document\allowbreak{}Handler}. The control socket expects a \texttt{join} frame first (\texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}312})). After that it accepts \texttt{request-\allowbreak{}edit-\allowbreak{}access}.
+  \item \textbf{REST requests.} Each controller method is a short transaction. It validates the input, calls a \texttt{synchronized} service method and broadcasts the result over the control sockets (for example \texttt{Control\allowbreak{}Handler.\allowbreak{}broadcast\allowbreak{}Module\allowbreak{}Updated} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}439})).
+  \item \textbf{Concurrency.} \texttt{Room\allowbreak{}Service}, \texttt{Module\allowbreak{}Service}, \texttt{Host\allowbreak{}Departure\allowbreak{}Manager} and \texttt{Room\allowbreak{}Cleanup\allowbreak{}Coordinator} apply changes one at a time through \texttt{synchronized} methods. Shared maps are \texttt{Concurrent\allowbreak{}Hash\allowbreak{}Map}. Sends to one socket are synchronised on that socket.
+  \item \textbf{Timers (\texttt{@Scheduled}, enabled by \texttt{@Enable\allowbreak{}Scheduling} on \texttt{Sync\allowbreak{}Service\allowbreak{}Application}).} \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}check\allowbreak{}Expired\allowbreak{}Departures} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}95}) runs every \texttt{host-\allowbreak{}leaves-\allowbreak{}check-\allowbreak{}interval-\allowbreak{}ms} (1 s). \texttt{Run\allowbreak{}History\allowbreak{}Retention\allowbreak{}Sweep.\allowbreak{}sweep} (\texttt{Run\allowbreak{}History\allowbreak{}Retention\allowbreak{}Sweep.\allowbreak{}java:\allowbreak{}38}) runs every 60 s. \texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}retry\allowbreak{}Pending} (\texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}java:\allowbreak{}67}) runs every 500 ms. \texttt{Git\allowbreak{}Hub\allowbreak{}Session\allowbreak{}Store.\allowbreak{}evict\allowbreak{}Expired} runs every 60 s.
+  \item \textbf{Asynchronous AI (NFR9).} \texttt{Run\allowbreak{}Controller.\allowbreak{}run} (\texttt{Run\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}111}) first returns and broadcasts the run result. Only then, and only if the request named a \texttt{task}, \texttt{trigger\allowbreak{}Async\allowbreak{}Analysis} hands the work to \texttt{Analysis\allowbreak{}Service.\allowbreak{}perform\allowbreak{}Analysis\allowbreak{}With\allowbreak{}Fresh\allowbreak{}Switch\allowbreak{}Async} (\texttt{Analysis\allowbreak{}Service.\allowbreak{}java:\allowbreak{}122}). This method runs on its own thread pool. It asks sync-service again whether the Host AI switch is still on (fail closed), calls ai-ml-service, and sends one \texttt{analysis-\allowbreak{}result} (or a fallback message) to the same audience as the run result (CR08). ai-ml-service itself uses \texttt{async} FastAPI handlers and \texttt{httpx.\allowbreak{}Async\allowbreak{}Client}.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/sd-fig5.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 5. Control flow of one run (the order of checks comes from \texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md}, \textquotedbl{}Order of checks on POST /v1/runs\textquotedbl{}).\par}
+\end{figure}
+
+\section*{9. Boundary conditions}
+\addcontentsline{toc}{section}{9. Boundary conditions}
+
+\subsection*{9.1 Start-up}
+\addcontentsline{toc}{subsection}{9.1 Start-up}
+
+\begin{enumerate}
+  \item \texttt{postgres} starts. Compose starts \texttt{sync-\allowbreak{}service} only after the \texttt{pg\_\allowbreak{}isready} health check passes (\texttt{depends\_\allowbreak{}on:\allowbreak{} condition:\allowbreak{} service\_\allowbreak{}healthy}).
+  \item Flyway creates or validates schema \texttt{sync}. If PostgreSQL cannot be reached, sync-service does not start.
+  \item \texttt{Room\allowbreak{}State\allowbreak{}Loader.\allowbreak{}after\allowbreak{}Singletons\allowbreak{}Instantiated} (\texttt{Room\allowbreak{}State\allowbreak{}Loader.\allowbreak{}java:\allowbreak{}54}) loads tombstones and open rooms (members, modules, writers, runs, saved tests, audit entries) into memory. It gives every open room a Host-departure deadline of \texttt{max(\allowbreak{}host-\allowbreak{}leaves timeout,\allowbreak{} APP\_\allowbreak{}ROOM\_\allowbreak{}RESTART\_\allowbreak{}GRACE\_\allowbreak{}MS)} (default 120 s). It also queues again every room-ended notice that was still pending.
+  \item execution-service and ai-ml-service start with empty memory.
+\end{enumerate}
+
+\subsection*{9.2 Shutdown and redeploy}
+\addcontentsline{toc}{subsection}{9.2 Shutdown and redeploy}
+
+A redeploy (\texttt{deploy-\allowbreak{}vm.\allowbreak{}yml}) restarts every container. Open rooms, owners, modules and saved versions survive in PostgreSQL. Some things are lost, on purpose or by design (\texttt{docs/\allowbreak{}decisions/\allowbreak{}persistence.\allowbreak{}md}, section 11):
+
+\begin{itemize}
+  \item live Pair text, if every browser in the room reloads while sync-service is down (there is no server copy, CR13)
+  \item GitHub sign-in sessions
+  \item private run results kept in execution-service memory
+  \item ai-ml-service counters
+\end{itemize}
+
+Clients reconnect automatically with exponential backoff capped at 30 s (\texttt{awareness\allowbreak{}Ws.\allowbreak{}ts} \texttt{schedule\allowbreak{}Reconnect}, FR11.1). They then resync their Yjs state from the peers (FR11.2).
+
+\subsection*{9.3 Room lifecycle}
+\addcontentsline{toc}{subsection}{9.3 Room lifecycle}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/sd-fig6.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 6. Room lifecycle.\par}
+\end{figure}
+
+\subsection*{9.4 Failure handling}
+\addcontentsline{toc}{subsection}{9.4 Failure handling}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.191\linewidth}|>{\raggedright\arraybackslash}p{0.407\linewidth}|>{\raggedright\arraybackslash}p{0.319\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Failure} & \textbf{Behaviour} & \textbf{Where} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Failure} & \textbf{Behaviour} & \textbf{Where} \\ \hline
+\endhead
+PostgreSQL down during a change & 503 \texttt{PERSISTENCE\_\allowbreak{}UNAVAILABLE}, or close \texttt{1011} at join. Memory stays unchanged & \texttt{Persistence\allowbreak{}Error\allowbreak{}Advice}, \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}312}) \\ \hline
+PostgreSQL down during room end & The room stays open. The departure deadline is tried again at the next check & \texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}close\allowbreak{}Room} (\texttt{Host\allowbreak{}Departure\allowbreak{}Manager.\allowbreak{}java:\allowbreak{}119}) \\ \hline
+sync-service unreachable from execution-service & The run is refused with 503 \texttt{ROOM\_\allowbreak{}SERVICE\_\allowbreak{}UNAVAILABLE}. No run happens without a permission answer (fail closed) & \texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}lookup} (\texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}java:\allowbreak{}73}) \\ \hline
+execution-service unreachable for the room-ended notice & Retried up to 3 times with exponential backoff, and again after a restart (\texttt{remote\_\allowbreak{}cleanup\_\allowbreak{}pending}) & \texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}retry\allowbreak{}Pending} (\texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}java:\allowbreak{}67}) \\ \hline
+Run queue full & 503 \texttt{QUEUE\_\allowbreak{}FULL} with \texttt{Retry-\allowbreak{}After} (FR16) & \texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}run} (\texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}java:\allowbreak{}59}), \texttt{Queue\allowbreak{}Full\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+Run over time or memory & The result is marked \texttt{timed\_\allowbreak{}out} / \texttt{oom\_\allowbreak{}killed} (NFR4.1, NFR4.2). See K2 for languages other than Python & \texttt{Docker\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}222}) \\ \hline
+AI off, consent missing, cap reached, provider down & \texttt{analysis-\allowbreak{}result} with a fallback message. The run result has already been delivered (FR40.5, NFR7.2) & \texttt{Fallback\allowbreak{}Message\allowbreak{}Mapper.\allowbreak{}get\allowbreak{}Fallback\allowbreak{}Message} (\texttt{Fallback\allowbreak{}Message\allowbreak{}Mapper.\allowbreak{}java:\allowbreak{}65}) \\ \hline
+Document frame over 1 MiB & The socket is closed with \texttt{1009} & \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}) \\ \hline
+Room full, name taken, blocked, Host not present & \texttt{join-\allowbreak{}refused} with \texttt{ROOM\_\allowbreak{}FULL}, \texttt{NAME\_\allowbreak{}TAKEN}, \texttt{USER\_\allowbreak{}BLOCKED} or \texttt{HOST\_\allowbreak{}NOT\_\allowbreak{}PRESENT} & \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}) \\ \hline
+\end{longtable}
+}
+
+\section*{10. Traceability: sprints to subsystems}
+\addcontentsline{toc}{section}{10. Traceability: sprints to subsystems}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.094\linewidth}|>{\raggedright\arraybackslash}p{0.346\linewidth}|>{\raggedright\arraybackslash}p{0.476\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Sprint (Backlog section 9.3)} & \textbf{Stories} & \textbf{Subsystems built or changed} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Sprint (Backlog section 9.3)} & \textbf{Stories} & \textbf{Subsystems built or changed} \\ \hline
+\endhead
+Sprint 2 & T-17, T-19, T-20, T-10, US-01, US-02, US-05, US-08, US-09, US-11, US-27, US-17, US-22, US-25 & Contracts; room/role model and owner token (sync-service \texttt{room}, \texttt{controller}); one RunSpec and Docker runner (execution-service); consent and request control (ai-ml-service) \\ \hline
+Sprint 3 & US-13, US-16, US-12, US-14, US-10, US-52, US-50, US-64, US-73, US-60, US-34, US-35, US-61, US-04, US-03, US-62, US-54, US-28 & Execution limits, budget, sanitizer run; edit check on the document socket; run permission; Host transfer; block list \\ \hline
+Sprint 4 & US-71, US-65, US-66, US-70, US-74, US-78, US-36, US-37, US-38, US-39, US-40, US-44, US-43, US-46, US-30, US-55, US-56, US-06 & Test batch runner; AI analyses; Pair edit access and presets; Open workspace (\texttt{module}); retention sweep; Host departure and room end \\ \hline
+Sprint 5 & US-45, US-47, US-48, US-49, US-51, US-42, US-41, US-57, US-58, US-59, US-63, US-69, US-72, T-21 & Save, saved-version runs, share, failure attribution, audit log, AI switch, room limits \\ \hline
+Sprint 6 & US-53, US-29, US-31, US-07, T-26 & Line authors (\texttt{doc-\allowbreak{}update-\allowbreak{}author}), GitHub sign-in and import, final-host load test, browser support; persistence (PR \#279) \\ \hline
+\end{longtable}
+}
+
+The requirements that are not complete are listed in the separate \textquotedbl{}not implemented\textquotedbl{} deliverable. Two points are visible in the code itself:
+
+\begin{itemize}
+  \item The configuration keys \texttt{app.\allowbreak{}room.\allowbreak{}limits.\allowbreak{}aggregate-\allowbreak{}run-\allowbreak{}budget-\allowbreak{}ms} and \texttt{max-\allowbreak{}runs-\allowbreak{}per-\allowbreak{}session} are bound in \texttt{Room\allowbreak{}Limits\allowbreak{}Properties} but are not read anywhere (\texttt{docs/\allowbreak{}host-\allowbreak{}config.\allowbreak{}md} marks them as not started).
+  \item No endpoint switches join approval on (FR9.3). No controller ever calls \texttt{Room.\allowbreak{}set\allowbreak{}Requires\allowbreak{}Approval}.
+\end{itemize}
+
+\end{document}
