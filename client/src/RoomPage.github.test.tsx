@@ -144,7 +144,6 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
     fetchFn?: typeof fetch
     docRef?: RefObject<Y.Doc | null>
     moduleDocs?: ReadonlyMap<string, Y.Doc>
-    navigateExternal?: (url: string) => void
   }) {
     root = createRoot(container)
     act(() => {
@@ -157,7 +156,6 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
             sessionId: '11111111-1111-4111-8111-111111111111',
             fetchFn: opts.fetchFn ?? opts.githubFetchFn,
             githubFetchFn: opts.githubFetchFn,
-            navigateExternal: opts.navigateExternal,
           }}
         />,
       )
@@ -171,13 +169,12 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
     })
 
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="github-auth-controls"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="mock-monaco"]')).not.toBeNull()
     })
   }
 
-  it('shows Sign in when unauthenticated, handles sign-in & sign-out, and imports into Y.Doc without auto-running', async () => {
+  it('allows importing into Y.Doc when unauthenticated without auto-running or rendering Sign in on RoomPage', async () => {
     const docRef: RefObject<Y.Doc | null> = { current: null }
-    const navigateExternal = vi.fn()
     const runSpy = vi.fn()
     const githubFetch = vi.fn().mockImplementation(async (url: string) => {
       if (url.includes('/v1/auth/github/session')) {
@@ -185,13 +182,6 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
           ok: true,
           status: 200,
           json: async () => ({ authenticated: false, github_username: null, avatar_url: null }),
-        }
-      }
-      if (url.includes('/v1/auth/github/login')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ authorization_url: 'https://github.com/login/oauth/authorize?state=xyz' }),
         }
       }
       if (url.includes('/import')) {
@@ -217,18 +207,15 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
     await joinRoom({
       docRef,
       githubFetchFn: githubFetch as unknown as typeof fetch,
-      navigateExternal,
     })
 
-    // Unauthenticated user sees Sign in with GitHub AND can still import (FR14)
-    const loginBtn = container.querySelector('[data-testid="github-login-button"]') as HTMLButtonElement
-    expect(loginBtn).not.toBeNull()
-    await act(async () => {
-      loginBtn.click()
-    })
-    expect(navigateExternal).toHaveBeenCalledWith('https://github.com/login/oauth/authorize?state=xyz')
+    // Sign in with GitHub is now on CreateRoomScreen, not RoomPage
+    expect(container.querySelector('[data-testid="github-login-button"]')).toBeNull()
 
     // Open Import modal when editor is empty -> imports directly into Y.Doc
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="github-import-button"]')).not.toBeNull()
+    })
     const importBtn = container.querySelector('[data-testid="github-import-button"]') as HTMLButtonElement
     await act(async () => {
       importBtn.click()
@@ -247,24 +234,16 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
     await vi.waitFor(() => {
       expect(docRef.current?.getText('monaco').toString()).toBe('print("imported")')
     })
-    // Imported code never runs automatically
     expect(runSpy).not.toHaveBeenCalled()
   })
 
-  it('displays signed-in username and clears it on Sign out', async () => {
+  it('displays signed-in username badge when authenticated', async () => {
     const githubFetch = vi.fn().mockImplementation(async (url: string) => {
       if (url.includes('/v1/auth/github/session')) {
         return {
           ok: true,
           status: 200,
           json: async () => ({ authenticated: true, github_username: 'octocat', avatar_url: null }),
-        }
-      }
-      if (url.includes('/v1/auth/github/logout')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ authenticated: false, github_username: null, avatar_url: null }),
         }
       }
       return { ok: true, status: 200, json: async () => ({}) }
@@ -275,15 +254,7 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="github-user-badge"]')?.textContent).toContain('@octocat')
     })
-
-    const logoutBtn = container.querySelector('[data-testid="github-logout-button"]') as HTMLButtonElement
-    await act(async () => {
-      logoutBtn.click()
-    })
-
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="github-login-button"]')).not.toBeNull()
-    })
+    expect(container.querySelector('[data-testid="github-logout-button"]')).toBeNull()
   })
 
   it('hides Import button for Observers and non-writers, and preserves editor text on import error', async () => {
@@ -338,6 +309,9 @@ describe('RoomPage US-29: Optional GitHub login and public repo import', () => {
       docRef.current?.getText('monaco').insert(0, 'existing_code = 1')
     })
 
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="github-import-button"]')).not.toBeNull()
+    })
     const importBtn = container.querySelector('[data-testid="github-import-button"]') as HTMLButtonElement
     await act(async () => {
       importBtn.click()
