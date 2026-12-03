@@ -11,6 +11,7 @@ const mockState = vi.hoisted(() => ({
   setEOL: vi.fn(),
   setModelLanguage: vi.fn(),
   updateOptions: vi.fn(),
+  setPosition: vi.fn(),
   deltaDecorations: vi.fn(() => ['dec-1']),
   selections: [{ startLineNumber: 1, endLineNumber: 1 }] as Array<{ startLineNumber: number; endLineNumber: number }>,
   cursorListeners: [] as Array<() => void>,
@@ -45,7 +46,7 @@ vi.mock('@monaco-editor/react', () => ({
           setModel: vi.fn(),
           getSelections: () => mockState.selections,
           getPosition: () => ({ lineNumber: mockState.selections[0]?.startLineNumber ?? 1, column: 1 }),
-          setPosition: vi.fn(),
+          setPosition: mockState.setPosition,
           saveViewState: vi.fn(),
           restoreViewState: vi.fn(),
           updateOptions: mockState.updateOptions,
@@ -136,6 +137,7 @@ describe('RoomPage editor fixes', () => {
     mockState.setEOL.mockClear()
     mockState.setModelLanguage.mockClear()
     mockState.updateOptions.mockClear()
+    mockState.setPosition.mockClear()
     mockState.deltaDecorations.mockClear()
     mockState.selections = [{ startLineNumber: 1, endLineNumber: 1 }]
     mockState.cursorListeners = []
@@ -251,21 +253,14 @@ describe('RoomPage editor fixes', () => {
     })
     expect(mockState.deltaDecorations.mock.calls.length).toBe(countBefore)
 
-    // Local moves onto line 1 after peer was already on line 1 -> gets locked
+    // Local tries to land on line 1 after peer was already on line 1 -> bounced to unlocked line 2
     await act(async () => {
       mockState.selections = [{ startLineNumber: 1, endLineNumber: 1 }]
       mockState.cursorListeners.forEach((cb) => cb())
       await new Promise((r) => setTimeout(r, 5))
     })
-    expect(container.querySelector('[data-testid="line-lock-indicator"]')?.textContent).toContain('Line 1 locked by kiiirtan')
-    expect(mockState.updateOptions).toHaveBeenLastCalledWith({ readOnly: true })
-
-    // Moving local cursor back to line 2 unlocks the editor
-    await act(async () => {
-      mockState.selections = [{ startLineNumber: 2, endLineNumber: 2 }]
-      mockState.cursorListeners.forEach((cb) => cb())
-    })
-    expect(container.querySelector('[data-testid="line-lock-indicator"]')).toBeNull()
+    expect(mockState.setPosition).toHaveBeenCalledWith({ lineNumber: 2, column: 20 })
+    expect(container.querySelector('[data-testid="line-lock-indicator"]')?.textContent).toContain('Line 1 is being edited by kiiirtan')
     expect(mockState.updateOptions).toHaveBeenLastCalledWith({ readOnly: false })
 
     // Unified People palette in Pair mode matches Open mode (role lowercase with CSS capitalize, (you) lowercase)

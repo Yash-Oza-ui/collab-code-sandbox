@@ -218,3 +218,43 @@ export function findEditingPeerOnLine(
   }
   return null
 }
+
+/**
+ * Finds the nearest line in [1..totalLines] not occupied by an editing remote peer.
+ * Returns null if all existing lines are occupied (caller should append a new line).
+ */
+export function findNearestUnlockedLine(
+  targetLine: number,
+  totalLines: number,
+  remoteCursors: RemoteCursorEntry[],
+  prevLine?: number,
+): number | null {
+  const isFree = (line: number) =>
+    line >= 1 && line <= totalLines && findEditingPeerOnLine(remoteCursors, line) === null
+
+  if (prevLine !== undefined && prevLine < targetLine) {
+    for (let l = targetLine + 1; l <= totalLines; l++) {
+      if (isFree(l)) return l
+    }
+    for (let l = targetLine - 1; l >= 1; l--) {
+      if (isFree(l)) return l
+    }
+    return null
+  }
+
+  if (prevLine !== undefined && prevLine > targetLine) {
+    for (let l = targetLine - 1; l >= 1; l--) {
+      if (isFree(l)) return l
+    }
+    for (let l = targetLine + 1; l <= totalLines; l++) {
+      if (isFree(l)) return l
+    }
+    return null
+  }
+
+  for (let delta = 1; delta <= totalLines; delta++) {
+    if (isFree(targetLine + delta)) return targetLine + delta
+    if (isFree(targetLine - delta)) return targetLine - delta
+  }
+  return null
+}

@@ -96,6 +96,7 @@ import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './op
 import {
   collectRemoteCursors,
   findEditingPeerOnLine,
+  findNearestUnlockedLine,
   resolveLineLock,
   type LineLockPeer,
   type LinePresenceRecord,
@@ -399,6 +400,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const [lineLockPeer, setLineLockPeer] = useState<LineLockPeer | null>(null)
   const lineLockPeerRef = useRef<LineLockPeer | null>(null)
   lineLockPeerRef.current = lineLockPeer
+  const isRedirectingCursorRef = useRef(false)
+  const lineLockNoticeTimerRef = useRef<number | null>(null)
   const sessionIdRef = useRef<string | null>(null)
   // request_ids already shown: a result can arrive twice (own HTTP response and the room frame), first one wins
   const shownRunIdsRef = useRef<string[]>([])
@@ -407,7 +410,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const evaluateLineLock = useCallback(() => {
     const editor = editorRef.current
     const awareness = awarenessInstanceRef.current
-    if (!editor || !awareness || isEditorReadOnlyRef.current) {
+    const model = editor?.getModel()
+    if (!editor || !awareness || !model || isEditorReadOnlyRef.current) {
       if (lineLockPeerRef.current !== null) {
         lineLockPeerRef.current = null
         setLineLockPeer(null)
@@ -417,6 +421,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
       return
     }
+    if (isRedirectingCursorRef.current) return
+
     const selections =
       typeof editor.getSelections === 'function'
         ? editor.getSelections() ?? []
@@ -435,6 +441,60 @@ export default function RoomPage(props: RoomPageProps = {}) {
       remoteLinePresenceRef.current,
     )
 
+    if (nextLock !== null) {
+      const totalLines = typeof model.getLineCount === 'function' ? model.getLineCount() : 1
+      let targetLine = findNearestUnlockedLine(
+        nextLock.lineNumber,
+        totalLines,
+        remoteCursorsRef.current,
+        prevLine !== nextLock.lineNumber ? prevLine : undefined,
+      )
+
+      isRedirectingCursorRef.current = true
+      try {
+        if (targetLine === null && typeof model.applyEdits === 'function' && typeof model.getLineMaxColumn === 'function') {
+          const lastCol = model.getLineMaxColumn(totalLines)
+          model.applyEdits([
+            {
+              range: {
+                startLineNumber: totalLines,
+                startColumn: lastCol,
+                endLineNumber: totalLines,
+                endColumn: lastCol,
+              },
+              text: '\n',
+            },
+          ])
+          targetLine = totalLines + 1
+        }
+        if (targetLine !== null && typeof editor.setPosition === 'function') {
+          const targetCol = typeof model.getLineMaxColumn === 'function' ? model.getLineMaxColumn(targetLine) : 1
+          editor.setPosition({ lineNumber: targetLine, column: targetCol })
+          localLinePresenceRef.current = { line: targetLine, since: Date.now() }
+          awareness.setLocalStateField('line_lock', {
+            startLine: targetLine,
+            endLine: targetLine,
+            since: localLinePresenceRef.current.since,
+          })
+        }
+      } finally {
+        isRedirectingCursorRef.current = false
+      }
+
+      lineLockPeerRef.current = nextLock
+      setLineLockPeer(nextLock)
+      if (lineLockNoticeTimerRef.current !== null) {
+        window.clearTimeout(lineLockNoticeTimerRef.current)
+      }
+      lineLockNoticeTimerRef.current = window.setTimeout(() => {
+        lineLockNoticeTimerRef.current = null
+        lineLockPeerRef.current = null
+        setLineLockPeer(null)
+      }, 2500)
+      editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
+      return
+    }
+
     if (selections.length > 0) {
       const selStart = Math.min(selections[0].startLineNumber, selections[0].endLineNumber)
       const selEnd = Math.max(selections[0].startLineNumber, selections[0].endLineNumber)
@@ -452,16 +512,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
     }
 
-    const prevLock = lineLockPeerRef.current
-    if (
-      prevLock?.lineNumber !== nextLock?.lineNumber ||
-      prevLock?.memberId !== nextLock?.memberId ||
-      prevLock?.displayName !== nextLock?.displayName
-    ) {
-      lineLockPeerRef.current = nextLock
-      setLineLockPeer(nextLock)
-    }
-    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || nextLock !== null })
+    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
   }, [])
 
   const renderRemoteCursorLabels = useCallback(() => {
@@ -565,12 +616,19 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 position: entry.position,
                 preference: [monacoRef.current?.editor?.ContentWidgetPositionPreference?.EXACT ?? 0],
               }),
-              allowEditorOverflow: true,
+              allowEditorOverflow: false,
             },
           }
           remoteCursorWidgetsRef.current.set(cursor.clientId, entry)
           editor.addContentWidget(entry.widget)
           editor.layoutContentWidget(entry.widget)
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              if (remoteCursorWidgetsRef.current.get(cursor.clientId) === entry) {
+                editor.layoutContentWidget(entry.widget)
+              }
+            })
+          }
         }
       }
 
@@ -852,12 +910,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
     onDisplayNameAcceptedRef.current = onDisplayNameAccepted
   }, [onDisplayNameAccepted])
 
-  // Dynamically update Monaco Editor readOnly state if role, edit permissions (Pair, US-36), write access (Open, US-43), or line lock change while editor is mounted
+  // Dynamically update Monaco Editor readOnly state if role, edit permissions (Pair, US-36), or write access (Open, US-43) change while editor is mounted
   useEffect(() => {
     if (editorRef.current) {
-      editorRef.current.updateOptions({ readOnly: isEditorReadOnly || lineLockPeer !== null })
+      editorRef.current.updateOptions({ readOnly: isEditorReadOnly })
     }
-  }, [isEditorReadOnly, lineLockPeer])
+  }, [isEditorReadOnly])
 
   // Keep Monaco model language synced when Pair mode language changes
   useEffect(() => {
@@ -2933,7 +2991,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                       fontWeight: 600,
                     }}
                   >
-                    Line {lineLockPeer.lineNumber} locked by {lineLockPeer.displayName} (press Enter for new line)
+                    Line {lineLockPeer.lineNumber} is being edited by {lineLockPeer.displayName} — moved to an unlocked line
                   </span>
                 )}
                 {isOpenMode && activePresence
@@ -3119,55 +3177,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
                         if (!model || !pos) return
                         const keyCode = e.keyCode
-                        const enterKey = monacoArg?.KeyCode?.Enter ?? 3
                         const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
                         const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
-
-                        if (lineLockPeerRef.current !== null) {
-                          if (keyCode === enterKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            const lineMaxCol = model.getLineMaxColumn(pos.lineNumber)
-                            model.applyEdits([
-                              {
-                                range: {
-                                  startLineNumber: pos.lineNumber,
-                                  startColumn: lineMaxCol,
-                                  endLineNumber: pos.lineNumber,
-                                  endColumn: lineMaxCol,
-                                },
-                                text: '\n',
-                              },
-                            ])
-                            editor.setPosition({ lineNumber: pos.lineNumber + 1, column: 1 })
-                            return
-                          }
-
-                          const navKeyCodes = new Set([
-                            monacoArg?.KeyCode?.LeftArrow ?? 15,
-                            monacoArg?.KeyCode?.UpArrow ?? 16,
-                            monacoArg?.KeyCode?.RightArrow ?? 17,
-                            monacoArg?.KeyCode?.DownArrow ?? 18,
-                            monacoArg?.KeyCode?.PageUp ?? 11,
-                            monacoArg?.KeyCode?.PageDown ?? 12,
-                            monacoArg?.KeyCode?.End ?? 13,
-                            monacoArg?.KeyCode?.Home ?? 14,
-                            monacoArg?.KeyCode?.Escape ?? 9,
-                            monacoArg?.KeyCode?.Shift ?? 4,
-                            monacoArg?.KeyCode?.Ctrl ?? 5,
-                            monacoArg?.KeyCode?.Alt ?? 6,
-                            monacoArg?.KeyCode?.Meta ?? 57,
-                          ])
-                          const isCopyOrSelectAll = (e.ctrlKey || e.metaKey) && (
-                            keyCode === (monacoArg?.KeyCode?.KeyC ?? 33) ||
-                            keyCode === (monacoArg?.KeyCode?.KeyA ?? 31)
-                          )
-                          if (!navKeyCodes.has(keyCode) && !isCopyOrSelectAll) {
-                            e.preventDefault()
-                            e.stopPropagation()
-                          }
-                          return
-                        }
 
                         if (keyCode === backspaceKey && pos.column === 1 && pos.lineNumber > 1) {
                           const prevPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber - 1)

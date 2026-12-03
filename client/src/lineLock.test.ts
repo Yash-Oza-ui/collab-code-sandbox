@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import {
   collectRemoteCursors,
   findEditingPeerOnLine,
+  findNearestUnlockedLine,
   resolveLineLock,
   type LinePresenceRecord,
 } from './lineLock'
@@ -119,5 +120,28 @@ describe('lineLock', () => {
 
     expect(cursors).toHaveLength(1)
     expect(cursors[0]).toMatchObject({ memberId: 'm_peer', isWriting: true, headLine: 1 })
+  })
+
+  it('finds the nearest unlocked line in movement direction or null when all lines are occupied', () => {
+    const cursors = [
+      {
+        clientId: 2,
+        memberId: 'm_peer',
+        displayName: 'oza',
+        colorIndex: 1,
+        isWriting: true,
+        headLine: 2,
+        headColumn: 1,
+        startLine: 2,
+        endLine: 2,
+      },
+    ]
+
+    expect(findNearestUnlockedLine(2, 3, cursors, 1)).toBe(3)
+    expect(findNearestUnlockedLine(2, 3, cursors, 3)).toBe(1)
+    expect(findNearestUnlockedLine(2, 2, cursors, 1)).toBe(1)
+
+    const oneLineCursors = [{ ...cursors[0], headLine: 1, startLine: 1, endLine: 1 }]
+    expect(findNearestUnlockedLine(1, 1, oneLineCursors, 1)).toBeNull()
   })
 })
