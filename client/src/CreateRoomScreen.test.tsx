@@ -26,12 +26,28 @@ describe('CreateRoomScreen', () => {
     vi.unstubAllGlobals()
   })
 
-  async function renderScreen(createRoomFn: (choice: CreateRoomChoice) => Promise<CreatedRoom>) {
+  const defaultGithubFetch = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ authenticated: false, github_username: null, avatar_url: null }),
+  }) as unknown as typeof fetch
+
+  async function renderScreen(
+    createRoomFn: (choice: CreateRoomChoice) => Promise<CreatedRoom>,
+    extra?: { githubFetchFn?: typeof fetch; navigateExternal?: (url: string) => void },
+  ) {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
     await act(async () => {
-      root?.render(<CreateRoomScreen createRoomFn={createRoomFn} origin={ORIGIN} />)
+      root?.render(
+        <CreateRoomScreen
+          createRoomFn={createRoomFn}
+          origin={ORIGIN}
+          githubFetchFn={extra?.githubFetchFn ?? defaultGithubFetch}
+          navigateExternal={extra?.navigateExternal}
+        />,
+      )
     })
   }
 
@@ -145,5 +161,59 @@ describe('CreateRoomScreen', () => {
       button('Copy link').click()
     })
     expect(container?.textContent).toContain('copy it manually')
+  })
+  
+  it('shows Sign in with GitHub when unauthenticated and starts OAuth flow', async () => {
+    const navigateExternal = vi.fn()
+    const githubFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/v1/auth/github/session')) {
+        return { ok: true, status: 200, json: async () => ({ authenticated: false, github_username: null, avatar_url: null }) }
+      }
+      if (url.includes('/v1/auth/github/login')) {
+        return { ok: true, status: 200, json: async () => ({ authorization_url: 'https://github.com/login/oauth/authorize?state=xyz' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    await renderScreen(vi.fn(), {
+      githubFetchFn: githubFetch as unknown as typeof fetch,
+      navigateExternal,
+    })
+
+    const loginBtn = container?.querySelector('[data-testid="github-login-button"]') as HTMLButtonElement
+    expect(loginBtn).not.toBeNull()
+    await act(async () => {
+      loginBtn.click()
+    })
+    expect(navigateExternal).toHaveBeenCalledWith('https://github.com/login/oauth/authorize?state=xyz')
+  })
+
+  it('displays signed-in GitHub username and clears it on Sign out', async () => {
+    const githubFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/v1/auth/github/session')) {
+        return { ok: true, status: 200, json: async () => ({ authenticated: true, github_username: 'octocat', avatar_url: null }) }
+      }
+      if (url.includes('/v1/auth/github/logout')) {
+        return { ok: true, status: 200, json: async () => ({ authenticated: false, github_username: null, avatar_url: null }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    await renderScreen(vi.fn(), {
+      githubFetchFn: githubFetch as unknown as typeof fetch,
+    })
+
+    await vi.waitFor(() => {
+      expect(container?.querySelector('[data-testid="github-user-badge"]')?.textContent).toContain('@octocat')
+    })
+
+    const logoutBtn = container?.querySelector('[data-testid="github-logout-button"]') as HTMLButtonElement
+    await act(async () => {
+      logoutBtn.click()
+    })
+
+    await vi.waitFor(() => {
+      expect(container?.querySelector('[data-testid="github-login-button"]')).not.toBeNull()
+    })
   })
 })
