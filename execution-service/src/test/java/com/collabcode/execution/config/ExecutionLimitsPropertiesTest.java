@@ -92,4 +92,10 @@ class ExecutionLimitsPropertiesTest {
     void compileMemoryMb_hasConfiguredValue() {
         assertThat(limits.getCompileMemoryMb()).isGreaterThanOrEqualTo(256);
     }
+
+    @Test
+    @DisplayName("max-concurrent-compiles bounds compile concurrency (NFR4.5, DR3)")
+    void maxConcurrentCompiles_hasBoundedDefault() {
+        assertThat(limits.getMaxConcurrentCompiles()).isBetween(1, 2);
+    }
 }

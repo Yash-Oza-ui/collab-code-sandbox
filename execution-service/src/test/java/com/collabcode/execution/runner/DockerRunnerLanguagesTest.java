@@ -21,7 +21,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -453,6 +458,72 @@ class DockerRunnerLanguagesTest {
         assertEquals("2", batch.get(0).getStdout().trim());
         assertEquals(0, batch.get(1).getExitCode());
         assertEquals("5", batch.get(1).getStdout().trim());
+    }
+
+    @Test
+    @DisplayName("Concurrent compilations are capped at maxConcurrentCompiles and release permits on completion or failure")
+    void compileStage_capsConcurrentCompilesAndReleasesPermits() throws Exception {
+        limits.setMaxConcurrentCompiles(2);
+        AtomicInteger activeNow = new AtomicInteger(0);
+        AtomicInteger peakActive = new AtomicInteger(0);
+        CountDownLatch twoEntered = new CountDownLatch(2);
+        CountDownLatch allowProceed = new CountDownLatch(1);
+
+        DockerRunner concurrentRunner = new DockerRunner(limits, languageProperties) {
+            @Override
+            protected Process startCompileProcess(List<String> dockerArgs) {
+                int current = activeNow.incrementAndGet();
+                peakActive.accumulateAndGet(current, Math::max);
+                twoEntered.countDown();
+                try {
+                    allowProceed.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return new FakeProcess(true, 1, "simulated compile failure") {
+                    @Override
+                    public int exitValue() {
+                        activeNow.decrementAndGet();
+                        return 1;
+                    }
+                };
+            }
+
+            @Override
+            protected void stopContainer(String containerName) {}
+        };
+
+        assertEquals(2, concurrentRunner.getMaxConcurrentCompiles());
+
+        int totalRequests = 5;
+        ExecutorService pool = Executors.newFixedThreadPool(totalRequests);
+        try {
+            List<Future<ExecutionResult>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < totalRequests; i++) {
+                futures.add(pool.submit(() -> concurrentRunner.execute(new RunSpec(
+                        "cpp",
+                        List.of(new RunFile("main.cpp", "int main() { return 0; }")),
+                        "main.cpp",
+                        ""
+                ))));
+            }
+
+            assertTrue(twoEntered.await(5, TimeUnit.SECONDS), "Two compiles should enter concurrently");
+            // Give the remaining 3 threads a brief moment so any missing gate would overshoot 2.
+            Thread.sleep(150);
+            assertEquals(2, peakActive.get(), "Peak concurrent compiles must never exceed maxConcurrentCompiles");
+            assertEquals(2, concurrentRunner.getActiveCompiles());
+
+            allowProceed.countDown();
+            for (Future<ExecutionResult> f : futures) {
+                ExecutionResult res = f.get(10, TimeUnit.SECONDS);
+                assertEquals("compile_error", res.getFailureKind());
+            }
+            assertEquals(0, concurrentRunner.getActiveCompiles(), "All compile permits must be released after failure");
+        } finally {
+            allowProceed.countDown();
+            pool.shutdownNow();
+        }
     }
 
     private static boolean dockerCommandSucceeds(String... args) {

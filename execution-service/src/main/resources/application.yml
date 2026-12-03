@@ -64,6 +64,8 @@ app:
       memory-mb: 128
       # NFR4.5 / DR3 – maximum memory per compile-stage container (megabytes, swap disabled)
       compile-memory-mb: 1024
+      # NFR4.5 / DR3 – maximum number of compile-stage containers running concurrently
+      max-concurrent-compiles: 2
       # DR3 / DR5 / US-73 – maximum memory per container for sanitizer runs (megabytes)
       sanitizer-memory-mb: 512
       # NFR4.3 – maximum number of processes / threads inside the container

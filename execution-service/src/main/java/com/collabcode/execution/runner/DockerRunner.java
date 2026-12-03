@@ -26,6 +26,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -62,6 +63,8 @@ public class DockerRunner implements CodeRunner {
 
     private final ExecutionLimitsProperties limits;
     private final ExecutionLanguageProperties languageProperties;
+    private final Semaphore compileSemaphore;
+    private final int maxConcurrentCompiles;
 
     public DockerRunner(ExecutionLimitsProperties limits) {
         this(limits, new ExecutionLanguageProperties());
@@ -71,6 +74,18 @@ public class DockerRunner implements CodeRunner {
     public DockerRunner(ExecutionLimitsProperties limits, ExecutionLanguageProperties languageProperties) {
         this.limits = limits;
         this.languageProperties = (languageProperties != null) ? languageProperties : new ExecutionLanguageProperties();
+        this.maxConcurrentCompiles = (limits != null && limits.getMaxConcurrentCompiles() > 0)
+                ? limits.getMaxConcurrentCompiles()
+                : 1;
+        this.compileSemaphore = new Semaphore(this.maxConcurrentCompiles, true);
+    }
+
+    int getMaxConcurrentCompiles() {
+        return maxConcurrentCompiles;
+    }
+
+    int getActiveCompiles() {
+        return maxConcurrentCompiles - compileSemaphore.availablePermits();
     }
 
     private record CapturedOutput(String text, boolean truncated) {}
@@ -265,6 +280,7 @@ public class DockerRunner implements CodeRunner {
             String entryFile,
             boolean isSanitizer
     ) throws Exception {
+        compileSemaphore.acquire();
         Process compileProcess = null;
         try {
             long compileStart = System.nanoTime();
@@ -355,6 +371,7 @@ public class DockerRunner implements CodeRunner {
             return new CompileOutcome(compileTimeMs, null);
         } finally {
             cleanupAfterExecution(compileProcess, compileContainerName, null);
+            compileSemaphore.release();
         }
     }
 
@@ -1381,6 +1398,12 @@ public class DockerRunner implements CodeRunner {
         if (limits.getCompileMemoryMb() < 4) {
             throw new IllegalArgumentException(
                     "Configured compile memory limit too small: " + limits.getCompileMemoryMb() + "MB"
+            );
+        }
+
+        if (limits.getMaxConcurrentCompiles() < 1) {
+            throw new IllegalArgumentException(
+                    "Configured max concurrent compiles too small: " + limits.getMaxConcurrentCompiles()
             );
         }
 
