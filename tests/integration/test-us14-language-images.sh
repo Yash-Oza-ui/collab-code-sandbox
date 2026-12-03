@@ -84,6 +84,25 @@ else
   exit 1
 fi
 
+# C++ with <bits/stdc++.h> compiles and runs without OOM-killing cc1plus
+cpp_bits_code='#include <bits/stdc++.h>
+int main() {
+    std::vector<int> v = {3, 1, 2};
+    std::sort(v.begin(), v.end());
+    std::cout << v[0] << "," << v[1] << "," << v[2] << std::endl;
+    return 0;
+}'
+resp_cpp_bits=$(send_run_request "0b9d2f3e-7a41-4c58-9e1b-5d3c8a6f2e10" "cpp" "main.cpp" "$cpp_bits_code")
+status_cpp_bits=$(echo "$resp_cpp_bits" | grep "HTTP_STATUS" | cut -d':' -f2)
+body_cpp_bits=$(echo "$resp_cpp_bits" | grep -v "HTTP_STATUS")
+
+if [ "$status_cpp_bits" = "200" ] && echo "$body_cpp_bits" | grep -q '"exit_code":0' && echo "$body_cpp_bits" | grep -q '1,2,3'; then
+  pass "cpp-bits-stdcpp" "POST /v1/runs with C++ <bits/stdc++.h> compiles and exits 0"
+else
+  fail "cpp-bits-stdcpp" "expected 200 with exit_code 0 and stdout 1,2,3, got $status_cpp_bits: $body_cpp_bits"
+  exit 1
+fi
+
 # C++ compile error returns failure_kind: "compile_error" (NFR4.5)
 cpp_err_code='#include <iostream>
 int main() {

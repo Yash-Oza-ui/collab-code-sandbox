@@ -140,5 +140,11 @@ class DockerRunnerSanitizerTest {
         List<String> customCmd = pbCustom.command();
         int memIdxCustom = customCmd.indexOf("--memory");
         assertEquals("256m", customCmd.get(memIdxCustom + 1));
+
+        // Compile stage uses max(compileMemoryMb, sanitizerMemoryMb) for sanitizer builds
+        limits.setCompileMemoryMb(512);
+        limits.setSanitizerMemoryMb(768);
+        assertEquals(512, runner.resolveCompileMemoryMb(false));
+        assertEquals(768, runner.resolveCompileMemoryMb(true));
     }
 }

@@ -86,4 +86,16 @@ class ExecutionLimitsPropertiesTest {
     void sanitizerMemoryMb_hasConfiguredValue() {
         assertThat(limits.getSanitizerMemoryMb()).isGreaterThanOrEqualTo(128);
     }
+
+    @Test
+    @DisplayName("compile-memory-mb has a configured value >= 256 MB (NFR4.5, DR3)")
+    void compileMemoryMb_hasConfiguredValue() {
+        assertThat(limits.getCompileMemoryMb()).isGreaterThanOrEqualTo(256);
+    }
+
+    @Test
+    @DisplayName("max-concurrent-compiles bounds compile concurrency (NFR4.5, DR3)")
+    void maxConcurrentCompiles_hasBoundedDefault() {
+        assertThat(limits.getMaxConcurrentCompiles()).isBetween(1, 2);
+    }
 }

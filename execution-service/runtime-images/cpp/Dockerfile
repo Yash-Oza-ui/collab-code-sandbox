@@ -36,6 +36,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libubsan1 \
  && rm -rf /var/lib/apt/lists/*
 
+# ---- Precompiled <bits/stdc++.h> headers ----
+# Precompile <bits/stdc++.h> for both normal (-O2 -std=c++20) and sanitizer
+# (-fsanitize=address,undefined -g -O1 -std=c++20) builds so cc1plus stays
+# fast and well within compile memory/time limits when user code includes it.
+RUN STDC_HEADER=$(find /usr/include -path '*/bits/stdc++.h' -print -quit) \
+ && test -n "$STDC_HEADER" \
+ && mkdir -p "${STDC_HEADER}.gch" \
+ && g++ -O2 -std=c++20 -x c++-header "$STDC_HEADER" -o "${STDC_HEADER}.gch/O2-cpp20.gch" \
+ && g++ -fsanitize=address,undefined -g -O1 -std=c++20 -x c++-header "$STDC_HEADER" -o "${STDC_HEADER}.gch/san-cpp20.gch" \
+ && chmod 755 "${STDC_HEADER}.gch" \
+ && chmod 644 "${STDC_HEADER}.gch"/*.gch
+
 # ---- Non-root user (NFR3.2) ----
 RUN groupadd --gid 1001 sandbox \
  && useradd --uid 1001 --gid sandbox --no-create-home --shell /usr/sbin/nologin sandbox
