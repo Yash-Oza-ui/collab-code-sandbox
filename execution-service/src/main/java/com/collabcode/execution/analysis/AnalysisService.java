@@ -52,6 +52,7 @@ public class AnalysisService {
             ObjectMapper objectMapper,
             @Autowired(required = false) com.collabcode.execution.store.RunResultStore runResultStore) {
         this(properties, broadcastService, objectMapper, HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(Math.max(1, properties.getTimeoutSeconds())))
                 .build(), Executors.newCachedThreadPool(), runResultStore);
     }

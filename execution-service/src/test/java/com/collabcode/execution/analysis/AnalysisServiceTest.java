@@ -416,4 +416,39 @@ class AnalysisServiceTest {
         assertThat(result.getResult()).containsEntry("patch_runtime_ms", 6.0);
         assertThat(result.getResult()).containsEntry("analysis_message", "Time complexity estimated as O(n^2).");
     }
+
+    @Test
+    @DisplayName("Default HttpClient uses HTTP/1.1 without h2c upgrade headers so Uvicorn accepts requests")
+    void testDefaultHttpClientUsesHttp11WithoutH2cUpgrade() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> upgradeHeader = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> protocol = new java.util.concurrent.atomic.AtomicReference<>();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/analyses/complexity", exchange -> {
+            upgradeHeader.set(exchange.getRequestHeaders().getFirst("Upgrade"));
+            protocol.set(exchange.getProtocol());
+            byte[] response = """
+                    {"request_id":"req-h11","analysis_id":"an-h11","task":"complexity",
+                     "estimated_complexity":"O(n)","growth_rate":1.0,
+                     "message":"Time complexity estimated as O(n).",
+                     "ai_step":{"status":"skipped","error_code":null}}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            try (var out = exchange.getResponseBody()) { out.write(response); }
+        });
+        server.start();
+        try {
+            properties.setUrl("http://127.0.0.1:" + server.getAddress().getPort());
+            AnalysisService defaultClientService = new AnalysisService(properties, broadcastService, objectMapper, null);
+            AnalysisResultMessage result = defaultClientService.performAnalysis(
+                    "req-h11", "an-h11", "room-1", "sess-1", "room",
+                    "complexity", "python", false, true, Collections.emptyMap()
+            );
+            assertThat(upgradeHeader.get()).isNull();
+            assertThat(protocol.get()).isEqualTo("HTTP/1.1");
+            assertThat(result.getStatus()).isEqualTo("ok");
+        } finally {
+            server.stop(0);
+        }
+    }
 }

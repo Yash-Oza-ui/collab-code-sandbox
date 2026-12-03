@@ -226,7 +226,7 @@ async def query_local_model(
 def _extract_code_block(answer: str) -> str:
     """Extract runnable source code if the model wrapped its response in markdown fences."""
     text = answer.strip()
-    match = re.search(r"```[a-zA-Z0-9_+#-]*\s*\n([\s\S]*?)\n```", text)
+    match = re.search(r"```[a-zA-Z0-9_+#-]*[ \t]*\r?\n([\s\S]*?)```", text)
     if match:
         extracted = match.group(1).strip()
         if extracted:

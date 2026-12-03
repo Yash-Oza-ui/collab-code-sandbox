@@ -361,4 +361,92 @@ describe('Screen 5 InsightsView', () => {
     expect(container.textContent).toContain('Could not estimate time complexity')
     expect(container.textContent).not.toContain('n = 1,000')
   })
+
+  it('does not claim Verified when backend reports verified: false with patch_runtime_ms', () => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-5"
+          language="python"
+          getCode={() => 'print(1)'}
+          roomAiEnabled={true}
+          consent={true}
+          activeRun={null}
+          analysisResults={{
+            reqUnverified: {
+              type: 'analysis-result',
+              request_id: 'reqUnverified',
+              analysis_id: 'ar3',
+              room_id: 'room-insights-5',
+              task: 'complexity',
+              status: 'ok',
+              ai_step: { status: 'ok', error_code: null },
+              message: 'Time complexity estimated as O(1).',
+              result: {
+                estimated_complexity: 'O(1)',
+                growth_rate: 0.0,
+                medians: { '100': 17.0, '200': 17.2, '400': 17.1 },
+                suggested_fix: 'print(2)',
+                verified: false,
+                original_runtime_ms: 17.1,
+                patch_runtime_ms: 17.0,
+                verification_reason: 'Output mismatch on input \'100\': fix produced different output than original code.',
+              },
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Verified:')
+    expect(container.textContent).toContain("Output mismatch on input '100'")
+  })
+
+  it('does not show Estimated complexity: O(1) when fit is poor and nested_loops rule fired', () => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-6"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={false}
+          activeRun={null}
+          analysisResults={{
+            reqPoorFit: {
+              type: 'analysis-result',
+              request_id: 'reqPoorFit',
+              analysis_id: 'ar4',
+              room_id: 'room-insights-6',
+              task: 'complexity',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'CONSENT_MISSING' },
+              message: 'AI analysis is unavailable because AI consent is turned off.',
+              result: {
+                estimated_complexity: 'O(1)',
+                growth_rate: -0.02,
+                r2_score: 0.357,
+                is_poor_fit: true,
+                medians: { '100': 18.0, '200': 17.0, '400': 17.0 },
+                slow_patterns: [
+                  {
+                    pattern: 'nested_loops',
+                    line: 2,
+                    message: 'Nested loop detected at line 2: potential quadratic time complexity O(n^2).',
+                  },
+                ],
+              },
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Estimated complexity: O(1)')
+    expect(container.textContent).toContain('Potential complexity: O(n^2)')
+  })
 })

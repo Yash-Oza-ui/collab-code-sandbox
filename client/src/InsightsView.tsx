@@ -180,6 +180,10 @@ export default function InsightsView({
   const compPatterns = Array.isArray(compResult?.slow_patterns)
     ? (compResult.slow_patterns as Array<{ pattern?: string; line?: number; message?: string }>)
     : []
+  const hasNestedLoopRule = compPatterns.some((p) => p.pattern === 'nested_loops')
+  const isInconclusiveFlatFit = Boolean(
+    compResult?.is_poor_fit === true && compGrowth !== null && compGrowth < 0.2,
+  )
   const compMediansRaw = compResult?.medians
   const compMedianEntries = compMediansRaw && typeof compMediansRaw === 'object' && !Array.isArray(compMediansRaw)
     ? Object.entries(compMediansRaw as Record<string, unknown>)
@@ -216,6 +220,11 @@ export default function InsightsView({
     ? compResult.verification_reason.trim()
     : null
   const compTimeoutAt = compResult?.timeout_at_size ?? compResult?.projected_timeout_input_size
+  const backendVerifiedFlag = typeof compResult?.verified === 'boolean'
+    ? compResult.verified
+    : typeof complexityRes?.ai_step?.verified === 'boolean'
+      ? (complexityRes.ai_step.verified as boolean)
+      : null
   const backendVerifiedMs = typeof compResult?.patch_runtime_ms === 'number'
     ? Math.round(compResult.patch_runtime_ms)
     : typeof complexityRes?.ai_step?.patch_runtime_ms === 'number'
@@ -227,7 +236,7 @@ export default function InsightsView({
       ? Math.round(complexityRes.ai_step.original_runtime_ms as number)
       : null
   const verifiedText = verifyState.text
-    || (backendVerifiedMs !== null
+    || (backendVerifiedFlag !== false && backendVerifiedMs !== null
       ? backendOrigMs !== null
         ? `Verified: ${backendVerifiedMs} ms instead of ${backendOrigMs} ms`
         : `Verified: ${backendVerifiedMs} ms`
@@ -391,7 +400,11 @@ export default function InsightsView({
             <>
               <h2>
                 {compResult?.estimated_complexity && compResult.estimated_complexity !== 'no estimate'
-                  ? `Estimated complexity: ${String(compResult.estimated_complexity)}`
+                  ? isInconclusiveFlatFit
+                    ? hasNestedLoopRule
+                      ? 'Potential complexity: O(n^2) (nested loop detected)'
+                      : 'Timing inconclusive (possible O(1) or startup noise)'
+                    : `Estimated complexity: ${String(compResult.estimated_complexity)}`
                   : complexityRes
                     ? 'Could not estimate time complexity'
                     : 'Double the input, wait four times longer'}
