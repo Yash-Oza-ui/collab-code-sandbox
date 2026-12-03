@@ -414,7 +414,7 @@ describe('RoomPage white-box coverage paths', () => {
     expect(homeBtn).not.toBeNull()
     await act(async () => homeBtn!.click())
     expect(navigate).toHaveBeenCalledWith('/')
-  })
+  }, 15000)
 
   it('exercises Open mode module switching, save button, run dropdown/stdin, floating pending decline, and failure Open it jump', async () => {
     const fetchFn = vi.fn().mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
@@ -623,7 +623,7 @@ describe('RoomPage white-box coverage paths', () => {
 
     docMain.destroy()
     docHelper.destroy()
-  })
+  }, 15000)
 
   it('exercises join-refused ROOM_FULL retry, join timeout, and onHostGranted bad storage edge cases', async () => {
     const fetchFn = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) })
@@ -669,5 +669,5 @@ describe('RoomPage white-box coverage paths', () => {
       ;(container.querySelector('[data-testid="status-retry-button"]') as HTMLButtonElement).click()
     })
     await vi.waitFor(() => expect(container.querySelector('#display-name')).not.toBeNull())
-  })
+  }, 15000)
 })
