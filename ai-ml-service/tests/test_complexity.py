@@ -916,3 +916,94 @@ def test_mixed_timeout_and_failure_across_inputs_prioritizes_execution_failure(c
     assert "failed to compile or crashed" in body["ai_step"]["verification_reason"].lower()
     assert "exit code 2" in body["ai_step"]["verification_reason"].lower()
 
+
+def test_complexity_returns_medians_and_strips_markdown_fences_from_fix(client):
+    """POST /v1/analyses/complexity returns measured medians and strips markdown fences from AI fix."""
+    from unittest.mock import AsyncMock
+    from app.llm.client import get_default_llm_client, set_default_llm_client
+
+    orig_client = get_default_llm_client()
+    mock_llm = AsyncMock()
+    mock_llm.complete = AsyncMock(
+        return_value="Use the formula:\n```python\nn = int(input())\nprint(n * n)\n```\nDone."
+    )
+    set_default_llm_client(mock_llm)
+    try:
+        runner = StubMeasurementRunner(
+            code_overrides={
+                "for i in range": {"growth_type": "quadratic", "base_time_ms": 10.0},
+                "print(n * n)": {"growth_type": "constant", "base_time_ms": 1.0},
+            }
+        )
+        set_measurement_runner(runner)
+
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "req-medians-fix-1",
+                "room_id": "room-medians-1",
+                "analysis_id": "an-medians-1",
+                "request_type": "complexity",
+                "language": "python",
+                "consent": True,
+                "ai_enabled": True,
+                "rules_first": False,
+                "code": "n = int(input())\nfor i in range(n):\n    for j in range(n):\n        pass",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["medians"] == {"100": 10.0, "200": 40.0, "400": 160.0}
+        assert body["ai_step"]["status"] == "ok"
+        assert body["ai_step"]["suggested_fix"] == "n = int(input())\nprint(n * n)"
+        assert body["ai_step"]["verified"] is True
+    finally:
+        set_default_llm_client(orig_client)
+
+
+def test_complexity_scales_up_when_startup_overhead_dominates_small_inputs(client):
+    """When default [100, 200, 400] is flat due to startup overhead, adaptive probing resolves O(n^2)."""
+    from app.internal_runner import InternalMeasurementResult, MeasurementRunItem
+
+    class StartupOverheadRunner:
+        async def run_measurement(self, request_id, room_id, language, code, inputs, repeats=3):
+            runs = []
+            meas = []
+            for inp in inputs:
+                n = int(inp)
+                ms = round(17.0 + (n * n) * 0.000025, 3)
+                rts = [ms for _ in range(repeats)]
+                runs.append(MeasurementRunItem(input=inp, runtimes_ms=rts, output=str(n * n)))
+                meas.append(MeasurementItem(input_size=n, runtimes_ms=rts))
+            return InternalMeasurementResult(
+                request_id=request_id,
+                purpose="measurement",
+                completed_runs=runs,
+                measurements=meas,
+                total_runs_completed=len(inputs) * repeats,
+                total_runs_requested=len(inputs) * repeats,
+            )
+
+    set_measurement_runner(StartupOverheadRunner())
+    resp = client.post(
+        "/v1/analyses/complexity",
+        json={
+            "request_id": "req-scale-startup-1",
+            "room_id": "room-scale-1",
+            "analysis_id": "an-scale-1",
+            "request_type": "complexity",
+            "language": "python",
+            "consent": False,
+            "ai_enabled": False,
+            "code": "n = int(input())\nfor i in range(n):\n    for j in range(n):\n        pass",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["estimated_complexity"] == "O(n^2)"
+    assert body["growth_rate"] >= 1.8
+    assert body["r2_score"] > 0.95
+    assert "2500" in body["medians"]
+
+
+

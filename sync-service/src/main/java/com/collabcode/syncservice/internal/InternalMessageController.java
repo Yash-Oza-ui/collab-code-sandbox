@@ -554,7 +554,7 @@ public class InternalMessageController {
                     "Missing or invalid internal token.", null);
         }
 
-        int deleted = runRecordStore != null ? runRecordStore.deleteByRoom(roomId) : 0;
+        int deleted = runRecordStore != null ? runRecordStore.purgeRoom(roomId) : 0;
         log.info("Internal run-record delete: room={} deleted={}", roomId, deleted);
 
         Map<String, Object> resp = new LinkedHashMap<>();
@@ -634,10 +634,15 @@ public class InternalMessageController {
             return null;
         }
 
-        // Runner display name: read ONLY runner.display_name; never persist session_id
+        // Runner display name and public member_id only; never persist session_id
         String runnerDisplayName = "";
+        String runnerMemberId = null;
         JsonNode runnerNode = node.get("runner");
         if (runnerNode != null) {
+            if (runnerNode.isObject() && runnerNode.hasNonNull("member_id")
+                    && runnerNode.get("member_id").isTextual()) {
+                runnerMemberId = runnerNode.get("member_id").asText();
+            }
             if (runnerNode.isObject() && runnerNode.hasNonNull("display_name")
                     && runnerNode.get("display_name").isTextual()) {
                 runnerDisplayName = runnerNode.get("display_name").asText();
@@ -729,6 +734,7 @@ public class InternalMessageController {
 
         return new RunRecord(
                 roomId,
+                runnerMemberId,
                 runnerDisplayName,
                 ranAt,
                 language,

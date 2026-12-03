@@ -1,5 +1,10 @@
 package com.collabcode.syncservice.run;
 
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.PersistenceUnavailableException;
+import com.collabcode.syncservice.persistence.RoomPersistence;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -22,6 +27,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Keyed by room so records can be deleted atomically with the room (FR32, US-56).
  * Supports queries by room and {@code input_hash} with newest-first ordering
  * for room-scoped run-history queries (US-52 / US-68).
+ *
+ * <p>Write-through (docs/decisions/persistence.md): a new record is inserted into
+ * PostgreSQL ({@code run_record}, {@code run_saved_version}) and kept here as the
+ * read copy. The run has already happened, so delivering its result must not fail
+ * because of the database: a failed insert is logged and the record is still kept
+ * in memory.
  */
 @Component
 public class RunRecordStore {
@@ -36,8 +47,16 @@ public class RunRecordStore {
     };
 
     private final Map<String, List<StoredEntry>> recordsByRoom = new ConcurrentHashMap<>();
+    private static final Logger log = LoggerFactory.getLogger(RunRecordStore.class);
+
     private final AtomicLong sequenceGenerator = new AtomicLong(0);
     private final Clock clock;
+    private RoomPersistence persistence = NoOpRoomPersistence.INSTANCE;
+
+    @Autowired(required = false)
+    public void setPersistence(RoomPersistence persistence) {
+        this.persistence = persistence;
+    }
 
     @Autowired
     public RunRecordStore() {
@@ -57,8 +76,15 @@ public class RunRecordStore {
             return;
         }
         long seq = sequenceGenerator.incrementAndGet();
-        Instant ranAt = parseInstantOrNull(record.getRanAt());
-        StoredEntry entry = new StoredEntry(record, ranAt != null ? ranAt : clock.instant(), seq);
+        Instant parsed = parseInstantOrNull(record.getRanAt());
+        Instant ranAt = parsed != null ? parsed : clock.instant();
+        try {
+            persistence.insertRunRecord(record, ranAt);
+        } catch (PersistenceUnavailableException e) {
+            // Delivery first: keep the in-memory record; it is lost only on a restart.
+            log.warn("Run record kept in memory only: database unavailable");
+        }
+        StoredEntry entry = new StoredEntry(record, ranAt, seq);
         // Perform insertion under the same per-room map operation as retention deletion.
         // Otherwise a sweep can remove an empty list after computeIfAbsent, causing
         // the new run to be added to a detached list and silently lost.
@@ -88,6 +114,12 @@ public class RunRecordStore {
      */
     public int deleteOlderThan(Instant cutoff) {
         java.util.Objects.requireNonNull(cutoff, "cutoff");
+        try {
+            persistence.deleteRunRecordsOlderThan(cutoff);
+        } catch (PersistenceUnavailableException e) {
+            // Memory is still swept now; the next sweep deletes the stored rows.
+            log.warn("Run history retention: stored rows not swept, database unavailable");
+        }
         int total = 0;
         for (String roomId : recordsByRoom.keySet()) {
             total += deleteMatching(roomId, entry -> entry.parsedRanAt.isBefore(cutoff));
@@ -114,9 +146,40 @@ public class RunRecordStore {
         return removed.get();
     }
 
+    /**
+     * Internal purge endpoint (FR32): deletes the stored rows first, then memory, so
+     * a restart cannot bring the records back. Throws
+     * {@code PersistenceUnavailableException} (HTTP 503) with memory unchanged if the
+     * database cannot delete them.
+     */
+    public int purgeRoom(String roomId) {
+        if (roomId == null) {
+            return 0;
+        }
+        persistence.deleteRunRecordsOfRoom(roomId);
+        return deleteByRoom(roomId);
+    }
+
     /** Alias for {@link #deleteByRoom(String)}. */
     public int deleteByRoomId(String roomId) {
         return deleteByRoom(roomId);
+    }
+
+    /**
+     * Start-up load only: keep a record read back from the database, without
+     * writing it again. Records arrive oldest first, so the existing newest-first
+     * order (time, then arrival) is kept.
+     */
+    public void restore(RunRecord record, Instant ranAt) {
+        long seq = sequenceGenerator.incrementAndGet();
+        StoredEntry entry = new StoredEntry(record, ranAt, seq);
+        recordsByRoom.compute(record.getRoomId(), (roomId, entries) -> {
+            if (entries == null) {
+                entries = new CopyOnWriteArrayList<>();
+            }
+            entries.add(entry);
+            return entries;
+        });
     }
 
     /**
@@ -190,7 +253,7 @@ public class RunRecordStore {
         List<StoredEntry> moved = new CopyOnWriteArrayList<>();
         for (StoredEntry e : entries) {
             RunRecord r = e.record;
-            RunRecord rekeyed = new RunRecord(newRoomId, r.getRunnerDisplayName(), r.getRanAt(),
+            RunRecord rekeyed = new RunRecord(newRoomId, r.getRunnerMemberId(), r.getRunnerDisplayName(), r.getRanAt(),
                     r.getLanguage(), r.getFiles(), r.getSavedVersions(), r.getInputHash(),
                     r.getExecutionTimeMs(), r.getPeakMemoryMb());
             moved.add(new StoredEntry(rekeyed, e.parsedRanAt, e.sequence));

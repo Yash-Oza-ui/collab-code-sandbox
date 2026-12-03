@@ -521,32 +521,51 @@ a { color: inherit; text-decoration: none; }
 }
 .yRemoteSelectionHead {
   position: absolute;
-  border-left: 2px solid;
+  border-left: 0;
   height: 100%;
   box-sizing: border-box;
 }
-.yRemoteSelectionHead::after {
-  position: absolute;
-  top: -18px;
-  left: -2px;
-  padding: 1px 6px;
-  border-radius: 6px 6px 6px 0;
-  font-family: 'Figtree', sans-serif;
-  font-size: 11px;
-  font-weight: 700;
-  color: #fff;
-  white-space: nowrap;
-  pointer-events: none;
+.remote-cursor-caret {
+  display: inline-block;
+  width: 0;
+  height: 18px;
+  margin-left: 1px;
+  padding-right: 3px;
+  margin-right: -3px;
+  vertical-align: middle;
+  border-left: 2px solid #5b86ff;
 }
+.remote-cursor-caret-0 { border-left-color: #5b86ff !important; }
+.remote-cursor-caret-1 { border-left-color: #ff8a55 !important; }
+.remote-cursor-caret-2 { border-left-color: #34d399 !important; }
+.remote-cursor-caret-3 { border-left-color: #a78bfa !important; }
+.remote-cursor-caret-4 { border-left-color: #f472b6 !important; }
+.remote-cursor-caret-5 { border-left-color: #22d3ee !important; }
+.remote-cursor-caret-6 { border-left-color: #fbbf24 !important; }
+.remote-cursor-caret-7 { border-left-color: #818cf8 !important; }
+.remote-cursor-caret-8 { border-left-color: #f87171 !important; }
+.remote-cursor-caret-9 { border-left-color: #2dd4bf !important; }
 .remote-cursor-label {
-  padding: 1px 7px;
-  margin-left: 4px;
-  border-radius: 6px;
+  display: inline-block;
+  padding: 0 7px;
+  margin-left: 0;
+  border-radius: 0 7px 7px 0;
   font-family: 'Figtree', sans-serif !important;
-  font-size: 11px !important;
+  font-size: 11.5px !important;
   font-weight: 700 !important;
+  line-height: 19px !important;
+  vertical-align: middle;
   color: #ffffff !important;
-  opacity: 0.95;
+  opacity: 0.96;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 0.2s ease, max-width 0.2s ease, padding 0.2s ease;
+}
+.remote-cursor-label.is-idle {
+  max-width: 0 !important;
+  padding: 0 !important;
+  font-size: 0 !important;
+  opacity: 0 !important;
 }
 .remote-cursor-label-0 { background-color: #2f5fe0 !important; }
 .remote-cursor-label-1 { background-color: #c2410c !important; }

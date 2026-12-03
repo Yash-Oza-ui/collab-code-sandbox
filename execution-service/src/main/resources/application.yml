@@ -43,7 +43,7 @@ app:
   # AI/ML service connection (US-78, NFR9, T-18)
   ai-ml-service:
     url: ${AI_ML_SERVICE_URL:http://localhost:8000}
-    timeout-seconds: ${AI_ML_TIMEOUT_SECONDS:60}
+    timeout-seconds: ${AI_ML_TIMEOUT_SECONDS:90}
 
   # ---------------------------------------------------------------
   # Resource limits for sandboxed code execution (DR3, NFR4, US-13)

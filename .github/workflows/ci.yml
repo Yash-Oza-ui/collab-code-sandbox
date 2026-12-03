@@ -235,7 +235,10 @@ jobs:
         run: python -m pip install -r tests/integration/requirements.txt
 
       - name: Create .env from .env.example (no secrets in the repo, NFR10)
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          # A throw-away database password for this run only (docs/decisions/persistence.md).
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
 
       - name: Start services
         run: bash tests/integration/up.sh

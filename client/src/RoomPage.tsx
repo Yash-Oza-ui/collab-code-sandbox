@@ -92,6 +92,7 @@ import {
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
 import { ensureLineAttribution } from './lineAttribution'
+import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './openModeCursors'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
@@ -223,12 +224,25 @@ export default function RoomPage(props: RoomPageProps = {}) {
   }, [])
   const [pendingName, setPendingName] = useState<string | null>(null)
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLanguage>('python')
+  const currentLanguageRef = useRef<SupportedLanguage>('python')
   const [runOutput, setRunOutput] = useState<RunResponseData | null>(null)
   const [analysisResults, setAnalysisResults] = useState<Record<string, AnalysisResultMessage>>({})
   // Role from the server's `joined` or `roster` message (T-10 Host badge / US-27 Observer mode)
   const [roomMode, setRoomMode] = useState<{ mode: string; detail?: string } | null>(null)
+  const roomModeRef = useRef<{ mode: string; detail?: string } | null>(null)
   // Open mode workspace modules (US-39, V2.6)
   const [workspaceModules, setWorkspaceModules] = useState<WorkspaceModule[]>([])
+  const workspaceModulesRef = useRef<WorkspaceModule[]>([])
+  useEffect(() => {
+    currentLanguageRef.current = currentLanguage
+  }, [currentLanguage])
+  useEffect(() => {
+    roomModeRef.current = roomMode
+    authorsEnabledRef.current = roomMode?.mode === 'open'
+  }, [roomMode])
+  useEffect(() => {
+    workspaceModulesRef.current = workspaceModules
+  }, [workspaceModules])
   const [activeModuleId, setActiveModuleId] = useState<string | null>(propDocId ?? null)
   const activeModuleIdRef = useRef<string | null>(propDocId ?? null)
   const [workspaceError, setWorkspaceError] = useState<string | null>(null)
@@ -262,6 +276,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const [myRunDeniedReason, setMyRunDeniedReason] = useState<RunDeniedReason | null>(null)
   const [hostOnlyRun, setHostOnlyRun] = useState(false)
   const [roomAiEnabled, setRoomAiEnabled] = useState<boolean | null>(null)
+  const [aiConsent, setAiConsent] = useState(false)
+  const [pairStdin, setPairStdin] = useState('')
   const [changingAiSwitch, setChangingAiSwitch] = useState(false)
   const [aiSwitchError, setAiSwitchError] = useState<string | null>(null)
   const [runControlError, setRunControlError] = useState<string | null>(null)
@@ -286,6 +302,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
     isObserver ||
     (roomMode?.mode === 'pair' && !isHost && myCanEdit === false) ||
     (roomMode?.mode === 'open' && !isModuleWriter)
+  const isEditorReadOnlyRef = useRef(isEditorReadOnly)
+  isEditorReadOnlyRef.current = isEditorReadOnly
   const runDisabled = isObserver || myCanRun === false
   const runDisabledReason = runDisabled
     ? isObserver
@@ -341,19 +359,26 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const onDisplayNameAcceptedRef = useRef(onDisplayNameAccepted)
   const bindingRef = useRef<MonacoBinding | null>(null)
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
+  const moduleBindingsRef = useRef<
+    Map<string, { model: MonacoEditor.ITextModel; binding: MonacoBinding }>
+  >(new Map())
+  const moduleViewStatesRef = useRef<Map<string, MonacoEditor.ICodeEditorViewState | null>>(new Map())
+  const currentBoundModuleIdRef = useRef<string | null>(null)
   const authorDocRef = useRef<Y.Doc | null>(null)
   const authorDecorationsRef = useRef<string[]>([])
   const authorHoverDisposablesRef = useRef<Array<{ dispose(): void }>>([])
-  const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
   const authorsEnabledRef = useRef(false)
-  authorsEnabledRef.current = roomMode?.mode === 'open'
   const remoteCursorDecorationsRef = useRef<string[]>([])
+  const pendingRemoteCursorTimerRef = useRef<number | null>(null)
+  const isApplyingDecorationsRef = useRef(false)
   const sessionIdRef = useRef<string | null>(null)
   // request_ids already shown: a result can arrive twice (own HTTP response and the room frame), first one wins
   const shownRunIdsRef = useRef<string[]>([])
   const myMemberIdRef = useRef<string | null>(null)
 
   const renderRemoteCursorLabels = useCallback(() => {
+    if (isApplyingDecorationsRef.current) return
     const editor = editorRef.current
     const doc = getActiveDoc()
     const awareness = awarenessInstanceRef.current
@@ -363,6 +388,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
     const ytext = doc.getText('monaco')
     const decorations: MonacoEditor.IModelDeltaDecoration[] = []
+    const currentOpenMod = roomModeRef.current?.mode === 'open'
+      ? workspaceModulesRef.current.find((m) => m.module_id === activeModuleIdRef.current)
+      : undefined
 
     awareness.getStates().forEach((state, clientID) => {
       if (clientID === awareness.clientID) return
@@ -371,10 +399,22 @@ export default function RoomPage(props: RoomPageProps = {}) {
       const selection = (
         state as AwarenessUserState & {
           selection?: { head?: Y.RelativePosition }
+          module_id?: string
         }
       ).selection
 
       if (!user?.name || !user.color || !selection?.head) return
+
+      // Open mode: a selection belongs to the module its owner published it for. A state that names
+      // no module (an older client) is still resolved against the shown module's document below.
+      const peerModuleId = (state as { module_id?: unknown }).module_id
+      if (
+        roomModeRef.current?.mode === 'open' &&
+        typeof peerModuleId === 'string' &&
+        peerModuleId !== activeModuleIdRef.current
+      ) {
+        return
+      }
 
       const member = rosterRef.current.find(
         (entry) => entry.member_id === user.member_id,
@@ -396,6 +436,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
       if (!absolutePosition || absolutePosition.type !== ytext) return
 
       const position = model.getPositionAt(absolutePosition.index)
+      const isWriting = member.role.toLowerCase() !== 'observer' && (
+        roomModeRef.current?.mode === 'open'
+          ? Boolean(currentOpenMod && !currentOpenMod.pending && (
+              currentOpenMod.owner_member_id === member.member_id ||
+              (currentOpenMod.writers || []).includes(member.member_id)
+            ))
+          : member.permissions?.can_edit !== false
+      )
 
       decorations.push({
         range: {
@@ -405,24 +453,46 @@ export default function RoomPage(props: RoomPageProps = {}) {
           endColumn: position.column,
         },
         options: {
+          before: {
+            content: '\u200B',
+            inlineClassName: `remote-cursor-caret remote-cursor-caret-${colorIndex}`,
+          },
           after: {
-            content: ` ${member.display_name} · ${member.role.toLowerCase()}`,
-            inlineClassName: `remote-cursor-label remote-cursor-label-${colorIndex}`,
+            content: member.display_name,
+            inlineClassName: `remote-cursor-label remote-cursor-label-${colorIndex}${isWriting ? '' : ' is-idle'}`,
+          },
+          hoverMessage: {
+            value: `${member.display_name} · ${member.role.toLowerCase()}`,
           },
         },
       })
     })
 
-    remoteCursorDecorationsRef.current = editor.deltaDecorations(
-      remoteCursorDecorationsRef.current,
-      decorations,
-    )
+    isApplyingDecorationsRef.current = true
+    try {
+      remoteCursorDecorationsRef.current = editor.deltaDecorations(
+        remoteCursorDecorationsRef.current,
+        decorations,
+      )
+    } finally {
+      isApplyingDecorationsRef.current = false
+    }
   }, [getActiveDoc])
 
   const renderRemoteCursorLabelsRef = useRef(renderRemoteCursorLabels)
   useEffect(() => {
     renderRemoteCursorLabelsRef.current = renderRemoteCursorLabels
   }, [renderRemoteCursorLabels])
+
+  // Defer cursor label decoration updates outside synchronous awareness/Monaco callbacks
+  // to prevent recursive editor.deltaDecorations() invocation in Chromium and Firefox.
+  const scheduleRemoteCursorLabels = useCallback(() => {
+    if (pendingRemoteCursorTimerRef.current !== null) return
+    pendingRemoteCursorTimerRef.current = window.setTimeout(() => {
+      pendingRemoteCursorTimerRef.current = null
+      renderRemoteCursorLabelsRef.current()
+    }, 0)
+  }, [])
 
   const updateActivePresence = useCallback(() => {
     const awareness = awarenessInstanceRef.current
@@ -454,29 +524,147 @@ export default function RoomPage(props: RoomPageProps = {}) {
     setActivePresence(Array.from(seenByMemberId.values()))
   }, [])
 
+  const cleanupModuleEditorState = useCallback((moduleId: string) => {
+    const entry = moduleBindingsRef.current.get(moduleId)
+    if (entry) {
+      entry.binding.destroy()
+      const editor = editorRef.current
+      if (editor && typeof editor.getModel === 'function' && editor.getModel() === entry.model && typeof editor.setModel === 'function') {
+        editor.setModel(null)
+      }
+      if (typeof entry.model.isDisposed === 'function' ? !entry.model.isDisposed() : true) {
+        // Defer disposal one macrotask so Monaco cancels in-flight language tasks via setModel cleanly.
+        window.setTimeout(() => {
+          if (typeof entry.model.isDisposed === 'function' ? !entry.model.isDisposed() : true) {
+            entry.model.dispose()
+          }
+        }, 50)
+      }
+      moduleBindingsRef.current.delete(moduleId)
+    }
+    moduleViewStatesRef.current.delete(moduleId)
+    if (currentBoundModuleIdRef.current === moduleId) {
+      currentBoundModuleIdRef.current = null
+    }
+  }, [])
+
   const bindEditorToDoc = useCallback(
-    (targetDoc: Y.Doc | null) => {
-      if (!editorRef.current || !targetDoc || !awarenessInstanceRef.current) return
-      const model = editorRef.current.getModel()
+    (targetDoc: Y.Doc | null, moduleId?: string | null) => {
+      const editor = editorRef.current
+      const awareness = awarenessInstanceRef.current
+      if (!editor || !targetDoc || !awareness) return
+
+      const effectiveModuleId =
+        moduleId ?? (roomModeRef.current?.mode === 'open' ? activeModuleIdRef.current : null)
+
+      const prevModuleId = currentBoundModuleIdRef.current
+      if (
+        prevModuleId &&
+        prevModuleId !== effectiveModuleId &&
+        typeof editor.saveViewState === 'function'
+      ) {
+        moduleViewStatesRef.current.set(prevModuleId, editor.saveViewState())
+      }
+
+      if (
+        roomModeRef.current?.mode === 'open' &&
+        effectiveModuleId &&
+        monacoRef.current?.editor?.createModel &&
+        typeof editor.setModel === 'function'
+      ) {
+        const oldModel = editor.getModel()
+        let entry = moduleBindingsRef.current.get(effectiveModuleId)
+        if (!entry || (typeof entry.model.isDisposed === 'function' && entry.model.isDisposed())) {
+          if (entry) {
+            entry.binding.destroy()
+          }
+          const createdModel = monacoRef.current.editor.createModel(
+            targetDoc.getText('monaco').toString(),
+            currentLanguageRef.current,
+          )
+          const createdBinding = new MonacoBinding(
+            targetDoc.getText('monaco'),
+            createdModel,
+            new Set([editor]),
+            createModuleScopedAwareness(awareness, effectiveModuleId),
+          )
+          entry = { model: createdModel, binding: createdBinding }
+          moduleBindingsRef.current.set(effectiveModuleId, entry)
+        } else if (monacoRef.current.editor.setModelLanguage) {
+          monacoRef.current.editor.setModelLanguage(entry.model, currentLanguageRef.current)
+        }
+
+        authorDocRef.current = targetDoc
+        ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
+        if (bindingRef.current) {
+          // The binding made before any module existed (default model + main doc) is not used in
+          // Open mode. Left alive, it keeps publishing selections for the wrong document.
+          const placeholderModel = bindingRef.current.monacoModel
+          bindingRef.current.destroy()
+          bindingRef.current = null
+          clearYMonacoRemoteDecorations(placeholderModel)
+        }
+        if (oldModel !== entry.model) {
+          if (
+            oldModel &&
+            remoteCursorDecorationsRef.current.length > 0 &&
+            typeof oldModel.deltaDecorations === 'function'
+          ) {
+            oldModel.deltaDecorations(remoteCursorDecorationsRef.current, [])
+          }
+          remoteCursorDecorationsRef.current = []
+          if (authorDecorationsRef.current.length > 0) {
+            if (oldModel && typeof oldModel.deltaDecorations === 'function') {
+              oldModel.deltaDecorations(authorDecorationsRef.current, [])
+            }
+            authorDecorationsRef.current = []
+          }
+          // Leaving a module: take our cursor out of it, and wipe the remote carets y-monaco left on it.
+          awareness.setLocalStateField('selection', null)
+          clearYMonacoRemoteDecorations(oldModel)
+          clearYMonacoRemoteDecorations(entry.model)
+          editor.setModel(entry.model)
+          // y-monaco redraws remote carets only on an awareness change; fire one so the module
+          // just opened shows its current collaborators straight away.
+          awareness.emit('change', [{ added: [], updated: [], removed: [] }, 'module-switch'])
+        }
+
+        const savedViewState = moduleViewStatesRef.current.get(effectiveModuleId)
+        if (savedViewState && typeof editor.restoreViewState === 'function') {
+          editor.restoreViewState(savedViewState)
+        }
+        currentBoundModuleIdRef.current = effectiveModuleId
+        scheduleRemoteCursorLabels()
+        return
+      }
+
+      const model = editor.getModel()
       if (!model) return
 
       bindingRef.current?.destroy()
       bindingRef.current = null
       authorDocRef.current = targetDoc
       ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
-      if (authorDecorationsRef.current.length) {
-        authorDecorationsRef.current = editorRef.current.deltaDecorations(authorDecorationsRef.current, [])
+      if (authorDecorationsRef.current.length && typeof editor.deltaDecorations === 'function') {
+        authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
       }
 
       bindingRef.current = new MonacoBinding(
         targetDoc.getText('monaco'),
         model,
-        new Set([editorRef.current]),
-        awarenessInstanceRef.current,
+        new Set([editor]),
+        awareness,
       )
-      renderRemoteCursorLabels()
+      if (effectiveModuleId) {
+        const savedViewState = moduleViewStatesRef.current.get(effectiveModuleId)
+        if (savedViewState && typeof editor.restoreViewState === 'function') {
+          editor.restoreViewState(savedViewState)
+        }
+        currentBoundModuleIdRef.current = effectiveModuleId
+      }
+      scheduleRemoteCursorLabels()
     },
-    [renderRemoteCursorLabels],
+    [scheduleRemoteCursorLabels],
   )
 
   // One place for role changes (joined, roster). A role that is not Host means any stored owner
@@ -600,7 +788,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
     awareness.on('change', handleAwarenessChange)
 
     const handleRemoteCursorChange = () => {
-      renderRemoteCursorLabelsRef.current()
+      scheduleRemoteCursorLabels()
       updateActivePresence()
     }
 
@@ -640,12 +828,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
           const openLang = typeof joined.language === 'string' ? joined.language : undefined
           setWorkspaceLanguage(openLang)
           if (openLang) {
+            currentLanguageRef.current = openLang as SupportedLanguage
             setCurrentLanguage(openLang as SupportedLanguage)
           }
-          setRoomMode({
+          const nextRoomMode = {
             mode: joined.mode,
             detail: joined.mode === 'pair' ? joined.preset : openLang,
-          })
+          }
+          roomModeRef.current = nextRoomMode
+          authorsEnabledRef.current = joined.mode === 'open'
+          setRoomMode(nextRoomMode)
           if (joined.mode === 'open') {
             const syncBase = wsOptions?.syncWsUrl
               ? wsOptions.syncWsUrl.replace(/^ws/, 'http').replace(/\/ws\/rooms.*$/, '')
@@ -673,6 +865,27 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     allMods = [...allMods, ...additions]
                   }
                 }
+                if (allMods.filter((m) => !m.pending).length === 0 && joined.role?.toLowerCase() === 'host') {
+                  const defaultName = getEntryFileName((openLang || currentLanguageRef.current) as SupportedLanguage)
+                  const created = await createModule(
+                    { roomId, sessionId, ownerToken: token, baseUrl: syncBase, fetchFn: wsOptions?.fetchFn },
+                    defaultName,
+                  )
+                  if (created.ok && created.data?.module_id) {
+                    let defaultMod = created.data
+                    if (!defaultMod.is_entry) {
+                      const entryRes = await setModuleEntry(
+                        { roomId, sessionId, ownerToken: token, baseUrl: syncBase, fetchFn: wsOptions?.fetchFn },
+                        defaultMod.module_id,
+                        true,
+                      )
+                      if (entryRes.ok && entryRes.data?.module_id) defaultMod = entryRes.data
+                    }
+                    allMods = allMods.some((m) => m.module_id === defaultMod.module_id)
+                      ? allMods.map((m) => (m.module_id === defaultMod.module_id ? defaultMod : m))
+                      : [defaultMod, ...allMods]
+                  }
+                }
                 setWorkspaceModules(allMods)
                 const approved = allMods.filter((m) => !m.pending)
                 if (approved.length > 0 && !activeModuleIdRef.current) {
@@ -680,7 +893,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   setActiveModuleId(entry.module_id)
                   activeModuleIdRef.current = entry.module_id
                   const targetDoc = getModuleDoc(entry.module_id)
-                  bindEditorToDoc(targetDoc)
+                  bindEditorToDoc(targetDoc, entry.module_id)
                   conn.switchDoc?.(entry.module_id, targetDoc)
                   setDocError(null)
                 }
@@ -744,21 +957,19 @@ export default function RoomPage(props: RoomPageProps = {}) {
         },
         onModuleUpdated: (msg) => {
           if (msg.deleted) {
-            setWorkspaceModules((prev) => prev.filter((m) => m.module_id !== msg.module_id))
+            const remaining = workspaceModulesRef.current.filter((m) => m.module_id !== msg.module_id)
+            setWorkspaceModules(remaining)
             if (activeModuleIdRef.current === msg.module_id) {
-              setWorkspaceModules((current) => {
-                const remaining = current.filter((m) => m.module_id !== msg.module_id && !m.pending)
-                const next = remaining[0]?.module_id ?? null
-                setActiveModuleId(next)
-                activeModuleIdRef.current = next
-                if (next) {
-                  const targetDoc = getModuleDoc(next)
-                  bindEditorToDoc(targetDoc)
-                  conn.switchDoc?.(next, targetDoc)
-                }
-                return current.filter((m) => m.module_id !== msg.module_id)
-              })
+              const next = remaining.find((m) => !m.pending)?.module_id ?? null
+              setActiveModuleId(next)
+              activeModuleIdRef.current = next
+              if (next) {
+                const targetDoc = getModuleDoc(next)
+                bindEditorToDoc(targetDoc, next)
+                conn.switchDoc?.(next, targetDoc)
+              }
             }
+            cleanupModuleEditorState(msg.module_id)
           } else {
             setWorkspaceModules((prev) => {
               const idx = prev.findIndex((m) => m.module_id === msg.module_id)
@@ -775,7 +986,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               setActiveModuleId(msg.module_id)
               activeModuleIdRef.current = msg.module_id
               const targetDoc = getModuleDoc(msg.module_id)
-              bindEditorToDoc(targetDoc)
+              bindEditorToDoc(targetDoc, msg.module_id)
               conn.switchDoc?.(msg.module_id, targetDoc)
             }
           }
@@ -788,7 +999,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           rosterRef.current = roster.members ?? []
           setRoster(rosterRef.current)
           applyRosterNamesToAwareness(awareness, rosterRef.current)
-          renderRemoteCursorLabelsRef.current()
+          scheduleRemoteCursorLabels()
           updateActivePresence()
           if (myMemberIdRef.current) {
             const me = roster.members?.find((m) => m.member_id === myMemberIdRef.current)
@@ -1007,6 +1218,10 @@ export default function RoomPage(props: RoomPageProps = {}) {
     }
 
     return () => {
+      if (pendingRemoteCursorTimerRef.current !== null) {
+        window.clearTimeout(pendingRemoteCursorTimerRef.current)
+        pendingRemoteCursorTimerRef.current = null
+      }
       awareness.off('change', handleAwarenessChange)
       awareness.off('change', handleRemoteCursorChange)
 
@@ -1026,6 +1241,15 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
       bindingRef.current?.destroy()
       bindingRef.current = null
+      moduleBindingsRef.current.forEach(({ binding, model }) => {
+        binding.destroy()
+        if (typeof model.isDisposed === 'function' ? !model.isDisposed() : true) {
+          model.dispose()
+        }
+      })
+      moduleBindingsRef.current.clear()
+      moduleViewStatesRef.current.clear()
+      currentBoundModuleIdRef.current = null
 
       awareness.destroy()
 
@@ -1408,9 +1632,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
   useEffect(() => {
     if (roomMode?.mode === 'open' && editorRef.current) {
-      renderRemoteCursorLabels()
+      scheduleRemoteCursorLabels()
     }
-  }, [activeModuleId, roomMode?.mode, renderRemoteCursorLabels])
+  }, [activeModuleId, roomMode?.mode, scheduleRemoteCursorLabels, workspaceModules])
 
   const handleSelectModule = useCallback(
     (moduleId: string) => {
@@ -1418,7 +1642,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       setActiveModuleId(moduleId)
       activeModuleIdRef.current = moduleId
       const targetDoc = getModuleDoc(moduleId)
-      bindEditorToDoc(targetDoc)
+      bindEditorToDoc(targetDoc, moduleId)
       connRef.current?.switchDoc?.(moduleId, targetDoc)
     },
     [getModuleDoc, bindEditorToDoc],
@@ -1462,7 +1686,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           setActiveModuleId(res.data.module_id)
           activeModuleIdRef.current = res.data.module_id
           const targetDoc = getModuleDoc(res.data.module_id)
-          bindEditorToDoc(targetDoc)
+          bindEditorToDoc(targetDoc, res.data.module_id)
           connRef.current?.switchDoc?.(res.data.module_id, targetDoc)
         }
       }
@@ -1502,6 +1726,44 @@ export default function RoomPage(props: RoomPageProps = {}) {
     },
     [roomId, wsOptions, getModuleDoc],
   )
+
+  // Ctrl+S / Cmd+S saves the open module (Open mode only), like the Save button. The browser's own
+  // "Save page" dialog is suppressed in Open mode even when there is nothing to save, so a habitual
+  // Ctrl+S never pops it up in the middle of a session. Read through a ref so the listener is
+  // attached once and always sees the current module, permissions and saving state.
+  const saveShortcutRef = useRef<{ active: boolean; moduleId: string | null }>({
+    active: false,
+    moduleId: null,
+  })
+  const saveShortcutHandlerRef = useRef(handleSaveModule)
+  useEffect(() => {
+    saveShortcutHandlerRef.current = handleSaveModule
+    saveShortcutRef.current = {
+      active: joinStatus === 'joined' && roomMode?.mode === 'open',
+      moduleId:
+        !isObserver &&
+        isModuleWriter &&
+        activeModule &&
+        !activeModule.pending &&
+        activeModule.dirty &&
+        savingModuleId === null
+          ? activeModule.module_id
+          : null,
+    }
+  }, [handleSaveModule, joinStatus, roomMode?.mode, isObserver, isModuleWriter, activeModule, savingModuleId])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      if (event.key?.toLowerCase() !== 's' && event.code !== 'KeyS') return
+      const { active, moduleId } = saveShortcutRef.current
+      if (!active) return
+      event.preventDefault()
+      if (event.repeat || !moduleId) return
+      void saveShortcutHandlerRef.current(moduleId)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const handleRequestModule = useCallback(
     async (name: string) => {
@@ -1777,9 +2039,21 @@ export default function RoomPage(props: RoomPageProps = {}) {
     })
   }, [])
 
+  const isProtectedDefaultMain = useCallback(
+    (moduleId: string) => {
+      const mod = workspaceModulesRef.current.find((m) => m.module_id === moduleId)
+      return Boolean(mod && mod.name === getEntryFileName(workspaceLanguage ?? currentLanguageRef.current))
+    },
+    [workspaceLanguage],
+  )
+
   const handleRenameModule = useCallback(
     async (moduleId: string, newName: string): Promise<boolean> => {
       if (!roomId) return false
+      if (isProtectedDefaultMain(moduleId)) {
+        setWorkspaceError('Default main module cannot be renamed.')
+        return false
+      }
       setWorkspaceError(null)
       const res = await renameModule(getModuleManageContext(), moduleId, newName)
       if (!res.ok) {
@@ -1789,35 +2063,38 @@ export default function RoomPage(props: RoomPageProps = {}) {
       upsertWorkspaceModule(res.data)
       return true
     },
-    [getModuleManageContext, roomId, upsertWorkspaceModule],
+    [getModuleManageContext, isProtectedDefaultMain, roomId, upsertWorkspaceModule],
   )
 
   const handleDeleteModule = useCallback(
     async (moduleId: string): Promise<boolean> => {
       if (!roomId) return false
+      if (isProtectedDefaultMain(moduleId)) {
+        setWorkspaceError('Default main module cannot be deleted.')
+        return false
+      }
       setWorkspaceError(null)
       const res = await deleteModule(getModuleManageContext(), moduleId)
       if (!res.ok) {
         setWorkspaceError(res.error)
         return false
       }
-      setWorkspaceModules((prev) => {
-        const remaining = prev.filter((m) => m.module_id !== moduleId)
-        if (activeModuleIdRef.current === moduleId) {
-          const next = remaining.find((m) => !m.pending)?.module_id ?? null
-          setActiveModuleId(next)
-          activeModuleIdRef.current = next
-          if (next) {
-            const targetDoc = getModuleDoc(next)
-            bindEditorToDoc(targetDoc)
-            connRef.current?.switchDoc?.(next, targetDoc)
-          }
+      const remaining = workspaceModulesRef.current.filter((m) => m.module_id !== moduleId)
+      setWorkspaceModules(remaining)
+      if (activeModuleIdRef.current === moduleId) {
+        const next = remaining.find((m) => !m.pending)?.module_id ?? null
+        setActiveModuleId(next)
+        activeModuleIdRef.current = next
+        if (next) {
+          const targetDoc = getModuleDoc(next)
+          bindEditorToDoc(targetDoc, next)
+          connRef.current?.switchDoc?.(next, targetDoc)
         }
-        return remaining
-      })
+      }
+      cleanupModuleEditorState(moduleId)
       return true
     },
-    [bindEditorToDoc, getModuleDoc, getModuleManageContext, roomId],
+    [bindEditorToDoc, cleanupModuleEditorState, getModuleDoc, getModuleManageContext, isProtectedDefaultMain, roomId],
   )
 
   const handleTransferModule = useCallback(
@@ -2198,7 +2475,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
           defaultDrawer={isOpenMode ? null : 'people'}
           onOpenInsights={() => setInsightsOpen(true)}
       onLogoClick={() => navigate('/')}
-      onInvite={() => void navigator.clipboard?.writeText(window.location.href)}
+      onInvite={async () => {
+        if (!navigator.clipboard?.writeText) {
+          throw new Error('Clipboard API unavailable')
+        }
+        await navigator.clipboard.writeText(window.location.href)
+      }}
       onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
       topActions={
         joinStatus === 'joined' ? (
@@ -2473,6 +2755,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                       type="button"
                       className={`btn editor-save-pill ${activeModule.dirty ? 'is-dirty' : 'is-clean'}`}
                       data-testid="editor-save-button"
+                      title="Save (Ctrl+S)"
                       disabled={!activeModule.dirty || savingModuleId === activeModule.module_id}
                       onClick={() => void handleSaveModule(activeModule.module_id)}
                     >
@@ -2607,17 +2890,20 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   lineHeight: isOpenMode ? 28 : 22,
                   fontLigatures: false,
                   minimap: { enabled: false },
+                  occurrencesHighlight: 'off',
                   padding: { top: 8, bottom: 16 },
-                  ...(isOpenMode ? {
-                    fixedOverflowWidgets: true,
-                    hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
-                  } : {}),
+                  hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
+                  ...(isOpenMode ? { fixedOverflowWidgets: true } : {}),
                 }}
-                onMount={(editor: MonacoEditor.IStandaloneCodeEditor) => {
+                onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
+                  if (monacoArg) monacoRef.current = monacoArg
                   editorRef.current = editor
-                  editor.updateOptions({ readOnly: isEditorReadOnly })
+                  editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
                   const doc = getActiveDoc()
                   bindEditorToDoc(doc)
+                  if (typeof editor.onDidChangeModelContent === 'function') {
+                    authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
+                  }
                   const monaco = monacoRef.current
                   if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
                   const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {
@@ -2630,7 +2916,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     const member = rosterRef.current.find((m) => m.member_id === memberId)
                     const label = (member?.display_name ?? 'Author unknown')
                     // Escape Markdown punctuation in user-controlled display names.
-                    const safeLabel = label.replace(/([\\`*_{}\[\]()#+.!|>~-])/g, '\\$1')
+                    const safeLabel = label.replace(/([\\`*_{}[\]()#+.!|>~-])/g, '\\$1')
                     const updatedAt = tracker.getLineUpdatedAt(start, line)
                     const updatedLabel = updatedAt === null ? 'Unknown' : new Date(updatedAt).toLocaleString('en-IN', {
                       day: '2-digit', month: 'short', year: 'numeric',
@@ -2781,6 +3067,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
               initialLanguage={currentLanguage}
               onLanguageChange={(lang) => setCurrentLanguage(lang)}
+              onStdinChange={(next) => setPairStdin(next)}
               executionApiUrl={wsOptions?.executionApiUrl}
               fetchFn={wsOptions?.fetchFn}
               disabled={runDisabled}
@@ -3185,7 +3472,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
           roomId={roomId || ''}
           language={isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage}
           getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
-          stdin={openStdin}
+          stdin={isOpenMode ? openStdin : pairStdin}
+          consent={aiConsent}
+          onConsentChange={setAiConsent}
           roomAiEnabled={roomAiEnabled}
           activeRun={displayRunOutput}
           analysisResults={analysisResults}
@@ -3198,13 +3487,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
             const sid = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
             if (!roomId || !sid) throw new Error('Not joined to a room')
             const lang = isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage
+            const activeStdin = isOpenMode ? openStdin : pairStdin
             const res = await executeRun(
               isOpenMode
                 ? {
                     roomId,
                     savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
                     language: lang,
-                    stdin: openStdin,
+                    stdin: activeStdin,
                     task: 'slowdown',
                     consent,
                     sessionId: sid,
@@ -3215,7 +3505,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     roomId,
                     code: getActiveDoc()?.getText('monaco').toString() ?? '',
                     language: lang,
-                    stdin: openStdin,
+                    stdin: activeStdin,
                     task: 'slowdown',
                     consent,
                     sessionId: sid,
@@ -3236,7 +3526,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               roomId,
               code: fixedCode,
               language: currentLanguage,
-              stdin: openStdin,
+              stdin: pairStdin,
               sessionId: sid,
               executionApiUrl: wsOptions?.executionApiUrl,
               fetchFn: wsOptions?.fetchFn,

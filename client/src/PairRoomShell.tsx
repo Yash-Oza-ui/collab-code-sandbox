@@ -85,10 +85,14 @@ export function PairRoomShell({
     if (next === 'log') onOpenLog?.();
   };
 
-  const handleInviteClick = () => {
-    onInvite?.();
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2400);
+  const handleInviteClick = async () => {
+    try {
+      await onInvite?.();
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2400);
+    } catch {
+      setCopied(false);
+    }
   };
 
   const isOpenLayout = Boolean(modulesPane || modulePane);
