@@ -17,6 +17,7 @@ Only safe request metadata and numeric telemetry are recorded.
 from dataclasses import dataclass, field
 import inspect
 import logging
+import re
 from typing import Any, Awaitable, Callable, Optional, Union
 
 from app.cache import compute_cache_key, get_analysis_cache
@@ -222,6 +223,17 @@ async def query_local_model(
 # Prompt Management & Token Budget (US-77, FR40.4)
 # ============================================================================
 
+def _extract_code_block(answer: str) -> str:
+    """Extract runnable source code if the model wrapped its response in markdown fences."""
+    text = answer.strip()
+    match = re.search(r"```[a-zA-Z0-9_+#-]*\s*\n([\s\S]*?)\n```", text)
+    if match:
+        extracted = match.group(1).strip()
+        if extracted:
+            return extracted
+    return text
+
+
 def _build_default_prompt(request: ChainRequest) -> str:
     """Construct prompt for external AI based on request type."""
     if request.prompt:
@@ -254,7 +266,8 @@ def _build_default_prompt(request: ChainRequest) -> str:
             error_line=target_line,
         )
         return (
-            f"Suggest an optimization fix for {request.language} code:\n"
+            f"Return ONLY valid, runnable {request.language} code that optimizes the following program "
+            f"while preserving the exact same stdin/stdout behavior. No prose, no markdown explanation.\n"
             f"```\n{relevant_code}\n```"
         )
 
@@ -448,8 +461,8 @@ async def answer(request: ChainRequest) -> ChainResponse:
     # -------------------------------------------------------------------------
     # STAGE 1: Cache (US-22, FR40.3 - Cheapest: $0, 0 ms)
     # -------------------------------------------------------------------------
+    cache = get_analysis_cache()
     if request.consent is True and request.ai_enabled is True:
-        cache = get_analysis_cache()
         cached = cache.get(cache_key, room_id=room_id)
         if cached is not None:
             logger.info(
@@ -596,7 +609,7 @@ async def answer(request: ChainRequest) -> ChainResponse:
         else:
             local_ans = local_model_answer
             local_expl = local_model_answer
-            local_fix = local_model_answer
+            local_fix = _extract_code_block(local_model_answer) if req_type == "complexity" else local_model_answer
 
         ai_step = {
             "status": "ok",
@@ -867,7 +880,7 @@ async def answer(request: ChainRequest) -> ChainResponse:
         else:
             paid_answer = paid_output
             explanation = paid_answer
-            suggested_fix = paid_answer
+            suggested_fix = _extract_code_block(paid_output) if req_type == "complexity" else paid_answer
 
         logger.info(
             "Chain resolved at Stage 4 [paid_model]: request_id=%s request_type=%s room_id=%s",

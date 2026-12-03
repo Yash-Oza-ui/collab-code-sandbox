@@ -476,10 +476,10 @@ class HttpInternalRunClient(MeasurementRunner):
     implemented in execution-service (US-64, NFR14).
     """
 
-    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: float = 30.0) -> None:
+    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: Optional[float] = None) -> None:
         self.base_url = (base_url or getattr(settings, "EXECUTION_SERVICE_URL", "http://execution-service:8082")).rstrip("/")
         self.token = token or getattr(settings, "INTERNAL_API_TOKEN", "")
-        self.timeout = timeout
+        self.timeout = timeout if timeout is not None else getattr(settings, "INTERNAL_RUN_TIMEOUT_SECONDS", 60.0)
 
     async def run_measurement(
         self,

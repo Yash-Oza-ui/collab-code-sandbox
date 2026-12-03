@@ -336,4 +336,84 @@ class AnalysisServiceTest {
                 eq("room-1"), eq("sess-1"), eq("room"), eq(result)
         );
     }
+
+    @Test
+    @DisplayName("Skipped ai_step with null error_code preserves ok status and original message")
+    void testSkippedAiStepWithoutErrorCodeStaysOk() throws Exception {
+        String jsonResponse = """
+                {
+                  "request_id": "req-1",
+                  "analysis_id": "an-1",
+                  "room_id": "room-1",
+                  "task": "complexity",
+                  "ai_step": {
+                    "status": "skipped",
+                    "error_code": null
+                  },
+                  "growth_rate": 1.98,
+                  "estimated_complexity": "O(n^2)",
+                  "message": "Time complexity estimated as O(n^2)."
+                }
+                """;
+
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn(jsonResponse);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(response);
+
+        AnalysisResultMessage result = analysisService.performAnalysis(
+                "req-1", "an-1", "room-1", "sess-1", "room",
+                "complexity", "python", true, true, Collections.emptyMap()
+        );
+
+        assertThat(result.getStatus()).isEqualTo("ok");
+        assertThat(result.getAi_step().getStatus()).isEqualTo("skipped");
+        assertThat(result.getAi_step().getError_code()).isNull();
+        assertThat(result.getMessage()).isEqualTo("Time complexity estimated as O(n^2).");
+    }
+
+    @Test
+    @DisplayName("Verification metrics from ai_step and analysis_message are preserved in result payload")
+    void testVerificationFieldsAndAnalysisMessagePreserved() throws Exception {
+        String jsonResponse = """
+                {
+                  "request_id": "req-1",
+                  "analysis_id": "an-1",
+                  "room_id": "room-1",
+                  "task": "complexity",
+                  "ai_step": {
+                    "status": "ok",
+                    "error_code": null,
+                    "suggested_fix": "print(n * n)",
+                    "verified": true,
+                    "verified_speedup_pct": 85.0,
+                    "original_runtime_ms": 40.0,
+                    "patch_runtime_ms": 6.0,
+                    "verification_reason": "Verified improvement: 85.0% speedup."
+                  },
+                  "growth_rate": 2.0,
+                  "estimated_complexity": "O(n^2)",
+                  "message": "Time complexity estimated as O(n^2)."
+                }
+                """;
+
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(200);
+        when(response.body()).thenReturn(jsonResponse);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(response);
+
+        AnalysisResultMessage result = analysisService.performAnalysis(
+                "req-1", "an-1", "room-1", "sess-1", "room",
+                "complexity", "python", true, true, Collections.emptyMap()
+        );
+
+        assertThat(result.getResult()).containsEntry("verified", true);
+        assertThat(result.getResult()).containsEntry("original_runtime_ms", 40.0);
+        assertThat(result.getResult()).containsEntry("patch_runtime_ms", 6.0);
+        assertThat(result.getResult()).containsEntry("analysis_message", "Time complexity estimated as O(n^2).");
+    }
 }

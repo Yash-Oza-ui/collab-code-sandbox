@@ -222,4 +222,143 @@ describe('Screen 5 InsightsView', () => {
     )
     expect(container.querySelector('[data-testid="insight-action-crash"]')?.textContent).toContain('Explain and suggest a fix with AI')
   })
+
+  it('persists controlled consent across remounts, sends rules_first flags, renders real medians, and hides fake sample bars on error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r3', analysis_id: 'a3', status: 'accepted' }),
+    })
+
+    let persistedConsent = false
+    const onConsentChange = vi.fn((next: boolean) => {
+      persistedConsent = next
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{}}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-456'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-measure"]') as HTMLButtonElement).click()
+    })
+    expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string)).toMatchObject({
+      task: 'complexity',
+      consent: false,
+      rules_first: true,
+    })
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-complexity"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insights-allow-consent"]') as HTMLButtonElement).click()
+    })
+    expect(onConsentChange).toHaveBeenCalledWith(true)
+    expect(persistedConsent).toBe(true)
+    expect(JSON.parse((fetchMock.mock.calls[1]?.[1] as RequestInit).body as string)).toMatchObject({
+      task: 'complexity',
+      consent: true,
+      rules_first: false,
+    })
+
+    // Simulate closing and reopening Insights with persisted session consent and real medians result
+    await act(async () => {
+      root?.unmount()
+    })
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{
+            reqReal: {
+              type: 'analysis-result',
+              request_id: 'reqReal',
+              analysis_id: 'ar1',
+              room_id: 'room-insights-4',
+              task: 'complexity',
+              status: 'ok',
+              ai_step: { status: 'ok', error_code: null },
+              message: 'Time complexity estimated as O(n^2).',
+              result: {
+                estimated_complexity: 'O(n^2)',
+                growth_rate: 2.01,
+                r2_score: 0.998,
+                medians: { '100': 4.2, '200': 16.5, '400': 65.0 },
+                suggested_fix: 'print(n * n)',
+                patch_runtime_ms: 2.1,
+                original_runtime_ms: 65.0,
+              },
+            },
+          }}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-456'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="insights-consent-toggle"]')?.textContent).toBe('Withdraw consent')
+    expect(container.textContent).toContain('n = 100')
+    expect(container.textContent).toContain('4.2 ms')
+    expect(container.textContent).toContain('Verified: 2 ms instead of 65 ms')
+    expect(container.querySelector('[data-testid="insight-action-measure"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="insight-action-complexity"]')).not.toBeNull()
+
+    // Fallback error without measurements must NOT show hardcoded 1,000 -> 4 ms sample bars
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'bad syntax'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{
+            reqErr: {
+              type: 'analysis-result',
+              request_id: 'reqErr',
+              analysis_id: 'ar2',
+              room_id: 'room-insights-4',
+              task: 'complexity',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'PROVIDER_ERROR' },
+              message: 'AI analysis could not be completed right now.',
+              result: {},
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Could not estimate time complexity')
+    expect(container.textContent).not.toContain('n = 1,000')
+  })
 })

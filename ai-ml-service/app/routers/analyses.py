@@ -125,6 +125,7 @@ class ComplexityResponse(BaseModel):
     timeout_at_size: Optional[int] = None
     is_poor_fit: Optional[bool] = None
     message: Optional[str] = None
+    medians: dict[str, float] = Field(default_factory=dict)
     slow_patterns: list[SlowPatternItem] = Field(default_factory=list)
     ai_step: AIStepResponse
 
@@ -509,6 +510,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         timeout_at_size=comp_metrics.timeout_at_size,
         is_poor_fit=comp_metrics.is_poor_fit,
         message=comp_metrics.message,
+        medians={str(k): v for k, v in comp_metrics.medians.items()},
         slow_patterns=slow_patterns_list,
         ai_step=AIStepResponse(
             status=ai_step["status"],

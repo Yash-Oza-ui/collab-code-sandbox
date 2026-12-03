@@ -137,6 +137,9 @@ public class AnalysisController {
         if (req.getRun_request_id() != null) {
             taskPayload.put("run_request_id", req.getRun_request_id());
         }
+        if (req.getRules_first() != null) {
+            taskPayload.put("rules_first", req.getRules_first());
+        }
 
         // Dispatch async analysis in background (NFR9)
         analysisService.performAnalysisAsync(

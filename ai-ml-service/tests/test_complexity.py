@@ -916,3 +916,48 @@ def test_mixed_timeout_and_failure_across_inputs_prioritizes_execution_failure(c
     assert "failed to compile or crashed" in body["ai_step"]["verification_reason"].lower()
     assert "exit code 2" in body["ai_step"]["verification_reason"].lower()
 
+
+def test_complexity_returns_medians_and_strips_markdown_fences_from_fix(client):
+    """POST /v1/analyses/complexity returns measured medians and strips markdown fences from AI fix."""
+    from unittest.mock import AsyncMock
+    from app.llm.client import get_default_llm_client, set_default_llm_client
+
+    orig_client = get_default_llm_client()
+    mock_llm = AsyncMock()
+    mock_llm.complete = AsyncMock(
+        return_value="Use the formula:\n```python\nn = int(input())\nprint(n * n)\n```\nDone."
+    )
+    set_default_llm_client(mock_llm)
+    try:
+        runner = StubMeasurementRunner(
+            code_overrides={
+                "for i in range": {"growth_type": "quadratic", "base_time_ms": 10.0},
+                "print(n * n)": {"growth_type": "constant", "base_time_ms": 1.0},
+            }
+        )
+        set_measurement_runner(runner)
+
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "req-medians-fix-1",
+                "room_id": "room-medians-1",
+                "analysis_id": "an-medians-1",
+                "request_type": "complexity",
+                "language": "python",
+                "consent": True,
+                "ai_enabled": True,
+                "rules_first": False,
+                "code": "n = int(input())\nfor i in range(n):\n    for j in range(n):\n        pass",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["medians"] == {"100": 10.0, "200": 40.0, "400": 160.0}
+        assert body["ai_step"]["status"] == "ok"
+        assert body["ai_step"]["suggested_fix"] == "n = int(input())\nprint(n * n)"
+        assert body["ai_step"]["verified"] is True
+    finally:
+        set_default_llm_client(orig_client)
+
+

@@ -21,7 +21,8 @@ class Settings:
 
     def __init__(self) -> None:
         self.PORT: int = int(os.getenv("PORT", "8000"))
-        self.EXECUTION_SERVICE_URL: str = os.getenv("EXECUTION_SERVICE_URL", "http://execution-service:8080")
+        self.EXECUTION_SERVICE_URL: str = os.getenv("EXECUTION_SERVICE_URL", "http://execution-service:8082")
+        self.INTERNAL_RUN_TIMEOUT_SECONDS: float = max(10.0, float(os.getenv("INTERNAL_RUN_TIMEOUT_SECONDS", "60.0")))
         self.FAILING_INPUT_MAX_RUNS: int = max(1, min(10, int(os.getenv("FAILING_INPUT_MAX_RUNS", "8"))))
         self.FAILING_INPUT_BUDGET_SECONDS: float = min(20.0, max(1.0, float(os.getenv("FAILING_INPUT_BUDGET_SECONDS", "20"))))
         self.FAILING_INPUT_HTTP_TIMEOUT_SECONDS: float = max(1.0, float(os.getenv("FAILING_INPUT_HTTP_TIMEOUT_SECONDS", "35")))
