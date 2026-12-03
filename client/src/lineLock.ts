@@ -1,0 +1,210 @@
+import * as Y from 'yjs'
+import type { RosterMember } from './awarenessWs'
+import { USER_COLORS } from './userColor'
+import type { WorkspaceModule } from './workspaceApi'
+
+export interface RemoteCursorEntry {
+  clientId: number
+  memberId: string
+  displayName: string
+  colorIndex: number
+  isWriting: boolean
+  headLine: number
+  headColumn: number
+  startLine: number
+  endLine: number
+}
+
+export interface LineLockPeer {
+  lineNumber: number
+  memberId: string
+  displayName: string
+  colorIndex: number
+}
+
+export interface LinePresenceRecord {
+  line: number
+  since: number
+}
+
+interface AwarenessLike {
+  clientID: number
+  getStates: () => Map<number, Record<string, unknown>>
+}
+
+interface CollectRemoteCursorsParams {
+  awareness: AwarenessLike
+  doc: Y.Doc
+  model: { getPositionAt(offset: number): { lineNumber: number; column: number } }
+  roster: RosterMember[]
+  mode?: string
+  activeModuleId?: string | null
+  openModules?: WorkspaceModule[]
+}
+
+/**
+ * Resolves all visible remote cursors and their occupied line ranges in the active document.
+ */
+export function collectRemoteCursors({
+  awareness,
+  doc,
+  model,
+  roster,
+  mode,
+  activeModuleId,
+  openModules = [],
+}: CollectRemoteCursorsParams): RemoteCursorEntry[] {
+  const ytext = doc.getText('monaco')
+  const currentOpenMod =
+    mode === 'open' ? openModules.find((m) => m.module_id === activeModuleId) : undefined
+  const entries: RemoteCursorEntry[] = []
+
+  awareness.getStates().forEach((state, clientID) => {
+    if (clientID === awareness.clientID) return
+
+    const user = (state as { user?: { name?: string; color?: string; member_id?: string } })?.user
+    const selection = (
+      state as { selection?: { head?: Y.RelativePosition; anchor?: Y.RelativePosition } }
+    )?.selection
+
+    if (!user?.name || !user.color || !selection?.head) return
+
+    const peerModuleId = (state as { module_id?: unknown }).module_id
+    if (
+      mode === 'open' &&
+      typeof peerModuleId === 'string' &&
+      peerModuleId !== activeModuleId
+    ) {
+      return
+    }
+
+    const member = roster.find((entry) => entry.member_id === user.member_id)
+    if (!member) return
+
+    const colorIndex = USER_COLORS.findIndex(
+      (color) => color.toLowerCase() === user.color!.toLowerCase(),
+    )
+    if (colorIndex === -1) return
+
+    const headAbs = Y.createAbsolutePositionFromRelativePosition(selection.head, doc)
+    if (!headAbs || headAbs.type !== ytext) return
+
+    const headPos = model.getPositionAt(headAbs.index)
+    let startLine = headPos.lineNumber
+    let endLine = headPos.lineNumber
+
+    if (selection.anchor) {
+      const anchorAbs = Y.createAbsolutePositionFromRelativePosition(selection.anchor, doc)
+      if (anchorAbs && anchorAbs.type === ytext) {
+        const anchorPos = model.getPositionAt(anchorAbs.index)
+        startLine = Math.min(headPos.lineNumber, anchorPos.lineNumber)
+        endLine = Math.max(headPos.lineNumber, anchorPos.lineNumber)
+      }
+    }
+
+    const isWriting =
+      member.role.toLowerCase() !== 'observer' &&
+      (mode === 'open'
+        ? Boolean(
+            currentOpenMod &&
+              !currentOpenMod.pending &&
+              (currentOpenMod.owner_member_id === member.member_id ||
+                (currentOpenMod.writers || []).includes(member.member_id)),
+          )
+        : member.permissions?.can_edit !== false)
+
+    entries.push({
+      clientId: clientID,
+      memberId: member.member_id,
+      displayName: member.display_name,
+      colorIndex,
+      isWriting,
+      headLine: headPos.lineNumber,
+      headColumn: headPos.column,
+      startLine,
+      endLine,
+    })
+  })
+
+  return entries
+}
+
+/**
+ * Updates per-client line-entry timestamps and returns the blocking remote peer if any
+ * line in the local selection is already occupied by an editing peer.
+ *
+ * Uses first-on-line timestamp (with clientID tie-breaker) so two peers on the same line
+ * never deadlock each other.
+ */
+export function resolveLineLock(
+  remoteCursors: RemoteCursorEntry[],
+  localSelections: Array<{ startLineNumber: number; endLineNumber: number }>,
+  localClientId: number,
+  localLineState: LinePresenceRecord,
+  remoteLineStates: Map<number, LinePresenceRecord>,
+  now = Date.now(),
+): LineLockPeer | null {
+  if (localSelections.length === 0) return null
+
+  const activeClientIds = new Set<number>()
+  for (const cursor of remoteCursors) {
+    if (!cursor.isWriting) continue
+    activeClientIds.add(cursor.clientId)
+    const prev = remoteLineStates.get(cursor.clientId)
+    if (!prev || prev.line !== cursor.headLine) {
+      remoteLineStates.set(cursor.clientId, { line: cursor.headLine, since: now })
+    }
+  }
+  for (const existingId of Array.from(remoteLineStates.keys())) {
+    if (!activeClientIds.has(existingId)) {
+      remoteLineStates.delete(existingId)
+    }
+  }
+
+  const primaryLine = localSelections[0].startLineNumber
+  if (localLineState.line !== primaryLine) {
+    localLineState.line = primaryLine
+    localLineState.since = now
+  }
+
+  for (const cursor of remoteCursors) {
+    if (!cursor.isWriting) continue
+    for (const sel of localSelections) {
+      const selStart = Math.min(sel.startLineNumber, sel.endLineNumber)
+      const selEnd = Math.max(sel.startLineNumber, sel.endLineNumber)
+      if (cursor.startLine <= selEnd && cursor.endLine >= selStart) {
+        const peerSince = remoteLineStates.get(cursor.clientId)?.since ?? now
+        const peerOwnsLine =
+          peerSince < localLineState.since ||
+          (peerSince === localLineState.since && cursor.clientId < localClientId)
+        if (peerOwnsLine) {
+          const lockedLine = Math.max(selStart, cursor.startLine)
+          return {
+            lineNumber: lockedLine,
+            memberId: cursor.memberId,
+            displayName: cursor.displayName,
+            colorIndex: cursor.colorIndex,
+          }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Finds an editing remote peer occupying a specific line number (used for adjacent-line
+ * Backspace/Delete merge prevention).
+ */
+export function findEditingPeerOnLine(
+  remoteCursors: RemoteCursorEntry[],
+  lineNumber: number,
+): RemoteCursorEntry | null {
+  for (const cursor of remoteCursors) {
+    if (cursor.isWriting && lineNumber >= cursor.startLine && lineNumber <= cursor.endLine) {
+      return cursor
+    }
+  }
+  return null
+}

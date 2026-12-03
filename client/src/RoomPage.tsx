@@ -93,6 +93,14 @@ import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
 import { ensureLineAttribution } from './lineAttribution'
 import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './openModeCursors'
+import {
+  collectRemoteCursors,
+  findEditingPeerOnLine,
+  resolveLineLock,
+  type LineLockPeer,
+  type LinePresenceRecord,
+  type RemoteCursorEntry,
+} from './lineLock'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
@@ -370,12 +378,56 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const authorHoverDisposablesRef = useRef<Array<{ dispose(): void }>>([])
   const authorsEnabledRef = useRef(false)
   const remoteCursorDecorationsRef = useRef<string[]>([])
+  const lastRemoteCursorSignatureRef = useRef<string>('')
   const pendingRemoteCursorTimerRef = useRef<number | null>(null)
   const isApplyingDecorationsRef = useRef(false)
+  const remoteCursorsRef = useRef<RemoteCursorEntry[]>([])
+  const localLinePresenceRef = useRef<LinePresenceRecord>({ line: 1, since: Date.now() })
+  const remoteLinePresenceRef = useRef<Map<number, LinePresenceRecord>>(new Map())
+  const [lineLockPeer, setLineLockPeer] = useState<LineLockPeer | null>(null)
+  const lineLockPeerRef = useRef<LineLockPeer | null>(null)
+  lineLockPeerRef.current = lineLockPeer
   const sessionIdRef = useRef<string | null>(null)
   // request_ids already shown: a result can arrive twice (own HTTP response and the room frame), first one wins
   const shownRunIdsRef = useRef<string[]>([])
   const myMemberIdRef = useRef<string | null>(null)
+
+  const evaluateLineLock = useCallback(() => {
+    const editor = editorRef.current
+    const awareness = awarenessInstanceRef.current
+    if (!editor || !awareness || isEditorReadOnlyRef.current) {
+      if (lineLockPeerRef.current !== null) {
+        lineLockPeerRef.current = null
+        setLineLockPeer(null)
+      }
+      return
+    }
+    const selections =
+      typeof editor.getSelections === 'function'
+        ? editor.getSelections() ?? []
+        : typeof editor.getSelection === 'function' && editor.getSelection()
+          ? [editor.getSelection()!]
+          : typeof editor.getPosition === 'function' && editor.getPosition()
+            ? [{ startLineNumber: editor.getPosition()!.lineNumber, endLineNumber: editor.getPosition()!.lineNumber }]
+            : []
+
+    const nextLock = resolveLineLock(
+      remoteCursorsRef.current,
+      selections,
+      awareness.clientID,
+      localLinePresenceRef.current,
+      remoteLinePresenceRef.current,
+    )
+    const prevLock = lineLockPeerRef.current
+    if (
+      prevLock?.lineNumber !== nextLock?.lineNumber ||
+      prevLock?.memberId !== nextLock?.memberId ||
+      prevLock?.displayName !== nextLock?.displayName
+    ) {
+      lineLockPeerRef.current = nextLock
+      setLineLockPeer(nextLock)
+    }
+  }, [])
 
   const renderRemoteCursorLabels = useCallback(() => {
     if (isApplyingDecorationsRef.current) return
@@ -386,98 +438,58 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
     if (!editor || !doc || !awareness || !model) return
 
-    const ytext = doc.getText('monaco')
-    const decorations: MonacoEditor.IModelDeltaDecoration[] = []
-    const currentOpenMod = roomModeRef.current?.mode === 'open'
-      ? workspaceModulesRef.current.find((m) => m.module_id === activeModuleIdRef.current)
-      : undefined
-
-    awareness.getStates().forEach((state, clientID) => {
-      if (clientID === awareness.clientID) return
-
-      const user = (state as AwarenessUserState)?.user
-      const selection = (
-        state as AwarenessUserState & {
-          selection?: { head?: Y.RelativePosition }
-          module_id?: string
-        }
-      ).selection
-
-      if (!user?.name || !user.color || !selection?.head) return
-
-      // Open mode: a selection belongs to the module its owner published it for. A state that names
-      // no module (an older client) is still resolved against the shown module's document below.
-      const peerModuleId = (state as { module_id?: unknown }).module_id
-      if (
-        roomModeRef.current?.mode === 'open' &&
-        typeof peerModuleId === 'string' &&
-        peerModuleId !== activeModuleIdRef.current
-      ) {
-        return
-      }
-
-      const member = rosterRef.current.find(
-        (entry) => entry.member_id === user.member_id,
-      )
-
-      if (!member) return
-
-      const colorIndex = USER_COLORS.findIndex(
-        (color) => color.toLowerCase() === user.color.toLowerCase(),
-      )
-
-      if (colorIndex === -1) return
-
-      const absolutePosition = Y.createAbsolutePositionFromRelativePosition(
-        selection.head,
-        doc,
-      )
-
-      if (!absolutePosition || absolutePosition.type !== ytext) return
-
-      const position = model.getPositionAt(absolutePosition.index)
-      const isWriting = member.role.toLowerCase() !== 'observer' && (
-        roomModeRef.current?.mode === 'open'
-          ? Boolean(currentOpenMod && !currentOpenMod.pending && (
-              currentOpenMod.owner_member_id === member.member_id ||
-              (currentOpenMod.writers || []).includes(member.member_id)
-            ))
-          : member.permissions?.can_edit !== false
-      )
-
-      decorations.push({
-        range: {
-          startLineNumber: position.lineNumber,
-          startColumn: position.column,
-          endLineNumber: position.lineNumber,
-          endColumn: position.column,
-        },
-        options: {
-          before: {
-            content: '\u200B',
-            inlineClassName: `remote-cursor-caret remote-cursor-caret-${colorIndex}`,
-          },
-          after: {
-            content: member.display_name,
-            inlineClassName: `remote-cursor-label remote-cursor-label-${colorIndex}${isWriting ? '' : ' is-idle'}`,
-          },
-          hoverMessage: {
-            value: `${member.display_name} · ${member.role.toLowerCase()}`,
-          },
-        },
-      })
+    const remoteCursors = collectRemoteCursors({
+      awareness,
+      doc,
+      model,
+      roster: rosterRef.current,
+      mode: roomModeRef.current?.mode,
+      activeModuleId: activeModuleIdRef.current,
+      openModules: workspaceModulesRef.current,
     })
+    remoteCursorsRef.current = remoteCursors
 
-    isApplyingDecorationsRef.current = true
-    try {
-      remoteCursorDecorationsRef.current = editor.deltaDecorations(
-        remoteCursorDecorationsRef.current,
-        decorations,
-      )
-    } finally {
-      isApplyingDecorationsRef.current = false
+    const decorations: MonacoEditor.IModelDeltaDecoration[] = remoteCursors.map((cursor) => ({
+      range: {
+        startLineNumber: cursor.headLine,
+        startColumn: cursor.headColumn,
+        endLineNumber: cursor.headLine,
+        endColumn: cursor.headColumn,
+      },
+      options: {
+        before: {
+          content: '\u200B',
+          inlineClassName: `remote-cursor-caret remote-cursor-caret-${cursor.colorIndex}`,
+        },
+        after: {
+          content: cursor.displayName,
+          inlineClassName: `remote-cursor-label remote-cursor-label-${cursor.colorIndex}${cursor.isWriting ? '' : ' is-idle'}`,
+        },
+        hoverMessage: {
+          value: `${cursor.displayName} · ${rosterRef.current.find((m) => m.member_id === cursor.memberId)?.role.toLowerCase() ?? 'participant'}`,
+        },
+      },
+    }))
+
+    const signature = remoteCursors
+      .map((c) => `${c.clientId}:${c.headLine}:${c.headColumn}:${c.colorIndex}:${c.isWriting ? 1 : 0}:${c.displayName}`)
+      .join('|')
+
+    if (signature !== lastRemoteCursorSignatureRef.current) {
+      lastRemoteCursorSignatureRef.current = signature
+      isApplyingDecorationsRef.current = true
+      try {
+        remoteCursorDecorationsRef.current = editor.deltaDecorations(
+          remoteCursorDecorationsRef.current,
+          decorations,
+        )
+      } finally {
+        isApplyingDecorationsRef.current = false
+      }
     }
-  }, [getActiveDoc])
+
+    evaluateLineLock()
+  }, [evaluateLineLock, getActiveDoc])
 
   const renderRemoteCursorLabelsRef = useRef(renderRemoteCursorLabels)
   useEffect(() => {
@@ -582,6 +594,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             targetDoc.getText('monaco').toString(),
             currentLanguageRef.current,
           )
+          createdModel.setEOL?.(monacoRef.current.editor.EndOfLineSequence?.LF ?? 0)
           const createdBinding = new MonacoBinding(
             targetDoc.getText('monaco'),
             createdModel,
@@ -613,6 +626,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             oldModel.deltaDecorations(remoteCursorDecorationsRef.current, [])
           }
           remoteCursorDecorationsRef.current = []
+          lastRemoteCursorSignatureRef.current = ''
           if (authorDecorationsRef.current.length > 0) {
             if (oldModel && typeof oldModel.deltaDecorations === 'function') {
               oldModel.deltaDecorations(authorDecorationsRef.current, [])
@@ -641,6 +655,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
       const model = editor.getModel()
       if (!model) return
 
+      model.setEOL?.(monacoRef.current?.editor?.EndOfLineSequence?.LF ?? 0)
+      lastRemoteCursorSignatureRef.current = ''
       bindingRef.current?.destroy()
       bindingRef.current = null
       authorDocRef.current = targetDoc
@@ -723,12 +739,20 @@ export default function RoomPage(props: RoomPageProps = {}) {
     onDisplayNameAcceptedRef.current = onDisplayNameAccepted
   }, [onDisplayNameAccepted])
 
-  // Dynamically update Monaco Editor readOnly state if role, edit permissions (Pair, US-36), or write access (Open, US-43) change while editor is mounted
+  // Dynamically update Monaco Editor readOnly state if role, edit permissions (Pair, US-36), write access (Open, US-43), or line lock change while editor is mounted
   useEffect(() => {
     if (editorRef.current) {
-      editorRef.current.updateOptions({ readOnly: isEditorReadOnly })
+      editorRef.current.updateOptions({ readOnly: isEditorReadOnly || lineLockPeer !== null })
     }
-  }, [isEditorReadOnly])
+  }, [isEditorReadOnly, lineLockPeer])
+
+  // Keep Monaco model language synced when Pair mode language changes
+  useEffect(() => {
+    const model = editorRef.current?.getModel()
+    if (model && monacoRef.current?.editor?.setModelLanguage) {
+      monacoRef.current.editor.setModelLanguage(model, currentLanguage)
+    }
+  }, [currentLanguage])
 
   // Manage Awareness instance lifecycle tied to active Y.Doc and WebSocket relay
   useEffect(() => {
@@ -2702,7 +2726,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             <div className="editor-bar">
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <strong className="mono" style={{ color: isOpenMode ? 'var(--text)' : '#fff' }}>
-                  {isOpenMode ? activeModule?.name ?? getEntryFileName(workspaceLanguage ?? currentLanguage) : 'main.py'}
+                  {isOpenMode ? activeModule?.name ?? getEntryFileName(workspaceLanguage ?? currentLanguage) : getEntryFileName(currentLanguage)}
                 </strong>
                 {isOpenMode ? (
                   activeModule && (
@@ -2733,6 +2757,25 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     <option value="java">Java</option>
                     <option value="javascript">JavaScript</option>
                   </select>
+                )}
+                {lineLockPeer && !isEditorReadOnly && (
+                  <span
+                    data-testid="line-lock-indicator"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '2px 9px',
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                      border: '1px solid rgba(251, 191, 36, 0.55)',
+                      color: isOpenMode ? '#92400e' : '#fde68a',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    Line {lineLockPeer.lineNumber} locked by {lineLockPeer.displayName} (press Enter for new line)
+                  </span>
                 )}
                 {isOpenMode && activePresence
                   .filter(({ member }) => member.member_id !== myMemberId)
@@ -2898,11 +2941,65 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
                   if (monacoArg) monacoRef.current = monacoArg
                   editorRef.current = editor
-                  editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
+                  editor.getModel()?.setEOL?.(monacoArg?.editor?.EndOfLineSequence?.LF ?? 0)
+                  editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || lineLockPeerRef.current !== null })
                   const doc = getActiveDoc()
                   bindEditorToDoc(doc)
                   if (typeof editor.onDidChangeModelContent === 'function') {
                     authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
+                  }
+                  if (typeof editor.onDidChangeCursorSelection === 'function') {
+                    authorHoverDisposablesRef.current.push(editor.onDidChangeCursorSelection(() => evaluateLineLock()))
+                  }
+                  if (typeof editor.onKeyDown === 'function') {
+                    authorHoverDisposablesRef.current.push(
+                      editor.onKeyDown((e) => {
+                        if (isEditorReadOnlyRef.current) return
+                        const model = editor.getModel()
+                        const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
+                        if (!model || !pos) return
+                        const keyCode = e.keyCode
+                        const enterKey = monacoArg?.KeyCode?.Enter ?? 3
+                        const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
+                        const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
+
+                        if (lineLockPeerRef.current !== null && keyCode === enterKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const lineMaxCol = model.getLineMaxColumn(pos.lineNumber)
+                          model.applyEdits([
+                            {
+                              range: {
+                                startLineNumber: pos.lineNumber,
+                                startColumn: lineMaxCol,
+                                endLineNumber: pos.lineNumber,
+                                endColumn: lineMaxCol,
+                              },
+                              text: '\n',
+                            },
+                          ])
+                          editor.setPosition({ lineNumber: pos.lineNumber + 1, column: 1 })
+                          return
+                        }
+
+                        if (keyCode === backspaceKey && pos.column === 1 && pos.lineNumber > 1) {
+                          const prevPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber - 1)
+                          if (prevPeer) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            return
+                          }
+                        }
+
+                        if (keyCode === deleteKey && pos.column === model.getLineMaxColumn(pos.lineNumber) && pos.lineNumber < model.getLineCount()) {
+                          const nextPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber + 1)
+                          if (nextPeer) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                          }
+                        }
+                      }),
+                    )
                   }
                   const monaco = monacoRef.current
                   if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
