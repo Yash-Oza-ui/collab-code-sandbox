@@ -8,20 +8,34 @@ Verifies that:
 
 import os
 import importlib
+from unittest.mock import patch
 import pytest
 
 
 def _fresh_settings(**overrides):
-    """Re-import config with the given environment variable overrides."""
+    """Re-import config with the given environment variable overrides, isolated from local .env."""
+    saved = {}
+    env_keys_to_isolate = set(overrides.keys()) | {
+        "AI_MAX_TOKENS_PER_REQUEST",
+        "LLM_MAX_OUTPUT_TOKENS",
+        "LLM_API_KEY",
+        "GEMINI_API_KEY",
+    }
+    for k in env_keys_to_isolate:
+        if k in os.environ:
+            saved[k] = os.environ.pop(k)
     for k, v in overrides.items():
         os.environ[k] = str(v)
     try:
         import app.config as cfg_module
-        importlib.reload(cfg_module)
-        return cfg_module.Settings()
+        with patch("dotenv.load_dotenv", lambda *a, **kw: False):
+            importlib.reload(cfg_module)
+            return cfg_module.Settings()
     finally:
         for k in overrides:
             os.environ.pop(k, None)
+        for k, v in saved.items():
+            os.environ[k] = v
 
 
 class TestConfigDefaults:
