@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { AnalysisResultMessage } from './awarenessWs'
 import { CollabCodeLogo } from './CollabCodeLogo'
 import { config } from './config'
-import { executeRun, generateSecureUUID, type RunResponseData } from './runCode'
+import { executeRun, generateSecureUUID, type RunResponseData, type SavedSource } from './runCode'
 import type { SavedTestCandidate } from './RunOutputPanel'
 
 export type InsightTab = 'speed' | 'slow' | 'fail' | 'crash'
@@ -11,6 +11,7 @@ export interface InsightsViewProps {
   roomId: string
   language: string
   getCode: () => string
+  failingInputSource?: SavedSource
   stdin?: string
   consent?: boolean
   onConsentChange?: (consent: boolean) => void
@@ -46,6 +47,7 @@ export default function InsightsView({
   roomId,
   language,
   getCode,
+  failingInputSource,
   stdin = '',
   consent: controlledConsent,
   onConsentChange,
@@ -72,6 +74,7 @@ export default function InsightsView({
     onConsentChange?.(next)
   }
   const [askingFor, setAskingFor] = useState<(() => void) | 'none' | null>(null)
+  const [referenceSolution, setReferenceSolution] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
   const [busyTask, setBusyTask] = useState<string | null>(null)
   const [pendingRequestIds, setPendingRequestIds] = useState<Record<string, string>>({})
@@ -206,8 +209,14 @@ export default function InsightsView({
       setStatusMsg('The Host has turned AI off for this room. Measurements and rules still work.')
       return
     }
-    const code = getCode() || '# empty'
+    const source = task === 'failing_input' ? failingInputSource : undefined
+    const code = getCode()
+    if (!source && !code.trim()) {
+      setStatusMsg('Write some code first before starting analysis.')
+      return
+    }
     setBusyTask(task)
+    if (task === 'failing_input') setSaveState('idle')
     setStatusMsg('')
     if (task === 'complexity') {
       setVerifyState({ busy: false, text: null })
@@ -225,9 +234,10 @@ export default function InsightsView({
           language: language.toLowerCase(),
           consent: withConsent,
           ...(typeof rulesFirst === 'boolean' ? { rules_first: rulesFirst } : {}),
-          code,
-          stdin,
-          run_request_id: activeRun?.request_id,
+          ...(source ? { source } : { code }),
+          ...(task === 'failing_input'
+            ? (referenceSolution.trim() ? { reference_solution: referenceSolution } : {})
+            : { stdin, run_request_id: activeRun?.request_id }),
         }),
       })
       const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null
@@ -697,9 +707,22 @@ export default function InsightsView({
 
           {tab === 'fail' && (
             <>
+              <details>
+                <summary>Optional reference solution</summary>
+                <label htmlFor="failing-reference">Correct standalone solution (same language)</label>
+                <textarea id="failing-reference" className="insights-code mono" rows={6}
+                  style={{ width: '100%' }} value={referenceSolution}
+                  onChange={(event) => setReferenceSolution(event.target.value)} />
+              </details>
+              {failingRes?.status === 'fallback' && typeof failResult?.failure_found !== 'boolean' && (
+                <p role="alert">{failingRes.message || 'Failing-input analysis is unavailable.'}</p>
+              )}
+              {typeof failResult?.failure_found === 'boolean' && failingRes?.ai_step?.status === 'skipped' && (
+                <p role="status">AI generation skipped{failingRes.ai_step.error_code ? ` (${failingRes.ai_step.error_code})` : ''}. Deterministic results are shown.</p>
+              )}
               {typeof failMin === 'string' ? (
                 <>
-                  <h2>{failMin.includes('\n') ? 'These two lines crash your code' : 'This input breaks your code'}</h2>
+                  <h2>This input breaks your code</h2>
                   <pre className="insights-code mono" data-testid="insight-minimized-input" style={{ fontSize: 22, lineHeight: '36px' }}>
                     {failMin}
                   </pre>
@@ -710,6 +733,14 @@ export default function InsightsView({
                       : ''}
                     {failingRes?.message}
                   </p>
+                  {failResult?.failure_type === 'wrong_output' && (
+                    <div>
+                      <h3>Expected output</h3>
+                      <pre className="insights-code mono">{typeof failResult.expected_output === 'string' ? failResult.expected_output : 'Unavailable'}</pre>
+                      <h3>Actual output</h3>
+                      <pre className="insights-code mono">{typeof failResult.actual_output === 'string' ? failResult.actual_output : 'Unavailable'}</pre>
+                    </div>
+                  )}
                   <div className="insights-row">
                     {failCandidate && onSaveTestCase && (
                       <button
@@ -734,10 +765,10 @@ export default function InsightsView({
                       type="button"
                       className="btn tonal"
                       data-testid="insight-action-failing"
-                      disabled={busyTask === 'failing_input'}
+                      disabled={busyTask === 'failing_input' || Boolean(pendingRequestIds.failing_input)}
                       onClick={() => void submitAnalysis('failing_input', consent)}
                     >
-                      {busyTask === 'failing_input' ? 'Searching...' : 'Search again'}
+                      {(busyTask === 'failing_input' || pendingRequestIds.failing_input) ? 'Searching...' : 'Search again'}
                     </button>
                   </div>
                 </>
@@ -750,18 +781,18 @@ export default function InsightsView({
                   </h2>
                   <p style={{ color: 'var(--muted)' }}>
                     {failingRes && failResult?.failure_found === false
-                      ? failingRes.message || 'Checked edge cases cleanly with zero failures.'
-                      : 'Tries edge cases such as empty input and one value. Without a reference solution it looks for crashes and timeouts only.'}
+                      ? failingRes.message || 'No failure found in the tested inputs; this does not prove correctness.'
+                      : 'Tries edge cases such as empty input, zero and negative values. Without a reference solution it looks for crashes and timeouts only.'}
                   </p>
                   <div className="insights-row">
                     <button
                       type="button"
                       className="btn primary"
                       data-testid="insight-action-failing"
-                      disabled={busyTask === 'failing_input'}
+                      disabled={busyTask === 'failing_input' || Boolean(pendingRequestIds.failing_input)}
                       onClick={() => void submitAnalysis('failing_input', consent)}
                     >
-                      {busyTask === 'failing_input' ? 'Searching...' : 'Search for a failing input'}
+                      {(busyTask === 'failing_input' || pendingRequestIds.failing_input) ? 'Searching...' : 'Search for a failing input'}
                     </button>
                   </div>
                 </>

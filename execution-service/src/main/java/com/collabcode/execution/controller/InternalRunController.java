@@ -276,9 +276,18 @@ public class InternalRunController {
             );
         }
 
+        List<RunFile> files = List.of(new RunFile(entryName, req.getCode()));
+        if (req.getFiles() != null || req.getEntry() != null) {
+            RunFile entryFile = BatchWorkspaceValidator.validate(req.getRequest_id(), language, req.getFiles(), req.getEntry());
+            if (!req.getCode().equals(entryFile.getContent())) {
+                throw new InvalidRequestException(req.getRequest_id(), "Workspace entry must match code.");
+            }
+            files = req.getFiles();
+            entryName = req.getEntry();
+        }
         BatchRunSpec batchSpec = new BatchRunSpec(
                 language,
-                List.of(new RunFile(entryName, req.getCode())),
+                files,
                 entryName,
                 inputs,
                 expectedOutputs
