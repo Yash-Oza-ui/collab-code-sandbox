@@ -9,15 +9,20 @@ import com.collabcode.execution.model.AnalysesRequest;
 import com.collabcode.execution.model.AnalysesResponse;
 import com.collabcode.execution.model.InlineSource;
 import com.collabcode.execution.model.RunFile;
+import com.collabcode.execution.model.RunResponse;
 import com.collabcode.execution.model.RunSource;
 import com.collabcode.execution.model.SavedSource;
 import com.collabcode.execution.permission.PermissionLookupResult;
 import com.collabcode.execution.permission.PermissionLookupService;
 import com.collabcode.execution.snapshot.SavedVersionReader;
 import com.collabcode.execution.snapshot.SnapshotResult;
+import com.collabcode.execution.store.RunResultStore;
+import com.collabcode.execution.store.StoredRun;
+import com.collabcode.execution.util.InputHasher;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -51,14 +56,25 @@ public class AnalysisController {
     private final AnalysisService analysisService;
     private final PermissionLookupService permissionLookupService;
     private final SavedVersionReader savedVersionReader;
+    private final RunResultStore runResultStore;
 
     public AnalysisController(
             AnalysisService analysisService,
             PermissionLookupService permissionLookupService,
             SavedVersionReader savedVersionReader) {
+        this(analysisService, permissionLookupService, savedVersionReader, null);
+    }
+
+    @Autowired
+    public AnalysisController(
+            AnalysisService analysisService,
+            PermissionLookupService permissionLookupService,
+            SavedVersionReader savedVersionReader,
+            @Autowired(required = false) RunResultStore runResultStore) {
         this.analysisService = analysisService;
         this.permissionLookupService = permissionLookupService;
         this.savedVersionReader = savedVersionReader;
+        this.runResultStore = runResultStore;
     }
 
     @PostMapping("/analyses")
@@ -126,19 +142,49 @@ public class AnalysisController {
         String analysisId = UUID.randomUUID().toString();
 
         Map<String, Object> taskPayload = new LinkedHashMap<>();
-        taskPayload.put("code", code);
-        if ("crash_explanation".equalsIgnoreCase(req.getTask()) || "crash-explanation".equalsIgnoreCase(req.getTask())) {
-            taskPayload.put("code_snippet", code);
-            taskPayload.put("sanitizer_output", req.getSanitizer_output() != null ? req.getSanitizer_output() : "");
-        }
-        if (req.getStdin() != null) {
-            taskPayload.put("stdin", req.getStdin());
-        }
-        if (req.getRun_request_id() != null) {
-            taskPayload.put("run_request_id", req.getRun_request_id());
-        }
-        if (req.getRules_first() != null) {
-            taskPayload.put("rules_first", req.getRules_first());
+        String taskLower = req.getTask().toLowerCase();
+        if ("slowdown".equals(taskLower)) {
+            if (runResultStore == null
+                    || req.getRun_request_id() == null
+                    || req.getRun_request_id().isBlank()) {
+                throw new InvalidRequestException(
+                        req.getRequest_id(),
+                        "A valid 'run_request_id' for an existing run in this room is required for slowdown analysis."
+                );
+            }
+            Optional<StoredRun> optStored = runResultStore.get(req.getRun_request_id());
+            if (optStored.isEmpty() || !req.getRoom_id().equals(optStored.get().getRoomId())) {
+                throw new InvalidRequestException(
+                        req.getRequest_id(),
+                        "Run '" + req.getRun_request_id() + "' was not found in this room for slowdown analysis."
+                );
+            }
+            RunResponse runResp = optStored.get().getRunResponse();
+            String inputHash = (runResp.getInputHash() != null && !runResp.getInputHash().isBlank())
+                    ? runResp.getInputHash()
+                    : InputHasher.hash(req.getStdin());
+            taskPayload.put("input_hash", inputHash);
+
+            Map<String, Object> currentRun = new LinkedHashMap<>();
+            currentRun.put("execution_time_ms", runResp.getExecution_time_ms());
+            currentRun.put("peak_memory_mb", runResp.getPeak_memory_mb());
+            currentRun.put("code", code);
+            taskPayload.put("current_run", currentRun);
+        } else {
+            taskPayload.put("code", code);
+            if ("crash_explanation".equals(taskLower) || "crash-explanation".equals(taskLower)) {
+                taskPayload.put("code_snippet", code);
+                taskPayload.put("sanitizer_output", req.getSanitizer_output() != null ? req.getSanitizer_output() : "");
+            }
+            if (req.getStdin() != null) {
+                taskPayload.put("stdin", req.getStdin());
+            }
+            if (req.getRun_request_id() != null) {
+                taskPayload.put("run_request_id", req.getRun_request_id());
+            }
+            if (req.getRules_first() != null) {
+                taskPayload.put("rules_first", req.getRules_first());
+            }
         }
 
         // Dispatch async analysis in background (NFR9)

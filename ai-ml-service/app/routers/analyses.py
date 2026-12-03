@@ -933,12 +933,19 @@ async def analyze_slowdown(
     )
 
     # Statistical slowdown detection against empirical Median and MAD baseline
+    modules_payload = (
+        [{"module_id": m.module_id, "code": m.code} for m in payload.current_run.modules]
+        if payload.current_run.modules
+        else None
+    )
     result = detect_slowdown(
         room_id=payload.room_id,
         input_hash=payload.input_hash,
         execution_time_ms=payload.current_run.execution_time_ms,
         peak_memory_mb=payload.current_run.peak_memory_mb,
         code=payload.current_run.code,
+        module_id=payload.current_run.module_id,
+        modules=modules_payload,
         consent=payload.consent,
         ai_enabled=payload.ai_enabled,
         factor_threshold=factor_threshold,
@@ -957,6 +964,7 @@ async def analyze_slowdown(
             room_id=payload.room_id,
             consent=payload.consent,
             ai_enabled=payload.ai_enabled,
+            changed_lines=result.get("changed_lines"),
         )
     else:
         ai_step = result["ai_step"]
