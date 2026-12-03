@@ -33,6 +33,7 @@ Or set them in `ai-ml-service/.env` (git-ignored, copied from `.env.example`).
 |----------|------------------------------------------|--------------------|---------------------------------------------------|-------------|-----------------|
 | NFR4.1   | Wall-clock run limit                     | execution-service  | `APP_EXECUTION_LIMITS_WALL_TIME_SECONDS`          | `5`         | US-13 ✅         |
 | NFR4.2   | Memory limit per container (MB)          | execution-service  | `APP_EXECUTION_LIMITS_MEMORY_MB`                  | `128`       | US-13 ✅         |
+| NFR4.5   | Compile-stage container memory limit (MB)| execution-service  | `APP_EXECUTION_LIMITS_COMPILE_MEMORY_MB`          | `1024`      | US-14 ✅         |
 | NFR4.3   | Process/thread limit inside container    | execution-service  | `APP_EXECUTION_LIMITS_PIDS_LIMIT`                 | `64`        | US-13 ✅         |
 | NFR4.4   | Max output cap (stdout+stderr, bytes)    | execution-service  | `APP_EXECUTION_LIMITS_MAX_OUTPUT_BYTES`           | `1048576`   | US-13 ✅         |
 | NFR4.5   | Compile-stage timeout (seconds)          | execution-service  | `APP_EXECUTION_LIMITS_COMPILE_TIMEOUT_SECONDS`    | `10`        | US-13 ✅         |

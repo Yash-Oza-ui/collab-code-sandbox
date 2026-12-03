@@ -55,8 +55,10 @@ public class DockerRunner implements CodeRunner {
     private static final int OOM_FLAG_RECHECKS = 5;
     private static final long OOM_FLAG_RECHECK_DELAY_MS = 100;
     private static final double OOM_PEAK_FRACTION_OF_LIMIT = 0.9;
+    private static final String COMPILE_TMPFS_SPEC = "/tmp:rw,noexec,nosuid,size=64m";
 
     record RunMetrics(double executionTimeMs, double peakMemoryMb, boolean timedOut) {}
+    private record CompileOutcome(Double compileTimeMs, ExecutionResult failureResult) {}
 
     private final ExecutionLimitsProperties limits;
     private final ExecutionLanguageProperties languageProperties;
@@ -218,6 +220,151 @@ public class DockerRunner implements CodeRunner {
         return new ProcessBuilder(dockerArgs).start();
     }
 
+    protected int resolveCompileMemoryMb(boolean isSanitizer) {
+        int base = limits.getCompileMemoryMb();
+        return isSanitizer ? Math.max(base, limits.getSanitizerMemoryMb()) : base;
+    }
+
+    protected List<String> buildCompileDockerArgs(
+            String compileContainerName,
+            Path workspace,
+            Path buildDir,
+            String image,
+            List<String> compileCommand,
+            boolean isSanitizer
+    ) {
+        int compileMemoryMb = resolveCompileMemoryMb(isSanitizer);
+        List<String> compileDockerArgs = new ArrayList<>(List.of(
+                "docker", "run",
+                "--interactive",
+                "--network", "none",
+                "--name", compileContainerName,
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--user", "1001:1001",
+                "--memory", compileMemoryMb + "m",
+                "--memory-swap", compileMemoryMb + "m",
+                "--pids-limit", String.valueOf(limits.getPidsLimit()),
+                "--read-only",
+                "--tmpfs", COMPILE_TMPFS_SPEC,
+                "--mount", "type=bind,source=" + workspace.toAbsolutePath() + ",target=/sandbox/code,readonly",
+                "--mount", "type=bind,source=" + buildDir.toAbsolutePath() + ",target=/sandbox/build,readonly=false",
+                image
+        ));
+        compileDockerArgs.addAll(compileCommand);
+        return compileDockerArgs;
+    }
+
+    private CompileOutcome runCompileStage(
+            String compileContainerName,
+            Path workspace,
+            Path buildDir,
+            String image,
+            String language,
+            List<RunFile> files,
+            String entryFile,
+            boolean isSanitizer
+    ) throws Exception {
+        Process compileProcess = null;
+        try {
+            long compileStart = System.nanoTime();
+            List<String> compileCommand = buildCompileCommand(language, files, isSanitizer);
+            List<String> compileDockerArgs = buildCompileDockerArgs(
+                    compileContainerName,
+                    workspace,
+                    buildDir,
+                    image,
+                    compileCommand,
+                    isSanitizer
+            );
+
+            compileProcess = startCompileProcess(compileDockerArgs);
+            Process runningCompile = compileProcess;
+
+            try {
+                compileProcess.getOutputStream().close();
+            } catch (IOException ignored) {
+            }
+
+            AtomicLong compileOutputBytes = new AtomicLong(0);
+            AtomicBoolean compileOutputTruncated = new AtomicBoolean(false);
+
+            CompletableFuture<CapturedOutput> compileStdoutFuture =
+                    CompletableFuture.supplyAsync(() -> captureStream(
+                            runningCompile.getInputStream(),
+                            compileOutputBytes,
+                            compileOutputTruncated
+                    ));
+
+            CompletableFuture<CapturedOutput> compileStderrFuture =
+                    CompletableFuture.supplyAsync(() -> captureStream(
+                            runningCompile.getErrorStream(),
+                            compileOutputBytes,
+                            compileOutputTruncated
+                    ));
+
+            boolean compileFinished = compileProcess.waitFor(
+                    limits.getCompileTimeoutSeconds(),
+                    TimeUnit.SECONDS
+            );
+
+            if (!compileFinished) {
+                stopContainer(compileContainerName);
+                if (compileProcess.isAlive()) {
+                    compileProcess.destroyForcibly();
+                    compileProcess.waitFor();
+                }
+            }
+
+            int compileExitCode = compileProcess.exitValue();
+            CapturedOutput compileStderr = compileStderrFuture.get();
+            compileStdoutFuture.get(); // Drain stdout
+
+            double compileTimeMs = elapsedMillis(compileStart);
+
+            if (!compileFinished || compileExitCode != 0) {
+                boolean compileTimedOut = !compileFinished;
+                boolean compileOomKilled = !compileTimedOut
+                        && isPotentialCompileOom(compileExitCode, compileStderr.text())
+                        && inspectOomKilled(compileContainerName);
+                String failureKind = compileTimedOut
+                        ? "timeout"
+                        : (compileOomKilled ? "non_zero_exit" : "compile_error");
+                String message = compileTimedOut
+                        ? "Time limit exceeded"
+                        : (compileOomKilled ? "Memory limit exceeded" : "Compilation failed.");
+                String failingModule = compileTimedOut ? null : entryFile;
+
+                ExecutionResult failure = new ExecutionResult(
+                        "",
+                        compileStderr.text(),
+                        compileTimedOut ? 124 : compileExitCode,
+                        0.0,
+                        0.0,
+                        compileTimedOut,
+                        compileOomKilled,
+                        failureKind,
+                        compileOutputTruncated.get(),
+                        message,
+                        compileTimeMs,
+                        failingModule
+                );
+                return new CompileOutcome(compileTimeMs, failure);
+            }
+
+            return new CompileOutcome(compileTimeMs, null);
+        } finally {
+            cleanupAfterExecution(compileProcess, compileContainerName, null);
+        }
+    }
+
+    private static boolean isPotentialCompileOom(int exitCode, String stderr) {
+        if (exitCode == SIGKILL_EXIT_CODE) {
+            return true;
+        }
+        return stderr != null && stderr.contains("Killed");
+    }
+
     @Override
     public ExecutionResult execute(RunSpec spec) {
         long start = System.nanoTime();
@@ -228,7 +375,6 @@ public class DockerRunner implements CodeRunner {
         Path workspace = null;
         Path buildDir = null;
         Process process = null;
-        Process compileProcess = null;
         boolean timedOut = false;
         boolean oomKilled = false;
         int exitCode = 1;
@@ -274,6 +420,8 @@ public class DockerRunner implements CodeRunner {
             Files.createDirectories(metricsDir);
             setDirectoryPermissions(metricsDir);
 
+            boolean isSanitizer = spec != null && spec.isSanitizer();
+
             if (isCompiled) {
                 buildDir = workspace.resolve("build");
                 Files.createDirectories(buildDir);
@@ -282,88 +430,19 @@ public class DockerRunner implements CodeRunner {
                 // =================================================================
                 // STAGE 1: COMPILE STAGE (NFR4.5)
                 // =================================================================
-                long compileStart = System.nanoTime();
-                List<String> compileCommand = buildCompileCommand(language, spec);
-                int compileMemoryMb = (spec != null && spec.isSanitizer())
-                        ? limits.getSanitizerMemoryMb()
-                        : limits.getMemoryMb();
-
-                List<String> compileDockerArgs = new ArrayList<>(List.of(
-                        "docker", "run",
-                        "--interactive",
-                        "--network", "none",
-                        "--name", compileContainerName,
-                        "--user", "1001:1001",
-                        "--memory", compileMemoryMb + "m",
-                        "--memory-swap", compileMemoryMb + "m",
-                        "--pids-limit", String.valueOf(limits.getPidsLimit()),
-                        "--read-only",
-                        "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                        "--mount", "type=bind,source=" + workspace.toAbsolutePath() + ",target=/sandbox/code,readonly",
-                        "--mount", "type=bind,source=" + buildDir.toAbsolutePath() + ",target=/sandbox/build,readonly=false",
-                        image
-                ));
-                compileDockerArgs.addAll(compileCommand);
-
-                compileProcess = startCompileProcess(compileDockerArgs);
-                Process runningCompile = compileProcess;
-
-                AtomicLong compileOutputBytes = new AtomicLong(0);
-                AtomicBoolean compileOutputTruncated = new AtomicBoolean(false);
-
-                CompletableFuture<CapturedOutput> compileStdoutFuture =
-                        CompletableFuture.supplyAsync(() -> captureStream(
-                                runningCompile.getInputStream(),
-                                compileOutputBytes,
-                                compileOutputTruncated
-                        ));
-
-                CompletableFuture<CapturedOutput> compileStderrFuture =
-                        CompletableFuture.supplyAsync(() -> captureStream(
-                                runningCompile.getErrorStream(),
-                                compileOutputBytes,
-                                compileOutputTruncated
-                        ));
-
-                boolean compileFinished = compileProcess.waitFor(
-                        limits.getCompileTimeoutSeconds(),
-                        TimeUnit.SECONDS
+                CompileOutcome compileOutcome = runCompileStage(
+                        compileContainerName,
+                        workspace,
+                        buildDir,
+                        image,
+                        language,
+                        spec.getFiles(),
+                        spec.getEntry(),
+                        isSanitizer
                 );
-
-                if (!compileFinished) {
-                    stopContainer(compileContainerName);
-                    if (compileProcess.isAlive()) {
-                        compileProcess.destroyForcibly();
-                        compileProcess.waitFor();
-                    }
-                }
-
-                int compileExitCode = compileProcess.exitValue();
-                CapturedOutput compileStderr = compileStderrFuture.get();
-                compileStdoutFuture.get(); // Drain stdout
-
-                compileTimeMs = elapsedMillis(compileStart);
-
-                if (!compileFinished || compileExitCode != 0) {
-                    boolean compileTimedOut = !compileFinished;
-                    String failureKind = compileTimedOut ? "timeout" : "compile_error";
-                    String message = compileTimedOut ? "Time limit exceeded" : "Compilation failed.";
-                    String failingModule = compileTimedOut ? null : spec.getEntry();
-
-                    return new ExecutionResult(
-                            "",
-                            compileStderr.text(),
-                            compileTimedOut ? 124 : compileExitCode,
-                            0.0,
-                            0.0,
-                            compileTimedOut,
-                            false,
-                            failureKind,
-                            compileOutputTruncated.get(),
-                            message,
-                            compileTimeMs,
-                            failingModule
-                    );
+                compileTimeMs = compileOutcome.compileTimeMs();
+                if (compileOutcome.failureResult() != null) {
+                    return compileOutcome.failureResult();
                 }
             }
 
@@ -391,7 +470,7 @@ public class DockerRunner implements CodeRunner {
                     image,
                     language,
                     runArgs,
-                    spec != null && spec.isSanitizer()
+                    isSanitizer
             );
             process = builder.start();
             Process runningProcess = process;
@@ -451,11 +530,12 @@ public class DockerRunner implements CodeRunner {
                 metrics = new RunMetrics(elapsedMillis(runStart), metrics.peakMemoryMb(), metrics.timedOut());
             }
 
+            int effectiveMemoryMb = isSanitizer ? limits.getSanitizerMemoryMb() : limits.getMemoryMb();
             if (infrastructureTimeout || metrics.timedOut()) {
                 timedOut = true;
                 exitCode = 124;
             } else if (exitCode == SIGKILL_EXIT_CODE) {
-                oomKilled = confirmOomKill(containerName, metrics);
+                oomKilled = confirmOomKill(containerName, metrics, effectiveMemoryMb);
             } else {
                 oomKilled = inspectOomKilled(containerName);
             }
@@ -533,7 +613,6 @@ public class DockerRunner implements CodeRunner {
             );
 
         } finally {
-            cleanupAfterExecution(compileProcess, compileContainerName, null);
             cleanupAfterExecution(process, containerName, workspace);
         }
     }
@@ -547,7 +626,6 @@ public class DockerRunner implements CodeRunner {
         Path workspace = null;
         Path buildDir = null;
         Process containerProcess = null;
-        Process compileProcess = null;
 
         Double compileTimeMs = null;
         List<ExecutionResult> results = new ArrayList<>();
@@ -591,88 +669,20 @@ public class DockerRunner implements CodeRunner {
                 Files.createDirectories(buildDir);
                 setDirectoryPermissions(buildDir);
 
-                long compileStart = System.nanoTime();
-                List<String> compileCommand = buildCompileCommand(language, spec.getFiles(), false);
-                int compileMemoryMb = limits.getMemoryMb();
-
-                List<String> compileDockerArgs = new ArrayList<>(List.of(
-                        "docker", "run",
-                        "--interactive",
-                        "--network", "none",
-                        "--name", compileContainerName,
-                        "--user", "1001:1001",
-                        "--memory", compileMemoryMb + "m",
-                        "--memory-swap", compileMemoryMb + "m",
-                        "--pids-limit", String.valueOf(limits.getPidsLimit()),
-                        "--read-only",
-                        "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-                        "--mount", "type=bind,source=" + workspace.toAbsolutePath() + ",target=/sandbox/code,readonly",
-                        "--mount", "type=bind,source=" + buildDir.toAbsolutePath() + ",target=/sandbox/build,readonly=false",
-                        image
-                ));
-                compileDockerArgs.addAll(compileCommand);
-
-                compileProcess = startCompileProcess(compileDockerArgs);
-                Process runningCompile = compileProcess;
-
-                AtomicLong compileOutputBytes = new AtomicLong(0);
-                AtomicBoolean compileOutputTruncated = new AtomicBoolean(false);
-
-                CompletableFuture<CapturedOutput> compileStdoutFuture =
-                        CompletableFuture.supplyAsync(() -> captureStream(
-                                runningCompile.getInputStream(),
-                                compileOutputBytes,
-                                compileOutputTruncated
-                        ));
-
-                CompletableFuture<CapturedOutput> compileStderrFuture =
-                        CompletableFuture.supplyAsync(() -> captureStream(
-                                runningCompile.getErrorStream(),
-                                compileOutputBytes,
-                                compileOutputTruncated
-                        ));
-
-                boolean compileFinished = compileProcess.waitFor(
-                        limits.getCompileTimeoutSeconds(),
-                        TimeUnit.SECONDS
+                CompileOutcome compileOutcome = runCompileStage(
+                        compileContainerName,
+                        workspace,
+                        buildDir,
+                        image,
+                        language,
+                        spec.getFiles(),
+                        spec.getEntry(),
+                        false
                 );
-
-                if (!compileFinished) {
-                    stopContainer(compileContainerName);
-                    if (compileProcess.isAlive()) {
-                        compileProcess.destroyForcibly();
-                        compileProcess.waitFor();
-                    }
-                }
-
-                int compileExitCode = compileProcess.exitValue();
-                CapturedOutput compileStderr = compileStderrFuture.get();
-                compileStdoutFuture.get(); // Drain stdout
-
-                compileTimeMs = elapsedMillis(compileStart);
-
-                if (!compileFinished || compileExitCode != 0) {
-                    boolean compileTimedOut = !compileFinished;
-                    String failureKind = compileTimedOut ? "timeout" : "compile_error";
-                    String message = compileTimedOut ? "Time limit exceeded" : "Compilation failed.";
-                    String failingModule = compileTimedOut ? null : spec.getEntry();
-
-                    ExecutionResult compileErrResult = new ExecutionResult(
-                            "",
-                            compileStderr.text(),
-                            compileTimedOut ? 124 : compileExitCode,
-                            0.0,
-                            0.0,
-                            compileTimedOut,
-                            false,
-                            failureKind,
-                            compileOutputTruncated.get(),
-                            message,
-                            compileTimeMs,
-                            failingModule
-                    );
+                compileTimeMs = compileOutcome.compileTimeMs();
+                if (compileOutcome.failureResult() != null) {
                     for (int i = 0; i < spec.getInputs().size(); i++) {
-                        results.add(compileErrResult);
+                        results.add(compileOutcome.failureResult());
                     }
                     return results;
                 }
@@ -774,7 +784,7 @@ public class DockerRunner implements CodeRunner {
                     timedOut = true;
                     exitCode = 124;
                 } else if (exitCode == SIGKILL_EXIT_CODE) {
-                    oomKilled = confirmOomKill(containerName, metrics);
+                    oomKilled = confirmOomKill(containerName, metrics, limits.getMemoryMb());
                 }
 
                 CapturedOutput stdout = stdoutFuture.get();
@@ -830,7 +840,6 @@ public class DockerRunner implements CodeRunner {
             String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             throw new RuntimeException("Docker batch execution failed: " + detail, e);
         } finally {
-            cleanupAfterExecution(compileProcess, compileContainerName, null);
             cleanupAfterExecution(containerProcess, containerName, workspace);
         }
     }
@@ -878,9 +887,9 @@ public class DockerRunner implements CodeRunner {
         switch (language) {
             case "cpp" -> {
                 if (isSanitizer) {
-                    cmd.addAll(List.of("g++", "-fsanitize=address,undefined", "-no-pie", "-g", "-O1", "-std=c++20", "-I/sandbox/code"));
+                    cmd.addAll(List.of("g++", "-fsanitize=address,undefined", "-no-pie", "-g", "-O1", "-std=c++20", "-pipe", "-I/sandbox/code"));
                 } else {
-                    cmd.addAll(List.of("g++", "-O2", "-std=c++20", "-I/sandbox/code"));
+                    cmd.addAll(List.of("g++", "-O2", "-std=c++20", "-pipe", "-I/sandbox/code"));
                 }
                 for (RunFile file : files) {
                     String name = file.getName();
@@ -893,9 +902,9 @@ public class DockerRunner implements CodeRunner {
             }
             case "c" -> {
                 if (isSanitizer) {
-                    cmd.addAll(List.of("gcc", "-fsanitize=address,undefined", "-no-pie", "-g", "-O1", "-std=c17", "-I/sandbox/code"));
+                    cmd.addAll(List.of("gcc", "-fsanitize=address,undefined", "-no-pie", "-g", "-O1", "-std=c17", "-pipe", "-I/sandbox/code"));
                 } else {
-                    cmd.addAll(List.of("gcc", "-O2", "-std=c17", "-I/sandbox/code"));
+                    cmd.addAll(List.of("gcc", "-O2", "-std=c17", "-pipe", "-I/sandbox/code"));
                 }
                 for (RunFile file : files) {
                     String name = file.getName();
@@ -1058,14 +1067,22 @@ public class DockerRunner implements CodeRunner {
         if (spec == null) {
             return "Run specification must not be null.";
         }
+        return validateSpecFiles(spec.getLanguage(), spec.getFiles(), spec.getEntry());
+    }
 
-        String language = spec.getLanguage();
+    private String validateBatchRunSpec(BatchRunSpec spec) {
+        if (spec == null) {
+            return "Batch run specification must not be null.";
+        }
+        return validateSpecFiles(spec.getLanguage(), spec.getFiles(), spec.getEntry());
+    }
+
+    private String validateSpecFiles(String language, List<RunFile> files, String entry) {
         if (language == null || !languageProperties.isSupportedLanguage(language)) {
             return "Unsupported language. The configured runtime supports: "
                     + String.join(", ", languageProperties.getImages().keySet());
         }
 
-        List<RunFile> files = spec.getFiles();
         if (files == null || files.isEmpty()) {
             return "At least one source file is required.";
         }
@@ -1087,14 +1104,14 @@ public class DockerRunner implements CodeRunner {
                 return "Duplicate file name: " + name;
             }
 
-            if (name.equals(spec.getEntry())) {
+            if (name.equals(entry)) {
                 entryFound = true;
             }
         }
 
         if (!entryFound) {
             return "Entry file was not included in the run specification: "
-                    + spec.getEntry();
+                    + entry;
         }
 
         return null;
@@ -1107,52 +1124,6 @@ public class DockerRunner implements CodeRunner {
                 && !name.contains("\\")
                 && !name.contains("..")
                 && name.indexOf('\0') < 0;
-    }
-
-    private String validateBatchRunSpec(BatchRunSpec spec) {
-        if (spec == null) {
-            return "Batch run specification must not be null.";
-        }
-
-        String language = spec.getLanguage();
-        if (language == null || !languageProperties.isSupportedLanguage(language)) {
-            return "Unsupported language. The configured runtime supports: "
-                    + String.join(", ", languageProperties.getImages().keySet());
-        }
-
-        List<RunFile> files = spec.getFiles();
-        if (files == null || files.isEmpty()) {
-            return "At least one source file is required.";
-        }
-
-        Set<String> names = new HashSet<>();
-        boolean entryFound = false;
-
-        for (RunFile file : files) {
-            if (file == null) {
-                return "Source file entries must not be null.";
-            }
-
-            String name = file.getName();
-            if (!isValidFileName(name)) {
-                return "Invalid file name: " + name;
-            }
-
-            if (!names.add(name)) {
-                return "Duplicate file name: " + name;
-            }
-
-            if (name.equals(spec.getEntry())) {
-                entryFound = true;
-            }
-        }
-
-        if (!entryFound) {
-            return "Entry file was not included in the run specification: "
-                    + spec.getEntry();
-        }
-
-        return null;
     }
 
     private void writeRunFiles(RunSpec spec, Path workspace) throws IOException {
@@ -1311,7 +1282,7 @@ public class DockerRunner implements CodeRunner {
         }
     }
 
-    private boolean confirmOomKill(String containerName, RunMetrics metrics) {
+    private boolean confirmOomKill(String containerName, RunMetrics metrics, int effectiveMemoryMb) {
         for (int attempt = 0; attempt < OOM_FLAG_RECHECKS; attempt++) {
             try {
                 Thread.sleep(OOM_FLAG_RECHECK_DELAY_MS);
@@ -1323,10 +1294,10 @@ public class DockerRunner implements CodeRunner {
                 return true;
             }
         }
-        return metrics.peakMemoryMb() >= limits.getMemoryMb() * OOM_PEAK_FRACTION_OF_LIMIT;
+        return metrics.peakMemoryMb() >= effectiveMemoryMb * OOM_PEAK_FRACTION_OF_LIMIT;
     }
 
-    private boolean inspectOomKilled(String containerName) {
+    protected boolean inspectOomKilled(String containerName) {
         Process inspect = null;
 
         try {
@@ -1404,6 +1375,12 @@ public class DockerRunner implements CodeRunner {
         if (limits.getMemoryMb() < 4) {
             throw new IllegalArgumentException(
                     "Configured memory limit too small: " + limits.getMemoryMb() + "MB"
+            );
+        }
+
+        if (limits.getCompileMemoryMb() < 4) {
+            throw new IllegalArgumentException(
+                    "Configured compile memory limit too small: " + limits.getCompileMemoryMb() + "MB"
             );
         }
 
