@@ -13,6 +13,7 @@ export interface RemoteCursorEntry {
   headColumn: number
   startLine: number
   endLine: number
+  remoteSince?: number
 }
 
 export interface LineLockPeer {
@@ -113,6 +114,10 @@ export function collectRemoteCursors({
           )
         : member.permissions?.can_edit !== false)
 
+    const peerLineLock = (
+      state as { line_lock?: { startLine?: number; endLine?: number; since?: number } }
+    ).line_lock
+
     entries.push({
       clientId: clientID,
       memberId: member.member_id,
@@ -123,6 +128,7 @@ export function collectRemoteCursors({
       headColumn: headPos.column,
       startLine,
       endLine,
+      remoteSince: typeof peerLineLock?.since === 'number' ? peerLineLock.since : undefined,
     })
   })
 
@@ -150,9 +156,13 @@ export function resolveLineLock(
   for (const cursor of remoteCursors) {
     if (!cursor.isWriting) continue
     activeClientIds.add(cursor.clientId)
-    const prev = remoteLineStates.get(cursor.clientId)
-    if (!prev || prev.line !== cursor.headLine) {
-      remoteLineStates.set(cursor.clientId, { line: cursor.headLine, since: now })
+    if (typeof cursor.remoteSince === 'number') {
+      remoteLineStates.set(cursor.clientId, { line: cursor.headLine, since: cursor.remoteSince })
+    } else {
+      const prev = remoteLineStates.get(cursor.clientId)
+      if (!prev || prev.line !== cursor.headLine) {
+        remoteLineStates.set(cursor.clientId, { line: cursor.headLine, since: now })
+      }
     }
   }
   for (const existingId of Array.from(remoteLineStates.keys())) {

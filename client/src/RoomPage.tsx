@@ -81,7 +81,7 @@ import {
 } from './auditLogApi'
 import { getRoomIdFromPath } from './roomId'
 import { useRoomDoc } from './roomDoc'
-import { executeRun, getEntryFileName, parseRunResultFrame, runNotAllowedMessage, shareRun } from './runCode'
+import { executeRun, getEntryFileName, isLanguageSupported, parseRunResultFrame, runNotAllowedMessage, shareRun } from './runCode'
 import type { RunResponseData, SavedSource, SupportedLanguage } from './runCode'
 import {
   createZipBlob,
@@ -400,6 +400,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
         lineLockPeerRef.current = null
         setLineLockPeer(null)
       }
+      if (editor) {
+        editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
+      }
       return
     }
     const selections =
@@ -411,6 +414,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             ? [{ startLineNumber: editor.getPosition()!.lineNumber, endLineNumber: editor.getPosition()!.lineNumber }]
             : []
 
+    const prevLine = localLinePresenceRef.current.line
     const nextLock = resolveLineLock(
       remoteCursorsRef.current,
       selections,
@@ -418,6 +422,24 @@ export default function RoomPage(props: RoomPageProps = {}) {
       localLinePresenceRef.current,
       remoteLinePresenceRef.current,
     )
+
+    if (selections.length > 0) {
+      const selStart = Math.min(selections[0].startLineNumber, selections[0].endLineNumber)
+      const selEnd = Math.max(selections[0].startLineNumber, selections[0].endLineNumber)
+      const localState = awareness.getLocalState() as { line_lock?: { startLine?: number; endLine?: number; since?: number } } | null
+      if (
+        prevLine !== localLinePresenceRef.current.line ||
+        localState?.line_lock?.startLine !== selStart ||
+        localState?.line_lock?.endLine !== selEnd
+      ) {
+        awareness.setLocalStateField('line_lock', {
+          startLine: selStart,
+          endLine: selEnd,
+          since: localLinePresenceRef.current.since,
+        })
+      }
+    }
+
     const prevLock = lineLockPeerRef.current
     if (
       prevLock?.lineNumber !== nextLock?.lineNumber ||
@@ -427,6 +449,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       lineLockPeerRef.current = nextLock
       setLineLockPeer(nextLock)
     }
+    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || nextLock !== null })
   }, [])
 
   const renderRemoteCursorLabels = useCallback(() => {
@@ -817,6 +840,17 @@ export default function RoomPage(props: RoomPageProps = {}) {
     }
 
     awareness.on('change', handleRemoteCursorChange)
+
+    const metaMap = doc.getMap<string>('room-meta')
+    const applySyncedPairLanguage = () => {
+      if (roomModeRef.current?.mode === 'open') return
+      const syncedLang = metaMap.get('language')
+      if (syncedLang && isLanguageSupported(syncedLang) && syncedLang !== currentLanguageRef.current) {
+        setCurrentLanguage(syncedLang as SupportedLanguage)
+      }
+    }
+    applySyncedPairLanguage()
+    metaMap.observe(applySyncedPairLanguage)
 
     // Connect awareness and Yjs document sync to room WebSocket relay if in a room (US-02 / US-05 / T-20)
     let wsCleanup: (() => void) | undefined
@@ -1248,6 +1282,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
       awareness.off('change', handleAwarenessChange)
       awareness.off('change', handleRemoteCursorChange)
+      metaMap.unobserve(applySyncedPairLanguage)
 
       const editor = editorRef.current
       if (editor && typeof editor.deltaDecorations === 'function') {
@@ -2741,7 +2776,13 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   <select
                     aria-label="Language"
                     value={currentLanguage}
-                    onChange={(e) => setCurrentLanguage(e.target.value as typeof currentLanguage)}
+                    onChange={(e) => {
+                      const nextLang = e.target.value as typeof currentLanguage
+                      setCurrentLanguage(nextLang)
+                      if (docRef.current && roomModeRef.current?.mode !== 'open') {
+                        docRef.current.getMap<string>('room-meta').set('language', nextLang)
+                      }
+                    }}
                     style={{
                       background: '#2b2345',
                       color: '#fff',
@@ -2955,6 +2996,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     authorHoverDisposablesRef.current.push(
                       editor.onKeyDown((e) => {
                         if (isEditorReadOnlyRef.current) return
+                        evaluateLineLock()
                         const model = editor.getModel()
                         const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
                         if (!model || !pos) return
@@ -2963,22 +3005,49 @@ export default function RoomPage(props: RoomPageProps = {}) {
                         const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
                         const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
 
-                        if (lineLockPeerRef.current !== null && keyCode === enterKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          const lineMaxCol = model.getLineMaxColumn(pos.lineNumber)
-                          model.applyEdits([
-                            {
-                              range: {
-                                startLineNumber: pos.lineNumber,
-                                startColumn: lineMaxCol,
-                                endLineNumber: pos.lineNumber,
-                                endColumn: lineMaxCol,
+                        if (lineLockPeerRef.current !== null) {
+                          if (keyCode === enterKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            const lineMaxCol = model.getLineMaxColumn(pos.lineNumber)
+                            model.applyEdits([
+                              {
+                                range: {
+                                  startLineNumber: pos.lineNumber,
+                                  startColumn: lineMaxCol,
+                                  endLineNumber: pos.lineNumber,
+                                  endColumn: lineMaxCol,
+                                },
+                                text: '\n',
                               },
-                              text: '\n',
-                            },
+                            ])
+                            editor.setPosition({ lineNumber: pos.lineNumber + 1, column: 1 })
+                            return
+                          }
+
+                          const navKeyCodes = new Set([
+                            monacoArg?.KeyCode?.LeftArrow ?? 15,
+                            monacoArg?.KeyCode?.UpArrow ?? 16,
+                            monacoArg?.KeyCode?.RightArrow ?? 17,
+                            monacoArg?.KeyCode?.DownArrow ?? 18,
+                            monacoArg?.KeyCode?.PageUp ?? 11,
+                            monacoArg?.KeyCode?.PageDown ?? 12,
+                            monacoArg?.KeyCode?.End ?? 13,
+                            monacoArg?.KeyCode?.Home ?? 14,
+                            monacoArg?.KeyCode?.Escape ?? 9,
+                            monacoArg?.KeyCode?.Shift ?? 4,
+                            monacoArg?.KeyCode?.Ctrl ?? 5,
+                            monacoArg?.KeyCode?.Alt ?? 6,
+                            monacoArg?.KeyCode?.Meta ?? 57,
                           ])
-                          editor.setPosition({ lineNumber: pos.lineNumber + 1, column: 1 })
+                          const isCopyOrSelectAll = (e.ctrlKey || e.metaKey) && (
+                            keyCode === (monacoArg?.KeyCode?.KeyC ?? 33) ||
+                            keyCode === (monacoArg?.KeyCode?.KeyA ?? 31)
+                          )
+                          if (!navKeyCodes.has(keyCode) && !isCopyOrSelectAll) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                          }
                           return
                         }
 
@@ -3163,7 +3232,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
               }}
               getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
               initialLanguage={currentLanguage}
-              onLanguageChange={(lang) => setCurrentLanguage(lang)}
+              onLanguageChange={(lang) => {
+                setCurrentLanguage(lang)
+                if (docRef.current && roomModeRef.current?.mode !== 'open') {
+                  docRef.current.getMap<string>('room-meta').set('language', lang)
+                }
+              }}
               onStdinChange={(next) => setPairStdin(next)}
               executionApiUrl={wsOptions?.executionApiUrl}
               fetchFn={wsOptions?.fetchFn}

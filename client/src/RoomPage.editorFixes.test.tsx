@@ -188,8 +188,8 @@ describe('RoomPage editor fixes', () => {
     return { doc: docRef.current!, awareness: awarenessRef.current! }
   }
 
-  it('updates Pair mode filename and Monaco model language when language dropdown changes', async () => {
-    await mountPairRoom()
+  it('syncs Pair mode filename, dropdown, and Monaco model language across devices via room-meta', async () => {
+    const { doc } = await mountPairRoom()
 
     const editorBarTitle = container.querySelector('.editor-bar strong.mono')
     expect(editorBarTitle?.textContent).toBe('main.py')
@@ -204,6 +204,16 @@ describe('RoomPage editor fixes', () => {
 
     expect(container.querySelector('.editor-bar strong.mono')?.textContent).toBe('main.cpp')
     expect(mockState.setModelLanguage).toHaveBeenCalledWith(expect.anything(), 'cpp')
+    expect(doc.getMap<string>('room-meta').get('language')).toBe('cpp')
+
+    // Simulate remote peer changing language to Java via Yjs room-meta sync
+    await act(async () => {
+      doc.getMap<string>('room-meta').set('language', 'java')
+    })
+
+    expect(container.querySelector('.editor-bar strong.mono')?.textContent).toBe('main.java')
+    expect(select.value).toBe('java')
+    expect(mockState.setModelLanguage).toHaveBeenCalledWith(expect.anything(), 'java')
   })
 
   it('forces LF EOL on Monaco model before binding to avoid Windows/macOS CRLF sync desync', async () => {
