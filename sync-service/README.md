@@ -10,10 +10,14 @@ Spring Boot WebSocket relay for real-time collaborative editing using Yjs CRDTs 
 
 ### Configurable Limits (DR3 / US-16)
 `sync-service` owns the following DR3 limits (see [docs/host-config.md](../docs/host-config.md) for the master list):
-- **Max members per room (NFR15):** `app.room.limits.max-members-per-room` (default `10`, env `APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM`)
-- **Host leaves timeout (FR31.2):** `app.room.limits.host-leaves-timeout-ms` (default `30000`, env `APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS`)
-- **Aggregate run budget (NFR14):** `app.room.limits.aggregate-run-budget-ms` (default `0` = no cap, env `APP_ROOM_LIMITS_AGGREGATE_RUN_BUDGET_MS`)
-- **Max runs per session (NFR14):** `app.room.limits.max-runs-per-session` (default `0` = no cap, env `APP_ROOM_LIMITS_MAX_RUNS_PER_SESSION`)
+- **Max members per room (NFR15, US-63):** `app.room.limits.max-members-per-room` (default `10`, env `APP_ROOM_LIMITS_MAX_MEMBERS_PER_ROOM`)
+- **Max approved modules per Open room (NFR15, US-63):** `app.room.limits.max-modules-per-room` (default `10`, env `APP_ROOM_LIMITS_MAX_MODULES_PER_ROOM`)
+- **Max saved module size (NFR15, US-63):** `app.room.limits.max-module-size-bytes` (default `1048576` bytes / 1 MiB, env `APP_ROOM_LIMITS_MAX_MODULE_SIZE_BYTES`)
+- **Host leaves timeout (FR31.2, US-55):** `app.room.limits.host-leaves-timeout-ms` (default `30000`, env `APP_ROOM_LIMITS_HOST_LEAVES_TIMEOUT_MS`) and check interval `app.room.limits.host-leaves-check-interval-ms` (default `1000`, env `APP_ROOM_LIMITS_HOST_LEAVES_CHECK_INTERVAL_MS`)
+- **Execution history retention (FR15, US-30):** `app.run-history.retention-seconds` (default `86400`, env `APP_RUN_HISTORY_RETENTION_SECONDS`) and sweep interval `app.run-history.sweep-interval-ms` (default `60000`, env `APP_RUN_HISTORY_SWEEP_INTERVAL_MS`)
+- **Audit log capacity (FR34, US-58):** `app.audit-log.max-entries` (default `100`, env `APP_AUDIT_LOG_MAX_ENTRIES`)
+- **GitHub OAuth & import (FR10, US-29):** `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `APP_GITHUB_IMPORT_MAX_FILE_BYTES` (`1048576`), `APP_GITHUB_IMPORT_TIMEOUT_MS` (`5000`), `APP_GITHUB_IMPORT_RATE_LIMIT_PER_MINUTE` (`10`)
+- **Aggregate run budget / session runs (NFR14):** `app.room.limits.aggregate-run-budget-ms` (`0`), `app.room.limits.max-runs-per-session` (`0`)
 
 All values can be overridden per host via environment variables without code modification. Final per-host values are recorded only after the deployment host is fixed and tested.
 
@@ -47,15 +51,43 @@ Both sockets require `session_id` to be a valid UUID v4 query parameter.
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/v1/rooms` | Create a room — returns `room_id`, `owner_token`, `mode`, `preset`, `language` |
-| `GET` | `/v1/rooms/{id}/owner` | Validate the owner token (T-10) |
-| `PATCH` | `/v1/rooms/{room_id}/members/{member_id}/run-permission` | Host only: take Run away from a participant or give it back, body `{"can_run": false}` (US-60, V2.20) |
-| `PATCH` | `/v1/rooms/{room_id}/run-policy` | Host only: switch Host-only running on or off, body `{"host_only_run": true}` (US-60, V2.20) |
-| `GET` | `/internal/rooms/{room_id}/sessions/{session_id}` | Session lookup for execution-service (requires `X-Internal-Token`) |
-| `POST` | `/internal/rooms/{room_id}/messages` | Broadcast or deliver targeted JSON messages to control sockets and record `run-result` entries (requires `X-Internal-Token`) |
-| `GET` | `/internal/rooms/{room_id}/runs` | Read stored run records for a room, optionally filtered by `input_hash`, newest first (requires `X-Internal-Token`, FR29 / US-52 / US-68) |
-| `DELETE` | `/internal/rooms/{room_id}/runs` | Delete all stored run records for a room (requires `X-Internal-Token`, FR32 / US-52 / US-56) |
-| `GET` | `/v1/rooms/{id}/owner` | Validate the owner token sent in `X-Owner-Token` (T-10, FR9.5) |
-| `POST` | `/internal/rooms/{id}/messages` | Broadcast a JSON message to all control-socket sessions in a room (requires `X-Internal-Token`) |
+| `GET` | `/v1/rooms/{roomId}/owner` | Validate the owner token sent in `X-Owner-Token` (T-10, FR9.5) |
+| `PATCH` | `/v1/rooms/{roomId}/members/{memberId}` | Host only: toggle member role between `participant` and `observer` (US-27) |
+| `PATCH` | `/v1/rooms/{roomId}/members/{memberId}/edit-access` | Host only (Pair mode): grant or revoke edit access (US-36) |
+| `GET` | `/v1/rooms/{roomId}/edit-requests` | Host only (Pair mode): list pending edit-access requests (US-38) |
+| `POST` | `/v1/rooms/{roomId}/edit-requests/{memberId}/approve` | Host only (Pair mode): approve pending edit request (US-38) |
+| `POST` | `/v1/rooms/{roomId}/edit-requests/{memberId}/decline` | Host only (Pair mode): decline pending edit request (US-38) |
+| `PATCH` | `/v1/rooms/{roomId}/members/{memberId}/run-permission` | Host only: allow/revoke Run for a participant, body `{"can_run": false}` (US-60, V2.20) |
+| `PATCH` | `/v1/rooms/{roomId}/run-policy` | Host only: toggle Host-only running, body `{"host_only_run": true}` (US-60, V2.20) |
+| `POST` | `/v1/rooms/{roomId}/members/{memberId}/make-host` | Host only: transfer Host role and issue new `owner_token` via `host-granted` (US-54) |
+| `POST` | `/v1/rooms/{roomId}/members/{memberId}/remove` | Host only: remove member and add session to block list (US-28, US-42) |
+| `POST` | `/v1/rooms/{roomId}/members/{memberId}/readmit` | Host only: un-block a removed member (US-28) |
+| `GET` | `/v1/rooms/{roomId}/members/blocked` | Host only: list blocked members (US-28) |
+| `POST` | `/v1/rooms/{roomId}/regenerate-link` | Host only: issue a new `room_id`, clear block list, close old sockets with `4411` (US-28) |
+| `PATCH` | `/v1/rooms/{roomId}/ai-switch` | Host only: enable/disable room AI features (`{"ai_enabled": true/false}`) (US-59) |
+| `GET` | `/v1/rooms/{roomId}/audit-log` | Room member: read permission/role audit log entries (US-58) |
+| `GET` | `/v1/rooms/{roomId}/modules` | Room member (Open mode): list modules (`?pending=true` for pending requests, US-39/40) |
+| `POST` | `/v1/rooms/{roomId}/modules` | Participant/Host (Open mode): create or request a new module (US-39/40) |
+| `POST` | `/v1/rooms/{roomId}/modules/{moduleId}/approve` | Host only (Open mode): approve pending module request (US-40) |
+| `POST` | `/v1/rooms/{roomId}/modules/{moduleId}/decline` | Host only (Open mode): decline pending module request (US-40) |
+| `POST` | `/v1/rooms/{roomId}/modules/{moduleId}/writers` | Owner or Host (Open mode): grant write access to a member (US-43) |
+| `DELETE` | `/v1/rooms/{roomId}/modules/{moduleId}/writers/{memberId}` | Owner or Host (Open mode): revoke write access (US-43) |
+| `PATCH` | `/v1/rooms/{roomId}/modules/{moduleId}` | Rename module (owner), toggle `runnable` (owner), or set `is_entry` (Host) (US-41, US-46) |
+| `DELETE` | `/v1/rooms/{roomId}/modules/{moduleId}` | Module owner (Open mode): delete module (US-41) |
+| `POST` | `/v1/rooms/{roomId}/modules/{moduleId}/transfer` | Module owner (Open mode): transfer module ownership (US-41) |
+| `POST` | `/v1/rooms/{roomId}/modules/{moduleId}/save` | Owner or writer (Open mode): save immutable module version (US-45, US-63) |
+| `POST` | `/v1/rooms/{roomId}/saved-tests` | Room member: save minimized failing-input test case (US-72) |
+| `GET` | `/v1/rooms/{roomId}/saved-tests` | Room member: list caller's saved test cases (US-72) |
+| `GET` | `/v1/auth/github/login` | Start optional GitHub OAuth login flow (US-29) |
+| `GET` | `/v1/auth/github/callback` | GitHub OAuth callback (US-29) |
+| `GET` | `/v1/auth/github/session` | Inspect current GitHub OAuth session status (US-29) |
+| `POST` | `/v1/auth/github/logout` | Clear GitHub OAuth session (US-29) |
+| `POST` | `/v1/rooms/{roomId}/import` | Room member: import public GitHub repository files (US-29) |
+| `GET` | `/internal/rooms/{roomId}/sessions/{sessionId}` | Session lookup for `execution-service` (requires `X-Internal-Token`) |
+| `POST` | `/internal/rooms/{roomId}/snapshot` | Read saved-version snapshot for Open-mode runs (requires `X-Internal-Token`, T-17 V2.8) |
+| `POST` | `/internal/rooms/{roomId}/messages` | Broadcast or deliver targeted JSON messages to control sockets and record `run-result` entries (requires `X-Internal-Token`) |
+| `GET` | `/internal/rooms/{roomId}/runs` | Read stored run records for a room, optionally filtered by `input_hash`, newest first (requires `X-Internal-Token`, FR29 / US-52 / US-68) |
+| `DELETE` | `/internal/rooms/{roomId}/runs` | Delete all stored run records for a room (requires `X-Internal-Token`, FR32 / US-52 / US-56) |
 
 ### 1.4 Error Codes (Internal Endpoints)
 
@@ -260,11 +292,11 @@ docker run -p 8081:8081 sync-service
 
 ---
 
-## 6. Internal API Endpoints (T-17 V2.10, V2.11, V2.14, T-20)
+## 7. Internal API Endpoints (T-17 V2.10, V2.11, V2.14, T-20)
 
-Both internal endpoints are protected by the `X-Internal-Token` header.
+All internal endpoints are protected by the `X-Internal-Token` header.
 
-### 6.1 Session Lookup (`GET /internal/rooms/{room_id}/sessions/{session_id}`)
+### 7.1 Session Lookup (`GET /internal/rooms/{room_id}/sessions/{session_id}`)
 Used by `execution-service` on every run request to authenticate the caller, determine their role and execution permissions, and inspect room configuration.
 
 - **Request**:
@@ -291,7 +323,7 @@ Used by `execution-service` on every run request to authenticate the caller, det
   - `404 Not Found` (`ROOM_NOT_FOUND`): Room does not exist.
   - `404 Not Found` (`SESSION_NOT_FOUND`): Session has not joined the room.
 
-### 6.2 Internal Delivery (`POST /internal/rooms/{room_id}/messages`)
+### 7.2 Internal Delivery (`POST /internal/rooms/{room_id}/messages`)
 Transmits control messages and run execution results from backend services to active WebSocket control sessions.
 
 - **Audience Routing**:
@@ -306,7 +338,7 @@ Transmits control messages and run execution results from backend services to ac
   - `401 Unauthorized` (`UNAUTHORIZED`): Missing or invalid `X-Internal-Token`.
   - `404 Not Found` (`ROOM_NOT_FOUND`): Target room does not exist.
 
-### 6.3 Run Record Store (FR29, FR32, US-52, US-56, US-68, T-18 Decision 9)
+### 7.3 Run Record Store (FR29, FR32, US-52, US-56, US-68, T-18 Decision 9)
 `sync-service` owns the canonical in-memory run history (`RunRecordStore`, alongside `RoomStore`) and writes a `RunRecord` automatically whenever a `type: "run-result"` message is delivered through `POST /internal/rooms/{room_id}/messages`. Runs that fail to start never reach delivery and are never recorded. Internal-only delivery fields (`audience`, `input_hash`, `files`, `stdin`) are stripped before forwarding the V2.9 `run-result` frame to WebSocket clients.
 
 - **Fields stored per `RunRecord`**:
@@ -334,7 +366,7 @@ Transmits control messages and run execution results from backend services to ac
   - `GET /internal/rooms/{room_id}/runs[?input_hash=<sha256>]` — returns `{"room_id": "...", "runs": [...]}` ordered **newest first** (filtered by `input_hash` when supplied, for US-68 slowdown baselines). Returns `401 UNAUTHORIZED` on invalid token and `404 ROOM_NOT_FOUND` on unknown/closed rooms.
   - `DELETE /internal/rooms/{room_id}/runs` — deletes all run records for `room_id` (`RunRecordStore.deleteByRoom`) and returns `{"room_id": "...", "deleted": <count>}`. Closing or deleting a room via `RoomService.closeRoom` / `RoomService.deleteRoom` also purges its run records automatically (FR32 / US-56).
 
-### 6.4 Execution History Retention (FR15 / US-30 / CR11)
+### 7.4 Execution History Retention (FR15 / US-30 / CR11)
 
 - `sync-service` retains its **canonical run records** for **86,400 seconds (24 hours)** by default. This is a **provisional** FR15 value pending Sprint 6 review. Set `APP_RUN_HISTORY_RETENTION_SECONDS` to a positive number of seconds to override it per host; Docker Compose forwards this value from the host `.env` to the service.
 
@@ -346,7 +378,7 @@ Transmits control messages and run execution results from backend services to ac
 
 ---
 
-## 7. Known Limitations
+## 8. Known Limitations
 
 - **Pair mode**: one document (`doc_id = "main"`). Open mode per-module documents tracked by `doc_id = module_id`.
 - **No Server-Side Document State**: `sync-service` is a relay. If all users disconnect, the document is cleared. Persistent storage is a later decision (FR11).

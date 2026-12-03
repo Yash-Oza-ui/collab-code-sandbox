@@ -9,15 +9,20 @@ import com.collabcode.execution.model.AnalysesRequest;
 import com.collabcode.execution.model.AnalysesResponse;
 import com.collabcode.execution.model.InlineSource;
 import com.collabcode.execution.model.RunFile;
+import com.collabcode.execution.model.RunResponse;
 import com.collabcode.execution.model.RunSource;
 import com.collabcode.execution.model.SavedSource;
 import com.collabcode.execution.permission.PermissionLookupResult;
 import com.collabcode.execution.permission.PermissionLookupService;
 import com.collabcode.execution.snapshot.SavedVersionReader;
 import com.collabcode.execution.snapshot.SnapshotResult;
+import com.collabcode.execution.store.RunResultStore;
+import com.collabcode.execution.store.StoredRun;
+import com.collabcode.execution.util.InputHasher;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -51,14 +56,25 @@ public class AnalysisController {
     private final AnalysisService analysisService;
     private final PermissionLookupService permissionLookupService;
     private final SavedVersionReader savedVersionReader;
+    private final RunResultStore runResultStore;
 
     public AnalysisController(
             AnalysisService analysisService,
             PermissionLookupService permissionLookupService,
             SavedVersionReader savedVersionReader) {
+        this(analysisService, permissionLookupService, savedVersionReader, null);
+    }
+
+    @Autowired
+    public AnalysisController(
+            AnalysisService analysisService,
+            PermissionLookupService permissionLookupService,
+            SavedVersionReader savedVersionReader,
+            @Autowired(required = false) RunResultStore runResultStore) {
         this.analysisService = analysisService;
         this.permissionLookupService = permissionLookupService;
         this.savedVersionReader = savedVersionReader;
+        this.runResultStore = runResultStore;
     }
 
     @PostMapping("/analyses")
@@ -117,7 +133,12 @@ public class AnalysisController {
         }
 
         // Extract code content
-        String code = resolveCode(req);
+        boolean failingInput = "failing_input".equalsIgnoreCase(req.getTask());
+        Map<String, Object> workspace = failingInput ? resolveFailingWorkspace(req) : Collections.emptyMap();
+        String code = workspace.isEmpty() ? resolveCode(req) : (String) workspace.get("code");
+        if (failingInput && (code == null || code.isBlank())) {
+            throw new InvalidRequestException(req.getRequest_id(), "Write some code first before searching for failing inputs.");
+        }
 
         // Visibility matching mode
         String mode = (lookup.getMode() != null) ? lookup.getMode().toLowerCase() : "pair";
@@ -126,19 +147,55 @@ public class AnalysisController {
         String analysisId = UUID.randomUUID().toString();
 
         Map<String, Object> taskPayload = new LinkedHashMap<>();
-        taskPayload.put("code", code);
-        if ("crash_explanation".equalsIgnoreCase(req.getTask()) || "crash-explanation".equalsIgnoreCase(req.getTask())) {
-            taskPayload.put("code_snippet", code);
-            taskPayload.put("sanitizer_output", req.getStdin() != null ? req.getStdin() : "");
-        }
-        if (req.getStdin() != null) {
-            taskPayload.put("stdin", req.getStdin());
-        }
-        if (req.getRun_request_id() != null) {
-            taskPayload.put("run_request_id", req.getRun_request_id());
-        }
-        if (req.getRules_first() != null) {
-            taskPayload.put("rules_first", req.getRules_first());
+        String taskLower = req.getTask().toLowerCase();
+        if ("slowdown".equals(taskLower)) {
+            if (runResultStore == null
+                    || req.getRun_request_id() == null
+                    || req.getRun_request_id().isBlank()) {
+                throw new InvalidRequestException(
+                        req.getRequest_id(),
+                        "A valid 'run_request_id' for an existing run in this room is required for slowdown analysis."
+                );
+            }
+            Optional<StoredRun> optStored = runResultStore.get(req.getRun_request_id());
+            if (optStored.isEmpty() || !req.getRoom_id().equals(optStored.get().getRoomId())) {
+                throw new InvalidRequestException(
+                        req.getRequest_id(),
+                        "Run '" + req.getRun_request_id() + "' was not found in this room for slowdown analysis."
+                );
+            }
+            RunResponse runResp = optStored.get().getRunResponse();
+            String inputHash = (runResp.getInputHash() != null && !runResp.getInputHash().isBlank())
+                    ? runResp.getInputHash()
+                    : InputHasher.hash(req.getStdin());
+            taskPayload.put("input_hash", inputHash);
+
+            Map<String, Object> currentRun = new LinkedHashMap<>();
+            currentRun.put("execution_time_ms", runResp.getExecution_time_ms());
+            currentRun.put("peak_memory_mb", runResp.getPeak_memory_mb());
+            currentRun.put("code", code);
+            taskPayload.put("current_run", currentRun);
+        } else if (failingInput) {
+            taskPayload.put("code", code);
+            taskPayload.putAll(workspace);
+            if (req.getReference_solution() != null && !req.getReference_solution().isBlank()) {
+                taskPayload.put("reference_solution", req.getReference_solution());
+            }
+        } else {
+            taskPayload.put("code", code);
+            if ("crash_explanation".equals(taskLower) || "crash-explanation".equals(taskLower)) {
+                taskPayload.put("code_snippet", code);
+                taskPayload.put("sanitizer_output", req.getSanitizer_output() != null ? req.getSanitizer_output() : "");
+            }
+            if (req.getStdin() != null) {
+                taskPayload.put("stdin", req.getStdin());
+            }
+            if (req.getRun_request_id() != null) {
+                taskPayload.put("run_request_id", req.getRun_request_id());
+            }
+            if (req.getRules_first() != null) {
+                taskPayload.put("rules_first", req.getRules_first());
+            }
         }
 
         // Dispatch async analysis in background (NFR9)
@@ -157,6 +214,28 @@ public class AnalysisController {
 
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(new AnalysesResponse(req.getRequest_id(), analysisId));
+    }
+
+    private Map<String, Object> resolveFailingWorkspace(AnalysesRequest req) {
+        RunSource source = req.getSource();
+        if (source == null) return Collections.emptyMap();
+        List<RunFile> files;
+        String entry;
+        if (source instanceof InlineSource inline) {
+            files = inline.getFiles();
+            entry = inline.getEntry();
+        } else if (source instanceof SavedSource saved) {
+            SnapshotResult snapshot = savedVersionReader.readSnapshot(req.getRoom_id(), saved);
+            if (snapshot == null || snapshot.getModules() == null) {
+                throw new InvalidRequestException(req.getRequest_id(), "Workspace snapshot unavailable.");
+            }
+            files = snapshot.getModules().stream().map(m -> new RunFile(m.getName(), m.getContent())).toList();
+            entry = snapshot.getEntry();
+        } else {
+            throw new InvalidRequestException(req.getRequest_id(), "Invalid workspace source.");
+        }
+        RunFile entryFile = BatchWorkspaceValidator.validate(req.getRequest_id(), req.getLanguage(), files, entry);
+        return Map.of("files", files, "entry", entry, "code", entryFile.getContent());
     }
 
     private String resolveCode(AnalysesRequest req) {

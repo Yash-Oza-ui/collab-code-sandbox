@@ -258,7 +258,7 @@ public class DockerRunner implements CodeRunner {
             String image = languageProperties.getImageForLanguage(language);
             boolean isCompiled = ExecutionLanguageProperties.isCompiledLanguage(language);
 
-            Path workspaceRoot = Path.of("/tmp/collab-code-workspaces");
+            Path workspaceRoot = resolveWorkspaceRoot();
             Files.createDirectories(workspaceRoot);
 
             workspace = Files.createTempDirectory(
@@ -576,7 +576,7 @@ public class DockerRunner implements CodeRunner {
             String image = languageProperties.getImageForLanguage(language);
             boolean isCompiled = ExecutionLanguageProperties.isCompiledLanguage(language);
 
-            Path workspaceRoot = Path.of("/tmp/collab-code-workspaces");
+            Path workspaceRoot = resolveWorkspaceRoot();
             Files.createDirectories(workspaceRoot);
             workspace = Files.createTempDirectory(workspaceRoot, "run-" + runId + "-");
             setDirectoryPermissions(workspace);
@@ -1398,6 +1398,13 @@ public class DockerRunner implements CodeRunner {
 
     private double elapsedMillis(long startNanos) {
         return (System.nanoTime() - startNanos) / 1_000_000.0;
+    }
+
+    private Path resolveWorkspaceRoot() {
+        String configured = limits.getWorkspacesDir();
+        return (configured != null && !configured.isBlank())
+                ? Path.of(configured.trim())
+                : Path.of("/tmp/collab-code-workspaces");
     }
 
     private void validateLimits() {

@@ -1,6 +1,6 @@
-# US-72 / FR38.2 — Proposed saved test case contract
+# US-72 / FR38.2 — Saved Test Case Contract
 
-**Status: Proposed, awaiting approval from Digvijay (contract), Femina (room deletion), and Het/Niranjan (client UI).** This proposal is not an agreed team contract.
+**Status: Implemented on `main` (`SavedTestCaseController.java`, `RoomCleanupCoordinator` teardown, `RunOutputPanel.tsx` / `RoomPage.tsx`). Formal contract sign-off from Digvijay (contract), Femina (room deletion), and Het/Niranjan (client UI) remains to be confirmed.**
 
 ## Ownership and persistence
 

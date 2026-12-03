@@ -1859,3 +1859,136 @@ def test_us69_test12_regression_and_removed_lines():
     assert [c.line for c in res["changed_lines"]] == [3]
 
 
+def test_open_mode_modules_payload_via_http_endpoint():
+    """Verify POST /v1/analyses/slowdown accepts Open-mode module_id and modules and diffs per module."""
+    client = TestClient(app)
+    room_id = "room-open-modules-http"
+    input_hash = "7" * 64
+
+    base_modules = [
+        {"module_id": "mod_entry", "code": "import helper\nprint(helper.work())"},
+        {"module_id": "mod_helper", "code": "def work():\n    return sum(range(10))"},
+    ]
+    for _ in range(3):
+        resp = client.post(
+            "/v1/analyses/slowdown",
+            json={
+                "request_id": "req-om-init",
+                "room_id": room_id,
+                "analysis_id": "ana-om-init",
+                "request_type": "slowdown",
+                "language": "python",
+                "consent": False,
+                "ai_enabled": False,
+                "input_hash": input_hash,
+                "current_run": {
+                    "execution_time_ms": 50.0,
+                    "peak_memory_mb": 12.0,
+                    "code": base_modules[0]["code"],
+                    "modules": base_modules,
+                },
+            },
+        )
+        assert resp.status_code == 200
+
+    slow_modules = [
+        {"module_id": "mod_entry", "code": "import helper\nprint(helper.work())"},
+        {
+            "module_id": "mod_helper",
+            "code": "def work():\n    import time; time.sleep(0.5)\n    return sum(range(10))",
+        },
+    ]
+    resp_slow = client.post(
+        "/v1/analyses/slowdown",
+        json={
+            "request_id": "req-om-slow",
+            "room_id": room_id,
+            "analysis_id": "ana-om-slow",
+            "request_type": "slowdown",
+            "language": "python",
+            "consent": False,
+            "ai_enabled": False,
+            "input_hash": input_hash,
+            "current_run": {
+                "execution_time_ms": 550.0,
+                "peak_memory_mb": 12.5,
+                "code": slow_modules[0]["code"],
+                "modules": slow_modules,
+            },
+        },
+    )
+    assert resp_slow.status_code == 200
+    data = resp_slow.json()
+    assert data["is_slowdown"] is True
+    assert data["comparison_available"] is True
+    assert data["changed_lines"] == [{"line": 2, "module_id": "mod_helper"}]
+
+
+def test_ai_explanation_extracts_window_around_changed_line_in_long_file():
+    """Verify generate_slowdown_explanation extracts around changed_lines on files exceeding SECTION_FALLBACK_LINES."""
+    from unittest.mock import AsyncMock, patch
+
+    client = TestClient(app)
+    room_id = "room-long-file-ai"
+    input_hash = "8" * 64
+
+    prefix = "\n".join(f"x_{i} = {i}" for i in range(1, 35))
+    fast_code = prefix + "\nresult = sum(range(10))\nprint(result)"
+    slow_code = prefix + "\nresult = sum(i * j for i in range(1000) for j in range(100))\nprint(result)"
+
+    for _ in range(3):
+        resp = client.post(
+            "/v1/analyses/slowdown",
+            json={
+                "request_id": "req-lf-init",
+                "room_id": room_id,
+                "analysis_id": "ana-lf-init",
+                "request_type": "slowdown",
+                "language": "python",
+                "consent": True,
+                "ai_enabled": True,
+                "input_hash": input_hash,
+                "current_run": {
+                    "execution_time_ms": 20.0,
+                    "peak_memory_mb": 12.0,
+                    "code": fast_code,
+                },
+            },
+        )
+        assert resp.status_code == 200
+
+    captured_prompts: list[str] = []
+
+    async def fake_complete(self, prompt: str, **kwargs):
+        captured_prompts.append(prompt)
+        return "The nested comprehension introduced on line 35 caused the slowdown."
+
+    with patch("app.llm.client.LLMClient.complete", new=fake_complete):
+        resp_slow = client.post(
+            "/v1/analyses/slowdown",
+            json={
+                "request_id": "req-lf-slow",
+                "room_id": room_id,
+                "analysis_id": "ana-lf-slow",
+                "request_type": "slowdown",
+                "language": "python",
+                "consent": True,
+                "ai_enabled": True,
+                "input_hash": input_hash,
+                "current_run": {
+                    "execution_time_ms": 400.0,
+                    "peak_memory_mb": 14.0,
+                    "code": slow_code,
+                },
+            },
+        )
+    assert resp_slow.status_code == 200
+    data = resp_slow.json()
+    assert data["is_slowdown"] is True
+    assert data["changed_lines"] == [{"line": 35, "module_id": None}]
+    assert len(captured_prompts) == 1
+    assert "35" in captured_prompts[0]
+    assert "for i in range(1000) for j in range(100)" in captured_prompts[0]
+
+
+

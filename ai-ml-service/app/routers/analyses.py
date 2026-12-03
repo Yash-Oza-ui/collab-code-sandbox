@@ -53,7 +53,7 @@ from app.rules.patterns import (
     detect_slow_patterns,
     run_rule_based_analysis_with_ai_fallback,
 )
-from app.sanitizer import parse_sanitizer_report
+from app.sanitizer import extract_sanitizer_line_number, parse_sanitizer_report
 from app.section import extract_relevant_section
 from app.slowdown import (
     SlowdownAnalysisRequest,
@@ -145,6 +145,7 @@ class CrashExplanationRequest(BaseModel):
     ai_enabled: Optional[bool] = None
     sanitizer_output: str
     code_snippet: str
+    stdin: Optional[str] = ""
 
 
 class CrashAIStep(BaseModel):
@@ -697,13 +698,91 @@ async def explain_crash(payload: CrashExplanationRequest, request: Request) -> C
             },
         )
 
-    # 2. Deterministic parsing of sanitizer output (FR39.2, US-73)
-    parsed = parse_sanitizer_report(payload.sanitizer_output)
+    # 2. Obtain sanitizer output if not already provided, then parse deterministically (FR39.1, FR39.2, US-73)
+    raw_sanitizer_output = (payload.sanitizer_output or "").strip()
+    san_exit_code: Optional[int] = None
+    san_status: Optional[str] = None
+
+    if not raw_sanitizer_output and (payload.code_snippet or "").strip():
+        runner = get_measurement_runner()
+        try:
+            san_res = await runner.run_sanitizer(
+                request_id=payload.request_id,
+                room_id=payload.room_id,
+                language=payload.language,
+                code=payload.code_snippet,
+                stdin=payload.stdin or "",
+            )
+            raw_sanitizer_output = (san_res.sanitizer_output or "").strip()
+            san_exit_code = san_res.exit_code
+            san_status = san_res.status
+        except ExecutionServiceUnavailableError as esu:
+            request.state.error_code = esu.code
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": esu.code,
+                    "message": esu.message,
+                    "retry_after_seconds": esu.retry_after_seconds,
+                },
+                headers={"Retry-After": str(esu.retry_after_seconds or 5)},
+            ) from esu
+        except RunBudgetExceededError as rbe:
+            request.state.error_code = "RUN_BUDGET_EXCEEDED"
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "code": "RUN_BUDGET_EXCEEDED",
+                    "message": rbe.message,
+                    "reason": rbe.reason,
+                    "retry_after_seconds": rbe.retry_after_seconds,
+                },
+                headers={"Retry-After": str(rbe.retry_after_seconds)},
+            ) from rbe
+
+    if san_status == "compile_error":
+        return CrashExplanationResponse(
+            request_id=payload.request_id,
+            analysis_id=payload.analysis_id,
+            task="crash_explanation",
+            error_type="compile-error",
+            line_number=extract_sanitizer_line_number(raw_sanitizer_output),
+            summary="Compilation failed before memory checks could run.",
+            ai_step=CrashAIStep(
+                status="skipped",
+                error_code=None,
+                explanation=None,
+                suggested_fix=None,
+            ),
+        )
+
+    if san_status == "timeout":
+        return CrashExplanationResponse(
+            request_id=payload.request_id,
+            analysis_id=payload.analysis_id,
+            task="crash_explanation",
+            error_type="timeout",
+            line_number=None,
+            summary="Program timed out during memory checks.",
+            ai_step=CrashAIStep(
+                status="skipped",
+                error_code=None,
+                explanation=None,
+                suggested_fix=None,
+            ),
+        )
+
+    parsed = parse_sanitizer_report(raw_sanitizer_output, exit_code=san_exit_code)
     error_type = parsed.error_type
     line_number = parsed.line_number
     summary = parsed.summary
 
     if not error_type and not summary:
+        clean_summary = (
+            "No crash or sanitizer issue detected (program exited with code 0)."
+            if san_status == "ok"
+            else summary
+        )
         ai_step = CrashAIStep(
             status="ok",
             error_code=None,
@@ -716,7 +795,7 @@ async def explain_crash(payload: CrashExplanationRequest, request: Request) -> C
             task="crash_explanation",
             error_type=error_type,
             line_number=line_number,
-            summary=summary,
+            summary=clean_summary,
             ai_step=ai_step,
         )
 
@@ -750,9 +829,9 @@ async def explain_crash(payload: CrashExplanationRequest, request: Request) -> C
         consent=payload.consent,
         ai_enabled=payload.ai_enabled,
         failure_kind="crash",
-        exit_code=139,
-        error_output=payload.sanitizer_output,
-        sanitizer_output=payload.sanitizer_output,
+        exit_code=san_exit_code if san_exit_code is not None else 139,
+        error_output=raw_sanitizer_output,
+        sanitizer_output=raw_sanitizer_output,
         sanitizer_summary=summary,
         error_signature=err_sig,
         error_line=line_number,
@@ -854,12 +933,19 @@ async def analyze_slowdown(
     )
 
     # Statistical slowdown detection against empirical Median and MAD baseline
+    modules_payload = (
+        [{"module_id": m.module_id, "code": m.code} for m in payload.current_run.modules]
+        if payload.current_run.modules
+        else None
+    )
     result = detect_slowdown(
         room_id=payload.room_id,
         input_hash=payload.input_hash,
         execution_time_ms=payload.current_run.execution_time_ms,
         peak_memory_mb=payload.current_run.peak_memory_mb,
         code=payload.current_run.code,
+        module_id=payload.current_run.module_id,
+        modules=modules_payload,
         consent=payload.consent,
         ai_enabled=payload.ai_enabled,
         factor_threshold=factor_threshold,
@@ -878,6 +964,7 @@ async def analyze_slowdown(
             room_id=payload.room_id,
             consent=payload.consent,
             ai_enabled=payload.ai_enabled,
+            changed_lines=result.get("changed_lines"),
         )
     else:
         ai_step = result["ai_step"]

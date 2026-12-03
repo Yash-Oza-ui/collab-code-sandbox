@@ -241,7 +241,7 @@ public class RunController {
 
         // --- Asynchronous AI analysis follow-up (NFR9, T-18 Decision 4 & 6) ---
         if (analysisService != null && req.getTask() != null && !req.getTask().isBlank()) {
-            triggerAsyncAnalysis(req, runSpec, response, lookup);
+            triggerAsyncAnalysis(req, runSpec, response, lookup, snapshot);
         }
 
         return ResponseEntity.ok(response);
@@ -308,7 +308,8 @@ public class RunController {
             RunRequest req,
             RunSpec runSpec,
             RunResponse response,
-            PermissionLookupResult lookup) {
+            PermissionLookupResult lookup,
+            SnapshotResult snapshot) {
         try {
             String primaryCode = "";
             if (runSpec != null && runSpec.getFiles() != null && !runSpec.getFiles().isEmpty()) {
@@ -327,6 +328,20 @@ public class RunController {
                 currentRun.put("execution_time_ms", response.getExecution_time_ms());
                 currentRun.put("peak_memory_mb", response.getPeak_memory_mb());
                 currentRun.put("code", primaryCode);
+                if (snapshot != null && snapshot.getModules() != null && !snapshot.getModules().isEmpty()) {
+                    if (snapshot.getModules().size() == 1) {
+                        currentRun.put("module_id", snapshot.getModules().get(0).getModule_id());
+                    } else {
+                        List<Map<String, Object>> modulesPayload = new ArrayList<>();
+                        for (SnapshotModule mod : snapshot.getModules()) {
+                            Map<String, Object> entry = new LinkedHashMap<>();
+                            entry.put("module_id", mod.getModule_id());
+                            entry.put("code", mod.getContent() != null ? mod.getContent() : "");
+                            modulesPayload.add(entry);
+                        }
+                        currentRun.put("modules", modulesPayload);
+                    }
+                }
                 taskPayload.put("current_run", currentRun);
             } else {
                 taskPayload.put("code", primaryCode);

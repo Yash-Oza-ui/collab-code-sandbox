@@ -37,6 +37,13 @@ public class AnalysesRequest {
 
     private String code;
 
+    private String reference_solution;
+
+    public String getReference_solution() { return reference_solution; }
+    public void setReference_solution(String reference_solution) { this.reference_solution = reference_solution; }
+
+    private String sanitizer_output;
+
     private Boolean rules_first;
 
     public String getRequest_id() { return request_id; }
@@ -65,6 +72,9 @@ public class AnalysesRequest {
 
     public String getCode() { return code; }
     public void setCode(String code) { this.code = code; }
+
+    public String getSanitizer_output() { return sanitizer_output; }
+    public void setSanitizer_output(String sanitizer_output) { this.sanitizer_output = sanitizer_output; }
 
     public Boolean getRules_first() { return rules_first; }
     public void setRules_first(Boolean rules_first) { this.rules_first = rules_first; }

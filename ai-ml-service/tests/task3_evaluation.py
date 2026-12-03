@@ -166,7 +166,7 @@ def main() -> int:
     parser.add_argument("--out",required=True,type=Path)
     parser.add_argument("--case",choices=[*SCENARIO_BY_KEY,"all"],default="all")
     parser.add_argument("--report-out",type=Path,default=None)
-    parser.add_argument("--max-runs",type=int,default=int(os.getenv("FAILING_INPUT_MAX_RUNS","8")))
+    parser.add_argument("--max-runs",type=int,default=int(os.getenv("FAILING_INPUT_MAX_RUNS","20")))
     args=parser.parse_args()
     rows=[]
     for scenario in (SCENARIOS if args.case=="all" else (SCENARIO_BY_KEY[args.case],)):

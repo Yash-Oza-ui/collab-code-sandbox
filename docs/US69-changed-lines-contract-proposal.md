@@ -1,6 +1,6 @@
-# US-69 / FR37.3 — Proposed Changed Lines Contract Specification
+# US-69 / FR37.3 — Changed Lines Contract Specification
 
-**Status: Proposed, awaiting review and approval from Digvijay Parmar (contract lead), Femina Rathod (room lifecycle), Bhavya Vekariya (run-record), and Het Kapadiya & Niranjan Panchal (client). Part of #220.**
+**Status: Contract (PR #238) and `ai-ml-service` implementation (PR #239) merged on `main`. Open-mode multi-module `execution-service` dispatch and client-side Monaco line-highlight UI (`docs/US69-client-integration-handoff.md`) remain follow-up items; formal sign-offs from Digvijay Parmar, Femina Rathod, Bhavya Vekariya, and Het Kapadiya & Niranjan Panchal noted. Part of #220.**
 
 ## Summary & Privacy Invariant Rationale
 

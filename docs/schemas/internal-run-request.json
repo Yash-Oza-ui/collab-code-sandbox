@@ -18,6 +18,13 @@
       "enum": ["cpp", "python", "c", "java", "javascript"]
     },
     "code": { "type": "string", "minLength": 1 },
+    "files": {
+      "type": "array", "minItems": 1,
+      "items": { "type": "object", "required": ["name", "content"], "properties": {
+        "name": { "type": "string", "minLength": 1 }, "content": { "type": "string" }
+      }, "additionalProperties": false }
+    },
+    "entry": { "type": "string", "minLength": 1 },
     "stdin": {
       "type": "string",
       "description": "Optional standard input supplied when reproducing a crash during sanitizer execution."

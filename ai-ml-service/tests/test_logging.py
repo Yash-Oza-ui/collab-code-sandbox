@@ -762,6 +762,9 @@ def test_unexpected_exception_messages_do_not_leak_user_text(caplog):
 
     with caplog.at_level(logging.DEBUG):
         with patch(
+            "app.chain.call_llm_with_consent",
+            side_effect=RuntimeError(f"leaked {MARKER}"),
+        ), patch(
             "app.routers.analyses.generate_explanation",
             side_effect=RuntimeError(f"leaked {MARKER}"),
         ):

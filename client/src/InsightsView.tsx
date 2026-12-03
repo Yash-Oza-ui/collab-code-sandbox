@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AnalysisResultMessage } from './awarenessWs'
 import { CollabCodeLogo } from './CollabCodeLogo'
 import { config } from './config'
-import { executeRun, generateSecureUUID, type RunResponseData } from './runCode'
+import { executeRun, generateSecureUUID, type RunResponseData, type SavedSource } from './runCode'
 import type { SavedTestCandidate } from './RunOutputPanel'
 
 export type InsightTab = 'speed' | 'slow' | 'fail' | 'crash'
@@ -11,6 +11,7 @@ export interface InsightsViewProps {
   roomId: string
   language: string
   getCode: () => string
+  failingInputSource?: SavedSource
   stdin?: string
   consent?: boolean
   onConsentChange?: (consent: boolean) => void
@@ -22,8 +23,9 @@ export interface InsightsViewProps {
   fetchFn?: typeof fetch
   getSessionId?: () => string
   onBack: () => void
+  onClearTaskResult?: (task: string) => void
   onSaveTestCase?: (candidate: SavedTestCandidate) => Promise<void>
-  onRunSlowdownCheck?: (consent: boolean) => Promise<void>
+  onRunSlowdownCheck?: (consent: boolean) => Promise<string | void>
   onVerifyFixInSandbox?: (fixedCode: string) => Promise<{ ok: boolean; ms?: number; message?: string }>
 }
 
@@ -45,6 +47,7 @@ export default function InsightsView({
   roomId,
   language,
   getCode,
+  failingInputSource,
   stdin = '',
   consent: controlledConsent,
   onConsentChange,
@@ -56,6 +59,7 @@ export default function InsightsView({
   fetchFn = fetch,
   getSessionId,
   onBack,
+  onClearTaskResult,
   onSaveTestCase,
   onRunSlowdownCheck,
   onVerifyFixInSandbox,
@@ -70,12 +74,16 @@ export default function InsightsView({
     onConsentChange?.(next)
   }
   const [askingFor, setAskingFor] = useState<(() => void) | 'none' | null>(null)
+  const [referenceSolution, setReferenceSolution] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
   const [busyTask, setBusyTask] = useState<string | null>(null)
   const [pendingRequestIds, setPendingRequestIds] = useState<Record<string, string>>({})
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [checkedSanitizer, setCheckedSanitizer] = useState(false)
   const [verifyState, setVerifyState] = useState<{ busy: boolean; text: string | null }>({ busy: false, text: null })
+  const [invalidatedCrashIds, setInvalidatedCrashIds] = useState<Record<string, true>>({})
+  const crashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
+  const pendingCrashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
 
   const latestByTask = (task: string) =>
     Object.values(analysisResults).reverse().find((r) => r.task === task)
@@ -83,9 +91,12 @@ export default function InsightsView({
   const complexityRes = latestByTask('complexity')
   const slowdownRes = latestByTask('slowdown')
   const failingRes = latestByTask('failing_input')
-  const crashRes = latestByTask('crash_explanation')
+  const rawCrashRes = latestByTask('crash_explanation')
+  const crashRes = rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id] ? rawCrashRes : undefined
+  const activeRunId = ((activeRun as { run_id?: string } | null)?.run_id ?? activeRun?.request_id) ?? null
+  const currentCode = getCode()
   const activeTabTask = TILES.find((t) => t.id === tab)?.task ?? 'complexity'
-  const hasLiveAnalysis = Boolean(latestByTask(activeTabTask))
+  const hasLiveAnalysis = Boolean(activeTabTask === 'crash_explanation' ? crashRes : latestByTask(activeTabTask))
 
   useEffect(() => {
     const completedTasks = Object.entries(pendingRequestIds)
@@ -100,22 +111,112 @@ export default function InsightsView({
     })
     if (completedTasks.includes(activeTabTask)) {
       setStatusMsg((prev) =>
-        prev === 'Analysis started. Results will appear as soon as it finishes.' ? '' : prev,
+        prev === 'Analysis started. Results will appear as soon as it finishes.'
+          || prev === 'Slowdown check run completed. Waiting for baseline analysis...'
+          ? ''
+          : prev,
       )
     }
   }, [activeTabTask, analysisResults, pendingRequestIds])
 
   useEffect(() => {
+    if (!slowdownRes?.request_id) return
+    setStatusMsg((prev) =>
+      prev === 'Slowdown check run completed. Waiting for baseline analysis...' ? '' : prev,
+    )
+  }, [slowdownRes?.request_id])
+
+  useEffect(() => {
     setVerifyState({ busy: false, text: null })
   }, [complexityRes?.request_id])
+
+  useEffect(() => {
+    const pendingSnap = pendingCrashSnapshotRef.current
+    if (
+      pendingSnap &&
+      pendingRequestIds.crash_explanation === pendingSnap.requestId &&
+      (pendingSnap.code !== currentCode ||
+        pendingSnap.language !== language ||
+        (activeRunId !== null && pendingSnap.runId !== activeRunId))
+    ) {
+      pendingCrashSnapshotRef.current = null
+      setInvalidatedCrashIds((prev) => (prev[pendingSnap.requestId] ? prev : { ...prev, [pendingSnap.requestId]: true }))
+      setPendingRequestIds((prev) => {
+        if (!prev.crash_explanation) return prev
+        const next = { ...prev }
+        delete next.crash_explanation
+        return next
+      })
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+
+    if (rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id]) {
+      const snap = crashSnapshotRef.current
+      if (!snap || snap.requestId !== rawCrashRes.request_id) {
+        if (
+          pendingSnap?.requestId === rawCrashRes.request_id &&
+          (pendingSnap.code !== currentCode ||
+            pendingSnap.language !== language ||
+            (activeRunId !== null && pendingSnap.runId !== activeRunId))
+        ) {
+          crashSnapshotRef.current = null
+          pendingCrashSnapshotRef.current = null
+          setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+          setCheckedSanitizer(false)
+          setStatusMsg('')
+          onClearTaskResult?.('crash_explanation')
+          return
+        }
+        crashSnapshotRef.current = {
+          requestId: rawCrashRes.request_id,
+          code: currentCode,
+          language,
+          runId: activeRunId,
+        }
+        return
+      }
+
+      if (
+        snap.code !== currentCode ||
+        snap.language !== language ||
+        (activeRunId !== null && snap.runId !== activeRunId)
+      ) {
+        crashSnapshotRef.current = null
+        setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+        setPendingRequestIds((prev) => {
+          if (!prev.crash_explanation) return prev
+          const next = { ...prev }
+          delete next.crash_explanation
+          return next
+        })
+        setCheckedSanitizer(false)
+        setStatusMsg('')
+        onClearTaskResult?.('crash_explanation')
+      }
+      return
+    }
+
+    if (!rawCrashRes && crashSnapshotRef.current !== null) {
+      crashSnapshotRef.current = null
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+  }, [activeRunId, currentCode, invalidatedCrashIds, language, onClearTaskResult, pendingRequestIds.crash_explanation, rawCrashRes])
 
   const submitAnalysis = async (task: string, withConsent: boolean, rulesFirst?: boolean) => {
     if (withConsent && roomAiEnabled === false) {
       setStatusMsg('The Host has turned AI off for this room. Measurements and rules still work.')
       return
     }
-    const code = getCode() || '# empty'
+    const source = task === 'failing_input' ? failingInputSource : undefined
+    const code = getCode()
+    if (!source && !code.trim()) {
+      setStatusMsg('Write some code first before starting analysis.')
+      return
+    }
     setBusyTask(task)
+    if (task === 'failing_input') setSaveState('idle')
     setStatusMsg('')
     if (task === 'complexity') {
       setVerifyState({ busy: false, text: null })
@@ -133,9 +234,10 @@ export default function InsightsView({
           language: language.toLowerCase(),
           consent: withConsent,
           ...(typeof rulesFirst === 'boolean' ? { rules_first: rulesFirst } : {}),
-          code,
-          stdin: task === 'crash_explanation' ? activeRun?.stderr ?? stdin : stdin,
-          run_request_id: activeRun?.request_id,
+          ...(source ? { source } : { code }),
+          ...(task === 'failing_input'
+            ? (referenceSolution.trim() ? { reference_solution: referenceSolution } : {})
+            : { stdin, run_request_id: activeRun?.request_id }),
         }),
       })
       const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null
@@ -146,6 +248,14 @@ export default function InsightsView({
           setStatusMsg(body?.error?.message || `Could not start analysis (HTTP ${res.status}).`)
         }
       } else {
+        if (task === 'crash_explanation') {
+          pendingCrashSnapshotRef.current = {
+            requestId,
+            code: getCode(),
+            language,
+            runId: activeRunId,
+          }
+        }
         setPendingRequestIds((prev) => ({ ...prev, [task]: requestId }))
         setStatusMsg('Analysis started. Results will appear as soon as it finishes.')
       }
@@ -282,11 +392,17 @@ export default function InsightsView({
   // --- Tab 2: Slowdowns ---
   const slowResult = slowdownRes?.result as Record<string, unknown> | undefined
   const slowFactorStr = formatSlowdownLabel(slowResult?.slowdown_factor)
-  const slowBaseline = slowResult?.baseline as { median_ms?: number; sample_count?: number } | undefined
+  const slowBaseline = slowResult?.baseline as { median_ms?: number; mad_ms?: number; sample_count?: number } | undefined
   const slowChangedLines = Array.isArray(slowResult?.changed_lines)
-    ? (slowResult.changed_lines as Array<{ line?: number }>)
+    ? (slowResult.changed_lines as Array<{ line?: number; module_id?: string | null }>)
     : []
   const slowExplanation = typeof slowResult?.explanation === 'string' ? slowResult.explanation : null
+  const slowAnalysisMessage = typeof slowResult?.analysis_message === 'string' && slowResult.analysis_message.trim()
+    ? slowResult.analysis_message.trim()
+    : null
+  const slowComparisonNote = typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note.trim()
+    ? slowResult.comparison_note.trim()
+    : null
   const bars = runDurationsMs.length > 0
     ? runDurationsMs.slice(-6)
     : slowBaseline?.median_ms
@@ -295,7 +411,9 @@ export default function InsightsView({
           Math.round(slowBaseline.median_ms),
           Math.round(slowBaseline.median_ms * (typeof slowResult?.slowdown_factor === 'number' ? slowResult.slowdown_factor : 1)),
         ]
-      : [38, 41, 40, 43, 39, 352]
+      : !slowdownRes
+        ? [38, 41, 40, 43, 39, 352]
+        : []
   const maxBar = Math.max(...bars, 1)
   const codeLines = getCode().split('\n')
 
@@ -326,8 +444,15 @@ export default function InsightsView({
     if (onRunSlowdownCheck) {
       setBusyTask('slowdown')
       try {
-        await onRunSlowdownCheck(consent)
-        setStatusMsg('Slowdown check run completed. Waiting for baseline analysis...')
+        const reqId = await onRunSlowdownCheck(consent)
+        if (typeof reqId === 'string' && reqId && !analysisResults[reqId]) {
+          setPendingRequestIds((prev) => ({ ...prev, slowdown: reqId }))
+        }
+        setStatusMsg(
+          typeof reqId === 'string' && reqId && analysisResults[reqId]
+            ? ''
+            : 'Slowdown check run completed. Waiting for baseline analysis...',
+        )
       } catch {
         setStatusMsg('Could not run slowdown check.')
       } finally {
@@ -495,32 +620,40 @@ export default function InsightsView({
                 {slowdownRes
                   ? (slowResult?.is_slowdown && slowFactorStr
                       ? `Your last run was ${slowFactorStr} times slower than usual`
-                      : slowdownRes.message || 'Compare run speed against earlier runs')
+                      : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs')
                   : 'Your last run was 8.8 times slower than usual'}
               </h2>
-              <div role="img" aria-label="Recent run durations" className="insights-bars">
-                {bars.map((ms, idx) => (
-                  <div key={idx} className="insights-bar-col">
-                    <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
-                    <span
-                      style={{
-                        width: '100%',
-                        height: Math.max(12, Math.round((ms / maxBar) * 140)),
-                        background:
-                          (slowResult?.is_slowdown && idx === bars.length - 1) || (ms > maxBar * 0.6 && ms > 100)
-                            ? '#e06c10'
-                            : 'var(--line)',
-                        borderRadius: '10px 10px 4px 4px',
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
+              {bars.length > 0 && (
+                <div role="img" aria-label="Recent run durations" className="insights-bars">
+                  {bars.map((ms, idx) => (
+                    <div key={idx} className="insights-bar-col">
+                      <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
+                      <span
+                        style={{
+                          width: '100%',
+                          height: Math.max(12, Math.round((ms / maxBar) * 140)),
+                          background:
+                            (slowResult?.is_slowdown && idx === bars.length - 1)
+                              || (!slowdownRes && ms > maxBar * 0.6 && ms > 100)
+                              ? '#e06c10'
+                              : 'var(--line)',
+                          borderRadius: '10px 10px 4px 4px',
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
               <p style={{ color: 'var(--muted)' }}>
-                {slowdownRes
-                  ? (typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note)
-                    || 'Compared with earlier runs on the same input. Lines changed since the last normal run:'
-                  : 'Compared with earlier runs on the same input. This line changed since the last normal run:'}
+                {!slowdownRes
+                  ? 'Compared with earlier runs on the same input. This line changed since the last normal run:'
+                  : slowResult?.is_slowdown
+                    ? (slowChangedLines.length > 0
+                        ? `Compared with earlier runs on the same input. Lines changed since the last normal run${slowComparisonNote ? ` (${slowComparisonNote})` : ':'}`
+                        : slowComparisonNote || 'Compared with earlier runs on the same input. No lines changed since the last normal run.')
+                    : (slowBaseline && typeof slowBaseline.sample_count === 'number'
+                        ? `Baseline from ${slowBaseline.sample_count} run${slowBaseline.sample_count === 1 ? '' : 's'} on this input: median ${slowBaseline.median_ms ?? 0} ms${typeof slowBaseline.mad_ms === 'number' ? ` (MAD ${slowBaseline.mad_ms} ms)` : ''}.`
+                        : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs.')}
               </p>
               {slowdownRes ? (
                 slowChangedLines.length > 0 ? (
@@ -557,15 +690,39 @@ export default function InsightsView({
                 >
                   {busyTask === 'slowdown' ? 'Checking...' : 'Check slowdowns'}
                 </button>
+                {Boolean(slowResult?.is_slowdown) && !slowExplanation && activeRun?.request_id && (
+                  <button
+                    type="button"
+                    className="btn tonal"
+                    data-testid="insight-action-slowdown-ai"
+                    disabled={busyTask === 'slowdown'}
+                    onClick={() => runWithAiConsent(() => void submitAnalysis('slowdown', true))}
+                  >
+                    Explain slowdown with AI
+                  </button>
+                )}
               </div>
             </>
           )}
 
           {tab === 'fail' && (
             <>
+              <details>
+                <summary>Optional reference solution</summary>
+                <label htmlFor="failing-reference">Correct standalone solution (same language)</label>
+                <textarea id="failing-reference" className="insights-code mono" rows={6}
+                  style={{ width: '100%' }} value={referenceSolution}
+                  onChange={(event) => setReferenceSolution(event.target.value)} />
+              </details>
+              {failingRes?.status === 'fallback' && typeof failResult?.failure_found !== 'boolean' && (
+                <p role="alert">{failingRes.message || 'Failing-input analysis is unavailable.'}</p>
+              )}
+              {typeof failResult?.failure_found === 'boolean' && failingRes?.ai_step?.status === 'skipped' && (
+                <p role="status">AI generation skipped{failingRes.ai_step.error_code ? ` (${failingRes.ai_step.error_code})` : ''}. Deterministic results are shown.</p>
+              )}
               {typeof failMin === 'string' ? (
                 <>
-                  <h2>{failMin.includes('\n') ? 'These two lines crash your code' : 'This input breaks your code'}</h2>
+                  <h2>This input breaks your code</h2>
                   <pre className="insights-code mono" data-testid="insight-minimized-input" style={{ fontSize: 22, lineHeight: '36px' }}>
                     {failMin}
                   </pre>
@@ -576,6 +733,14 @@ export default function InsightsView({
                       : ''}
                     {failingRes?.message}
                   </p>
+                  {failResult?.failure_type === 'wrong_output' && (
+                    <div>
+                      <h3>Expected output</h3>
+                      <pre className="insights-code mono">{typeof failResult.expected_output === 'string' ? failResult.expected_output : 'Unavailable'}</pre>
+                      <h3>Actual output</h3>
+                      <pre className="insights-code mono">{typeof failResult.actual_output === 'string' ? failResult.actual_output : 'Unavailable'}</pre>
+                    </div>
+                  )}
                   <div className="insights-row">
                     {failCandidate && onSaveTestCase && (
                       <button
@@ -600,10 +765,10 @@ export default function InsightsView({
                       type="button"
                       className="btn tonal"
                       data-testid="insight-action-failing"
-                      disabled={busyTask === 'failing_input'}
+                      disabled={busyTask === 'failing_input' || Boolean(pendingRequestIds.failing_input)}
                       onClick={() => void submitAnalysis('failing_input', consent)}
                     >
-                      {busyTask === 'failing_input' ? 'Searching...' : 'Search again'}
+                      {(busyTask === 'failing_input' || pendingRequestIds.failing_input) ? 'Searching...' : 'Search again'}
                     </button>
                   </div>
                 </>
@@ -616,18 +781,18 @@ export default function InsightsView({
                   </h2>
                   <p style={{ color: 'var(--muted)' }}>
                     {failingRes && failResult?.failure_found === false
-                      ? failingRes.message || 'Checked edge cases cleanly with zero failures.'
-                      : 'Tries edge cases such as empty input and one value. Without a reference solution it looks for crashes and timeouts only.'}
+                      ? failingRes.message || 'No failure found in the tested inputs; this does not prove correctness.'
+                      : 'Tries edge cases such as empty input, zero and negative values. Without a reference solution it looks for crashes and timeouts only.'}
                   </p>
                   <div className="insights-row">
                     <button
                       type="button"
                       className="btn primary"
                       data-testid="insight-action-failing"
-                      disabled={busyTask === 'failing_input'}
+                      disabled={busyTask === 'failing_input' || Boolean(pendingRequestIds.failing_input)}
                       onClick={() => void submitAnalysis('failing_input', consent)}
                     >
-                      {busyTask === 'failing_input' ? 'Searching...' : 'Search for a failing input'}
+                      {(busyTask === 'failing_input' || pendingRequestIds.failing_input) ? 'Searching...' : 'Search for a failing input'}
                     </button>
                   </div>
                 </>
@@ -642,14 +807,18 @@ export default function InsightsView({
                   ? 'This program crashed'
                   : crashErrorType
                     ? `${crashErrorType}${crashLine ? ` on line ${crashLine}` : ''}`
-                    : 'Out-of-bounds write on line 6'}
+                    : crashRes
+                      ? (crashSummary ? 'Memory check result' : 'No crash detected')
+                      : pendingRequestIds.crash_explanation
+                        ? 'Checking program with memory checks...'
+                        : 'Out-of-bounds write on line 6'}
               </h2>
               <pre className="insights-code mono">{crashSnippet}</pre>
               {!crashReadyForAi ? (
                 <div className="insights-row">
                   <button
                     type="button"
-                    className="btn primary"
+                    className="btn tonal"
                     data-testid="insight-action-memory-check"
                     disabled={busyTask === 'crash_explanation'}
                     onClick={() => {
@@ -659,30 +828,60 @@ export default function InsightsView({
                   >
                     {busyTask === 'crash_explanation' ? 'Checking...' : 'Run with memory checks'}
                   </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    data-testid="insight-action-crash"
+                    disabled={busyTask === 'crash_explanation'}
+                    onClick={() =>
+                      runWithAiConsent(() => {
+                        setCheckedSanitizer(true)
+                        void submitAnalysis('crash_explanation', true)
+                      })
+                    }
+                  >
+                    {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
+                  </button>
                 </div>
               ) : (
                 <>
                   <p style={{ color: 'var(--muted)' }}>
-                    {crashSummary || crashRes?.message || 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.'}
+                    {crashSummary
+                      || crashRes?.message
+                      || (pendingRequestIds.crash_explanation
+                        ? 'Running with AddressSanitizer and UndefinedBehaviorSanitizer...'
+                        : 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.')}
                   </p>
-                  {(crashExpl || crashFix) ? (
+                  {crashRes?.status === 'fallback' && crashRes.message && crashRes.ai_step?.error_code !== 'CONSENT_MISSING' && (
+                    <p
+                      role="status"
+                      data-testid="crash-fallback-message"
+                      style={{ padding: '12px 16px', borderRadius: 12, background: 'var(--warnsoft)', fontWeight: 600, margin: 0 }}
+                    >
+                      {crashRes.message}
+                    </p>
+                  )}
+                  {(crashExpl || crashFix) && (
                     <div style={{ padding: '16px 20px', borderRadius: 16, background: 'var(--brandsoft)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {crashExpl && <p>{crashExpl}</p>}
                       {crashFix && <pre className="insights-code mono">{crashFix}</pre>}
                     </div>
-                  ) : (
-                    <div className="insights-row">
-                      <button
-                        type="button"
-                        className="btn primary"
-                        data-testid="insight-action-crash"
-                        disabled={busyTask === 'crash_explanation'}
-                        onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
-                      >
-                        {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
-                      </button>
-                    </div>
                   )}
+                  <div className="insights-row">
+                    <button
+                      type="button"
+                      className={crashExpl || crashFix ? 'btn tonal' : 'btn primary'}
+                      data-testid="insight-action-crash"
+                      disabled={busyTask === 'crash_explanation'}
+                      onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
+                    >
+                      {busyTask === 'crash_explanation'
+                        ? 'Explaining...'
+                        : (crashExpl || crashFix)
+                          ? 'Recheck with AI'
+                          : 'Explain and suggest a fix with AI'}
+                    </button>
+                  </div>
                 </>
               )}
             </>
