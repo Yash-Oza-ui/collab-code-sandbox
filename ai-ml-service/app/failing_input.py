@@ -9,7 +9,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import chain
 from app.chain import ChainRequest
@@ -23,6 +23,11 @@ LANGUAGE = Literal["cpp", "python", "c", "java", "javascript"]
 FAILURES = {"wrong_output", "crash", "timeout"}
 
 
+class WorkspaceFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1)
+    content: str
+
 class FailingInputRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str
@@ -34,6 +39,21 @@ class FailingInputRequest(BaseModel):
     ai_enabled: bool
     code: str = Field(min_length=1)
     reference_solution: str | None = Field(default=None, min_length=1)
+    files: list[WorkspaceFile] | None = None
+    entry: str | None = None
+
+    @model_validator(mode="after")
+    def validate_workspace(self):
+        if self.files is None and self.entry is None:
+            return self
+        if not self.files or not self.entry:
+            raise ValueError("Workspace requires files and entry")
+        names = [f.name for f in self.files]
+        if len(set(names)) != len(names) or self.entry not in names:
+            raise ValueError("Workspace requires unique names and a valid entry")
+        if next(f.content for f in self.files if f.name == self.entry) != self.code:
+            raise ValueError("Workspace entry must match code")
+        return self
 
 
 class AIStep(BaseModel):
@@ -95,8 +115,8 @@ class Budget:
 
 def edge_cases(code: str) -> tuple[list[str], list[str]]:
     """Conservative cases requiring no assumed input grammar. Never fabricate bounds."""
-    values = ["", "1"]
-    skipped = ["maximum_bounds (not supplied)", "negative_values (format not supplied)"]
+    values = ["", "1", "0", "-1"]
+    skipped = ["maximum_bounds (not supplied)"]
     # Only add multi-token inputs when a common token-based reader is evident.
     # This is not a full parser: unknown formats/bounds are explicitly skipped.
     token_reader = (
@@ -107,7 +127,6 @@ def edge_cases(code: str) -> tuple[list[str], list[str]]:
     )
     if re.search(token_reader, code):
         values.extend(["1 1", "1 2 3", "10 -5 20"])
-        skipped.remove("negative_values (format not supplied)")
     else:
         skipped.extend(["duplicates (format not supplied)", "multiple_values (format not supplied)"])
     return values, skipped
@@ -132,6 +151,7 @@ async def sandbox_batch(
     *,
     language: str | None = None,
     expected: list[str] | None = None,
+    candidate: bool = False,
 ) -> tuple[list[dict], bool]:
     """One execution-service batch = one isolated container; no host code execution."""
     if not budget.can_run(len(inputs)):
@@ -145,6 +165,9 @@ async def sandbox_batch(
         "purpose": "test_batch", "language": language or payload.language,
         "code": code, "inputs": inputs,
     }
+    if candidate and payload.files is not None:
+        body["files"] = [f.model_dump() for f in payload.files]
+        body["entry"] = payload.entry
     if expected is not None:
         body["expected_outputs"] = expected
     # Count each outgoing batch attempt independently of successful run completions.
@@ -185,7 +208,7 @@ def identify_failure(record: dict, has_reference: bool) -> str | None:
         return "timeout"
     if record.get("oom_killed") is True or status == "crash" or record.get("exit_code", 0) != 0:
         return "crash"
-    if has_reference and status == "wrong_output":
+    if has_reference and status == "wrong_output" and not record.get("output_truncated"):
         return "wrong_output"
     return None
 
@@ -299,41 +322,55 @@ async def failing_input(
         # A deterministic finding is a successful analysis even without an AI call.
         step = AIStep(status="ok", error_code=None)
     records: list[dict] = []
-    reference_valid = with_reference
+    reference_valid = False
 
     async def check(inputs: list[str]) -> None:
         nonlocal records, reference_valid
         if not inputs or budget.exhausted:
             return
         expected = None
-        if reference_valid:
+        if with_reference:
             reference_records, _ = await sandbox_batch(
                 payload, budget, payload.reference_solution, inputs
             )
-            # Only trust a reference that ran successfully for *every* input.
-            if len(reference_records) != len(inputs) or any(
-                r["status"] != "pass" or r.get("output_truncated") for r in reference_records
-            ):
-                reference_valid = False
-                # Reference crashed/timed out: do not infer correctness from its output.
-                # Continue with crash/timeout-only candidate search when budget permits.
-                expected = None
-            else:
-                expected = [r.get("stdout", "") for r in reference_records]
+            # Invalid inputs for the reference must not invalidate its successful cases.
+            valid = [r for r in reference_records
+                     if r["status"] == "pass" and not r.get("output_truncated")]
+            if valid:
+                reference_valid = True
+                inputs = [r["input"] for r in valid]
+                expected = [r.get("stdout", "") for r in valid]
+            elif reference_valid:
+                return
         if not budget.exhausted:
-            batch_records, _ = await sandbox_batch(payload, budget, payload.code, inputs, expected=expected)
-            records.extend(batch_records)
+            batch_records, _ = await sandbox_batch(payload, budget, payload.code, inputs,
+                                                   expected=expected, candidate=True)
+            for row in batch_records:
+                if expected is None and row["status"] == "wrong_output":
+                    row = {**row, "status": "pass"}
+                records.append(row)
 
     await check(cases)
     found = any(identify_failure(r, reference_valid) for r in records)
     chain_used = False
     if not found and not budget.exhausted and payload.consent and payload.ai_enabled:
         chain_used = True
-        generated, step = await ai_inputs(payload, budget)
-        generated = [s for s in dict.fromkeys(generated) if s not in cases]
-        # With a reference, two process slots are required for each candidate.
-        generated = generated[:budget.remaining // (2 if reference_valid else 1)]
-        await check(generated)
+        per_case = 2 if with_reference else 1
+        # Reserve at least one candidate/reference pair for a minimization probe.
+        if budget.remaining >= 1 + per_case:
+            try:
+                generated, step = await ai_inputs(payload, budget)
+            except HTTPException as exc:
+                if exc.status_code < 500:
+                    raise
+                generated, step = [], AIStep(status="skipped", error_code="PROVIDER_ERROR")
+            generated = [s for s in dict.fromkeys(generated) if s not in cases]
+            available = budget.remaining // per_case
+            if available > 1:
+                available -= 1
+            await check(generated[:available])
+        else:
+            step = AIStep(status="skipped")
     response.headers["X-Failing-Input-Reference"] = "available" if reference_valid else "unavailable"
     response.headers["X-Failing-Input-Skipped-Cases"] = ", ".join(skipped)
     response.headers["X-Failing-Input-Budget"] = "exhausted" if budget.exhausted else "ok"
