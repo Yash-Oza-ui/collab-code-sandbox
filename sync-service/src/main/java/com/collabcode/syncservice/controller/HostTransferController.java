@@ -147,6 +147,12 @@ public class HostTransferController {
             log.warn("HostTransfer: failed to serialise host-granted: {}", e.getMessage());
             return;
         }
+        if (newHostSessionId == null) {
+            // A member restored after a restart has no known session id until it
+            // reconnects; it then has no open socket either, as before for any
+            // disconnected member.
+            return;
+        }
         for (WebSocketSession s : registry.getBySessionIds(roomId, List.of(newHostSessionId))) {
             try {
                 if (s.isOpen()) {

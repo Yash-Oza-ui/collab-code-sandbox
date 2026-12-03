@@ -14,7 +14,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.collabcode.syncservice.persistence.InMemoryOnlyPersistence;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 import java.net.URI;
@@ -42,6 +44,9 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "INTERNAL_API_TOKEN=test-snapshot-token"
         }
 )
+// Fixtures put rooms straight into memory with placeholder owner hashes and reused
+// room ids, so this class opts out of the database (see InMemoryOnlyPersistence).
+@Import(InMemoryOnlyPersistence.class)
 class SnapshotEndpointIntegrationTest {
 
     private static final String TOKEN = "test-snapshot-token";

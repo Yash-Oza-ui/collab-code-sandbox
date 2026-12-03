@@ -1,5 +1,8 @@
 package com.collabcode.syncservice.room;
 
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.RoomPersistence;
+import com.collabcode.syncservice.persistence.PersistenceUnavailableException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +29,17 @@ public class RoomEndedNotifier {
     private final String executionUrl;
     private final String token;
     private final long retryMs;
+    private RoomPersistence persistence = NoOpRoomPersistence.INSTANCE;
+
+    /**
+     * The room row keeps {@code remote_cleanup_pending} until execution-service
+     * acknowledges the room end, so a notification that was still pending when
+     * sync-service stopped is queued again at start-up (US-56).
+     */
+    @Autowired(required = false)
+    public void setPersistence(RoomPersistence persistence) {
+        this.persistence = persistence;
+    }
 
     @Autowired
     public RoomEndedNotifier(@Value("${app.room-cleanup.execution-url:http://localhost:8082}") String executionUrl,
@@ -60,6 +74,14 @@ public class RoomEndedNotifier {
             if (!pending.replace(roomId, state, new Pending(state.reason, state.attempts, Long.MAX_VALUE))) continue;
             int attempt = state.attempts + 1;
             boolean delivered = notifyOnce(roomId, state.reason, attempt);
+            if (delivered) {
+                try {
+                    persistence.markRemoteCleanupDone(roomId);
+                } catch (PersistenceUnavailableException e) {
+                    // Harmless: the next start-up sends the (idempotent) notification again.
+                    log.warn("US-56 room-ended acknowledgement not stored room={}", roomId);
+                }
+            }
             if (delivered || attempt >= 3) {
                 pending.remove(roomId);
                 if (!delivered) log.error("US-56 remote cleanup exhausted room={} attempts={}", roomId, attempt);

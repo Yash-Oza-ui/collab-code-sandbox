@@ -90,6 +90,7 @@ The version 2 requirement and backlog documents and their source documents. Vers
 |---|---|
 | [Where platform features live (T-05)](docs/decisions/platform-home.md) | Accepted |
 | [Two room modes (T-23)](docs/decisions/two-room-modes.md) | Proposed |
+| [Persistent database for sync-service](docs/decisions/persistence.md) | Accepted |
 
 ---
 
@@ -100,7 +101,7 @@ The version 2 requirement and backlog documents and their source documents. Vers
 | Frontend | React, Monaco Editor, Yjs; client framework/build setup recorded in T-01 |
 | Real-time Sync | Java / Spring Boot, WebSockets |
 | Execution & Sandbox Service | Java / Spring Boot, self-managed Docker containers |
-| Platform / Data | Java / Spring Boot; inside `sync-service` (see `docs/decisions/platform-home.md`); database and queue not chosen yet |
+| Platform / Data | Java / Spring Boot; inside `sync-service` (see `docs/decisions/platform-home.md`); PostgreSQL 16 owned by `sync-service` (see `docs/decisions/persistence.md`); no queue |
 | AI/ML Service | Python, LLM API, scikit-learn |
 
 Endpoint paths, ports, and payloads are agreed in T-06 (service contracts) and T-07 (execution-to-AI/ML contract). Judge0 and Piston are references only, not the runtime.
@@ -134,6 +135,8 @@ cd collab-code-sandbox
 ```
 
 Service-specific setup instructions will be added as scaffolds merge. Follow the shared pre-commit setup before contributing; never commit API keys or real `.env` files.
+
+**Database password (once):** after `cp .env.example .env`, add a line `POSTGRES_PASSWORD=<long random value>` (for example the output of `openssl rand -hex 24`) to `.env`. Every `docker compose` command needs it. Setup, migrations and tests: [docs/decisions/persistence.md](docs/decisions/persistence.md), section 7.
 
 ### 🔐 Setup for teammates: secret scanning (do this once, before your first commit)
 

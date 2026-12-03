@@ -13,6 +13,7 @@
 - Local cleanup is complete before enqueueing remote work; remote failure cannot retain local code. `RoomEndedNotifier` sends only `room_id` and `reason`, authenticates with `X-Internal-Token`, and schedules at most three HTTP attempts with bounded timeouts and short backoff. It logs room id, attempt number and status, never request body or user code.
 - Repeated notifications to execution-service are idempotent. A returned 200 means the AI DELETE returned 200; a failed downstream call returns 503 and is retried by sync-service.
 - Retry state is in memory: a process restart can lose an in-flight remote cleanup. Durable retry/outbox requires a separate deployment decision.
+  - **Update (persistence, 3 Dec 2026):** the room row now keeps `remote_cleanup_pending` until execution-service acknowledges, and sync-service queues the notification again at start-up, so a restart no longer loses it (`docs/decisions/persistence.md`, section 3.3).
 
 ## Collaboration and coverage
 
