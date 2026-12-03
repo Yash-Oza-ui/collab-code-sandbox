@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1008" viewBox="0 0 1000 1008" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+<defs><marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="30" y="998" fill="#555" font-size="11">CFG: edit-permission check in DocumentHandler.handleBinaryMessage, lines 340-364  [sync-service]</text>
+<polyline points="375.0,74.0 375.0,107.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="375.0,173.0 375.0,206.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="379.0" y="181.6" fill="#b03030" font-weight="bold">T</text>
+<polyline points="485.0,140.0 875.0,140.0 875.0,558.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="625.5" y="137.0" fill="#b03030" font-weight="bold">F</text>
+<polyline points="375.0,250.0 375.0,283.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="324.4,333.8 187.5,382.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="280.5" y="347.7" fill="#b03030" font-weight="bold">T</text>
+<polyline points="425.6,333.8 562.5,382.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="477.5" y="347.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="187.5,426.0 324.4,474.2" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="562.5,426.0 425.6,474.2" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="375.0,525.0 375.0,547.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="379.0" y="529.7" fill="#b03030" font-weight="bold">T</text>
+<polyline points="485.0,492.0 875.0,492.0 875.0,558.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="625.5" y="489.0" fill="#b03030" font-weight="bold">F</text>
+<polyline points="324.4,597.8 187.5,646.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="280.5" y="611.7" fill="#b03030" font-weight="bold">T</text>
+<polyline points="425.6,597.8 574.4,650.2" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="481.7" y="613.1" fill="#b03030" font-weight="bold">F</text>
+<polyline points="574.4,685.8 437.5,734.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="530.5" y="699.7" fill="#b03030" font-weight="bold">T</text>
+<polyline points="625.0,701.0 625.0,734.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="629.0" y="709.5" fill="#b03030" font-weight="bold">F</text>
+<polyline points="156.2,690.0 343.8,822.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="375.0,778.0 375.0,822.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="562.5,778.0 437.5,822.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="375.0,866.0 375.0,910.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="875.0,602.0 875.0,932.0 475.0,932.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<rect x="275.0" y="30.0" width="200" height="44" rx="22" fill="#e3eefc" stroke="#2a5db0"/>
+<text x="375.0" y="56.0" text-anchor="middle" font-weight="bold">Start (L340)</text>
+<polygon points="375.0,107.0 485.0,140.0 375.0,173.0 265.0,140.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="375.0" y="131.5" text-anchor="middle" font-weight="bold" font-size="11">D1 (L340)</text>
+<text x="375.0" y="144.0" text-anchor="middle" font-size="11">!editCheckDisabled &amp;&amp;</text>
+<text x="375.0" y="156.5" text-anchor="middle" font-size="11">isDocumentChange(bytes)</text>
+<rect x="280.0" y="206.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="375.0" y="225.8" text-anchor="middle" font-weight="bold">L341-344 member =</text>
+<text x="375.0" y="238.2" text-anchor="middle">findMemberBySession; room</text>
+<polygon points="375.0,283.0 485.0,316.0 375.0,349.0 265.0,316.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="375.0" y="313.8" text-anchor="middle" font-weight="bold" font-size="11">D2 (L345)</text>
+<text x="375.0" y="326.2" text-anchor="middle" font-size="11">room!=null &amp;&amp; mode==OPEN</text>
+<rect x="30.0" y="382.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="125.0" y="401.8" text-anchor="middle" font-weight="bold">canEdit = moduleService</text>
+<text x="125.0" y="414.2" text-anchor="middle">.canEdit(room, doc, member)</text>
+<rect x="530.0" y="382.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="625.0" y="401.8" text-anchor="middle" font-weight="bold">canEdit = member!=null</text>
+<text x="625.0" y="414.2" text-anchor="middle">&amp;&amp; member.isCanEdit()</text>
+<polygon points="375.0,459.0 485.0,492.0 375.0,525.0 265.0,492.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="375.0" y="489.8" text-anchor="middle" font-weight="bold" font-size="11">D3 (L348)</text>
+<text x="375.0" y="502.2" text-anchor="middle" font-size="11">!canEdit</text>
+<polygon points="375.0,547.0 485.0,580.0 375.0,613.0 265.0,580.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="375.0" y="571.5" text-anchor="middle" font-weight="bold" font-size="11">D4 (L351)</text>
+<text x="375.0" y="584.0" text-anchor="middle" font-size="11">member!=null &amp;&amp;</text>
+<text x="375.0" y="596.5" text-anchor="middle" font-size="11">role==OBSERVER</text>
+<rect x="30.0" y="646.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="125.0" y="672.0" text-anchor="middle" font-weight="bold">reason = "observer"</text>
+<polygon points="625.0,635.0 735.0,668.0 625.0,701.0 515.0,668.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="625.0" y="665.8" text-anchor="middle" font-weight="bold" font-size="11">D5 (L353)</text>
+<text x="625.0" y="678.2" text-anchor="middle" font-size="11">room!=null &amp;&amp; mode==OPEN</text>
+<rect x="280.0" y="734.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="375.0" y="753.8" text-anchor="middle" font-weight="bold">reason =</text>
+<text x="375.0" y="766.2" text-anchor="middle">"not_module_writer"</text>
+<rect x="530.0" y="734.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="625.0" y="753.8" text-anchor="middle" font-weight="bold">reason =</text>
+<text x="625.0" y="766.2" text-anchor="middle">"no_edit_access"</text>
+<rect x="280.0" y="822.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="841.8" text-anchor="middle" font-weight="bold">L359-362 sendEditRejected;</text>
+<text x="375.0" y="854.2" text-anchor="middle">return (frame dropped)</text>
+<rect x="780.0" y="558.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="875.0" y="577.8" text-anchor="middle" font-weight="bold">L366+ relay the frame</text>
+<text x="875.0" y="590.2" text-anchor="middle">to same-doc peers</text>
+<rect x="275.0" y="910.0" width="200" height="44" rx="22" fill="#e3eefc" stroke="#2a5db0"/>
+<text x="375.0" y="936.0" text-anchor="middle" font-weight="bold">End</text>
+</svg>
