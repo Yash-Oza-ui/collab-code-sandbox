@@ -83,7 +83,7 @@ npm run dev
 
 The dev server is configured with:
 - **Port:** `3000` (fixed with `strictPort: true` per T-06 section 1 to align with backend CORS origin `CLIENT_ORIGIN=http://localhost:3000` and T-08 smoke testing).
-- **URL:** Open [http://localhost:3000](http://localhost:3000) or test a specific room at [http://localhost:3000/room/demo-room-01](http://localhost:3000/room/demo-room-01).
+- **URL:** Open [http://localhost:3000](http://localhost:3000) to create a Pair or Open room, then open the generated `/room/{room_id}` link.
 
 ### Room URL Route (T-06 §3.2)
 - Room routes follow `/room/{room_id}`, where `{room_id}` is 1 to 64 alphanumeric characters (`A-Z`, `a-z`, `0-9`, `_`, `-`).
@@ -94,13 +94,12 @@ The dev server is configured with:
 
 1. Start `sync-service` on port 8081 (see `sync-service/README.md`; it needs Java 21 and Maven).
 2. Start the client with `npm run dev` and open http://localhost:3000/ (use `localhost`, not `127.0.0.1`: the server only allows the origin `http://localhost:3000` by default).
-3. Click **Create room**. A link of the form `/room/{room_id}` appears. Use **Copy link**, or select it by hand if copying is blocked.
+3. Choose **Pair** (`teach_interview` or `debug_together`) or **Open** (workspace language), then click **Create room**. A link of the form `/room/{room_id}` appears. Use **Copy link**, or select it by hand if copying is blocked.
 4. Open the link in a second browser profile or a private window, enter a display name, and the shared editor loads.
 
 Notes:
-- **Placeholder:** "Create room" currently sends a fixed Pair-mode body (`preset: debug_together`). The real mode/preset choice comes from US-34.
-- The owner token returned at creation is stored in `localStorage` under `collab_owner_token:{room_id}`. It is never shown, logged or put in a URL. It is not yet sent when joining.
-- Per `docs/api-contracts.md`, room and owner state lives in memory in Sprint 1, so restarting `sync-service` loses existing rooms.
+- The owner token returned at creation is stored in `localStorage` under `collab_owner_token:{room_id}`. It is never shown, logged, or put in a URL, and is sent in the control-socket `join` frame (and `X-Owner-Token` header for Host actions).
+- Per `docs/api-contracts.md`, room and owner state lives in memory, so restarting `sync-service` loses existing rooms (and any unknown room ID closes with WebSocket code `4404`).
 - **Collaboration:** The room page connects to the sync-service through `y-websocket` after the participant enters a display name. `y-monaco` binds the shared Yjs document to the Monaco editor.
 - **Document persistence limitation:** The current relay does not permanently persist document content. If all participants disconnect, the document content is not guaranteed to survive. A reconnecting participant can catch up on changes while another participant remains connected.
 ---
@@ -225,21 +224,21 @@ Both test suites simulate the sync-service T-20 WebSocket relay (Control socket 
 
 ### Manual Two-Client Verification (Browser)
 1. Start the services:
-   - Ensure `sync-service` is running on `ws://localhost:8081` (via Docker Compose or `./gradlew bootRun`).
+   - Ensure `sync-service` is running on `ws://localhost:8081` (via `bash tests/integration/up.sh` or `cd sync-service && mvn spring-boot:run`).
    - Start the client: `npm run dev` (opens on `http://localhost:3000`).
-2. **Window A (First Participant):**
-   - Navigate to `http://localhost:3000/room/demo-room-01`.
+2. **Window A (First Participant / Host):**
+   - Open `http://localhost:3000/`, create a room (e.g. Pair -> `debug_together`), and open the generated `/room/<room_id>` URL (note: navigating to an uncreated ID such as `/room/demo-room-01` fails with WebSocket close code `4404` per T-20).
    - In the name prompt, enter `Alice` and click **Join room**.
-   - The editor opens with header badge: `Room: demo-room-01 · You: Alice` with a colour dot (e.g. Rose `#e11d48`).
+   - The editor opens with header badge showing `Alice` with a colour dot (e.g. Rose `#e11d48`).
    - In DevTools console, run:
      ```javascript
      Array.from(window.awareness.getStates().values())
      // -> [{ user: { name: 'Alice', color: '#e11d48' } }]
      ```
 3. **Window B (Second Participant in Incognito or second browser):**
-   - Navigate to `http://localhost:3000/room/demo-room-01`.
+   - Navigate to the same `http://localhost:3000/room/<room_id>` link.
    - In the name prompt, enter `Bob` and click **Join room**.
-   - The editor opens with header badge: `Room: demo-room-01 · You: Bob` with a distinct colour dot (e.g. Blue `#2563eb`).
+   - The editor opens with header badge showing `Bob` with a distinct colour dot (e.g. Blue `#2563eb`).
    - In **Window B** console, run:
      ```javascript
      Array.from(window.awareness.getStates().values())
