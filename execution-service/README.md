@@ -113,6 +113,43 @@ After execution finishes, execution-service broadcasts the run result to sync-se
 
 ---
 
+## Failure Attribution in Open Mode (US-51 / FR28, DR4)
+
+In **Open mode**, when a run fails (compile error, non-zero exit, uncaught exception), the result carries the failing module, its owner, and the person who saved it last in the `failure` field (T-17 Decision 9, FR28). The result is `failure: null` when the run succeeds, in Pair mode, on timeout, on OOM kill, or when no workspace module is named.
+
+The parser (`FailureParser`) is a pure deterministic function (no AI is involved). File names in the compile and run output are matched against all workspace modules (including modules needed by the entry file but not selected in the run, US-48).
+
+### Language Attribution Rules
+
+| Language | Compile Stage Failing Place | Runtime Stage Failing Place | Unselected Module Mapping (US-48) |
+|---|---|---|---|
+| **Python** | `File "<file>", line <N>` syntax error line | **Last frame** of traceback (`File "<file>", line <N>, in ...`) | `ModuleNotFoundError: No module named '<mod>'` or `ImportError: cannot import name ... from '<mod>'` &rarr; `<mod>.py` |
+| **JavaScript** | Initial location line `(?:\/sandbox\/code\/)?<file>.js:<line>` | **Topmost user frame** (`at ... (<file>.js:<line>:<col>)`) | `Cannot find module './<mod>'` or `'<mod>'` &rarr; `<mod>.js` |
+| **C++** | **First error line** `(?:\/sandbox\/code\/)?<file>.cpp:<line>:<col>: error:` | **Topmost frame** of ASan/UBSan report (`#0 ... <file>.cpp:<line>`) | `fatal error: <mod>.h: No such file or directory` or `#include "<mod>.h"` &rarr; `<mod>.cpp` |
+| **C** | **First error line** `(?:\/sandbox\/code\/)?<file>.c:<line>:<col>: error:` | **Topmost frame** of ASan/UBSan report (`#0 ... <file>.c:<line>`) | `fatal error: <mod>.h: No such file or directory` or `#include "<mod>.h"` &rarr; `<mod>.c` |
+| **Java** | **First error line** `(?:\/sandbox\/code\/)?<file>.java:<line>: error:` | **Topmost user frame** (`at ...(<file>.java:<line>)`) | `symbol: class <Class>` or `ClassNotFoundException: <Class>` &rarr; `<Class>.java` |
+
+### Deterministic Multi-Module Resolution Rule
+- **Compile errors:** Compilers scan sequentially; the **first** error line that names a workspace module is selected.
+- **Runtime uncaught exceptions:**
+  - In Python, tracebacks print caller first and callee last; the **last** frame matching a workspace module is selected.
+  - In JavaScript, Java, and C/C++ ASan, call stacks print the throw/crash site first; the **topmost** frame matching a workspace module is selected.
+- **Missing module import:** When the runtime/compiler reports a missing dependency (`ModuleNotFoundError`, `Cannot find module`, missing `#include`, missing class), the required unselected module is named.
+
+### What is Ignored and When `failure: null` Applies
+1. **Container & System Library Paths:** Paths such as `/usr/local/lib/python3.12/...`, `node:internal/...`, `java.base/...`, or `/usr/include/...` are ignored and never attributed to any user.
+2. **Unpinned Failures:** Outputs naming no workspace module (symbol errors without file names, pure signal aborts, etc.) result in `failure: null`. The system never guesses a module.
+3. **Timeouts and Out-of-Memory Kills:** Timeouts (`timed_out: true`) and OOM kills (`oom_killed: true`) result in `failure: null`.
+4. **Successful Runs & Pair Mode:** Successful runs (`exit_code: 0`, `failure_kind: null`) and Pair mode runs always have `failure: null`.
+5. **Output Truncated by Output Cap (NFR4.4):** If output is cut off by the cap before the error line or frame, the parser finds no match in the remaining text and safely returns `failure: null`.
+
+### Owner and Last Saver Resolution
+- **Owner:** The module's owner at the time the result is produced (FR28).
+- **Last Saver:** For a module in the run snapshot, the `saved_by` of that snapshot version. For an unselected module, the latest saved version's `saved_by`, or `null` if the module was never saved.
+- **Display Names:** Both owner and saver are identified solely by `display_name` (US-61); member IDs are never rendered to users. If a participant has left the room, their recorded display name at attribution time is preserved.
+
+---
+
 ## Permission lookup (US-60, T-17 V2.11, FR41.4)
 
 On every run request execution-service asks sync-service who the caller is and whether they may run

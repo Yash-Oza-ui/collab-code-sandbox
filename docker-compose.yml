@@ -69,6 +69,9 @@ services:
       # Where the permission lookup and the result broadcast reach sync-service (contract section 1).
       SYNC_SERVICE_INTERNAL_URL: ${SYNC_SERVICE_INTERNAL_URL:-http://sync-service:8081}
       AI_ML_SERVICE_URL: http://ai-ml-service:${AI_ML_SERVICE_PORT:-8000}
+      # Wait long enough for measurement runs (n, 2n, 4n) plus the LLM call; 5 s made
+      # every analysis fall back to PROVIDER_TIMEOUT.
+      AI_ML_TIMEOUT_SECONDS: ${AI_ML_TIMEOUT_SECONDS:-60}
       APP_EXECUTION_LIMITS_MAX_QUEUE_LENGTH: ${EXECUTION_MAX_QUEUE_LENGTH:-10}
       # All other NFR4 / DR3 limits (US-16) – override via .env or docker compose env
       APP_EXECUTION_LIMITS_WALL_TIME_SECONDS: ${APP_EXECUTION_LIMITS_WALL_TIME_SECONDS:-5}
@@ -105,6 +108,11 @@ services:
       AI_SLOWDOWN_FACTOR: ${AI_SLOWDOWN_FACTOR:-1.0}
       AI_MAX_TOKENS_PER_REQUEST: ${AI_MAX_TOKENS_PER_REQUEST:-4096}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-10.0}
+      # Provider settings. The key must reach the container or every AI step is skipped.
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.6-flash}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
       ROOM_HOURLY_LIMIT: ${ROOM_HOURLY_LIMIT:-20}
       MONTHLY_BUDGET_USD: ${MONTHLY_BUDGET_USD:-10.0}
       TOKEN_COST_PER_TOKEN: ${TOKEN_COST_PER_TOKEN:-0.0000035}

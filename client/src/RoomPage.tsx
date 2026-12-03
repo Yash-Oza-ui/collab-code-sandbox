@@ -91,6 +91,7 @@ import {
 } from './exportZip'
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
+import { ensureLineAttribution } from './lineAttribution'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
@@ -311,13 +312,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const getModuleDoc = useCallback(
     (id: string): Y.Doc => {
       if (moduleDocs?.has(id)) {
-        return moduleDocs.get(id)!
+        const doc = moduleDocs.get(id)!
+        ensureLineAttribution(doc, () => myMemberIdRef.current)
+        return doc
       }
       let existing = moduleDocsRef.current.get(id)
       if (!existing) {
         existing = new Y.Doc()
         moduleDocsRef.current.set(id, existing)
       }
+      ensureLineAttribution(existing, () => myMemberIdRef.current)
       return existing
     },
     [moduleDocs],
@@ -337,6 +341,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const onDisplayNameAcceptedRef = useRef(onDisplayNameAccepted)
   const bindingRef = useRef<MonacoBinding | null>(null)
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const authorDocRef = useRef<Y.Doc | null>(null)
+  const authorDecorationsRef = useRef<string[]>([])
+  const authorHoverDisposablesRef = useRef<Array<{ dispose(): void }>>([])
+  const monacoRef = useRef<typeof import('monaco-editor') | null>(null)
+  const authorsEnabledRef = useRef(false)
+  authorsEnabledRef.current = roomMode?.mode === 'open'
   const remoteCursorDecorationsRef = useRef<string[]>([])
   const sessionIdRef = useRef<string | null>(null)
   // request_ids already shown: a result can arrive twice (own HTTP response and the room frame), first one wins
@@ -452,6 +462,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
       bindingRef.current?.destroy()
       bindingRef.current = null
+      authorDocRef.current = targetDoc
+      ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
+      if (authorDecorationsRef.current.length) {
+        authorDecorationsRef.current = editorRef.current.deltaDecorations(authorDecorationsRef.current, [])
+      }
 
       bindingRef.current = new MonacoBinding(
         targetDoc.getText('monaco'),
@@ -477,6 +492,29 @@ export default function RoomPage(props: RoomPageProps = {}) {
   )
 
   const showRunResult = useCallback((data: RunResponseData) => {
+    // Run history lists every result this client is shown, including runs started by
+    // other people (the run-result frame), not only the ones started here.
+    const passed = !data.timed_out && !data.oom_killed && data.exit_code === 0
+    const runnerId = data.runner?.member_id
+    const rosterName = runnerId
+      ? rosterRef.current.find((m) => m.member_id === runnerId)?.display_name
+      : undefined
+    const ranAt = data.ran_at ? new Date(data.ran_at) : null
+    const historyTime = new Date(ranAt && !Number.isNaN(ranAt.getTime()) ? ranAt : Date.now())
+      .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    setRunHistory((prev) => {
+      if (prev.some((h) => h.id === data.request_id)) return prev
+      return [{
+        id: data.request_id,
+        who: rosterName || data.runner?.display_name || 'Someone',
+        ok: passed,
+        time: historyTime,
+        detail: passed
+          ? (data.stdout?.trim() || 'Passed (exit 0)')
+          : (data.stderr?.trim() || `Failed (exit ${data.exit_code})`),
+        ms: Math.round(data.execution_time_ms),
+      }, ...prev]
+    })
     setRunOutput((prev) => {
       if (prev && prev.request_id === data.request_id) {
         if (prev.visibility !== data.visibility && data.visibility === 'room') {
@@ -978,6 +1016,10 @@ export default function RoomPage(props: RoomPageProps = {}) {
       }
 
       remoteCursorDecorationsRef.current = []
+      authorDocRef.current = null
+      authorHoverDisposablesRef.current.forEach((d) => d.dispose())
+      authorHoverDisposablesRef.current = []
+      authorDecorationsRef.current = []
       setActivePresence([])
 
       wsCleanup?.()
@@ -1103,7 +1145,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
   async function handleToggleAuditLog() {
     const nextOpen = !auditLogOpen
     setAuditLogOpen(nextOpen)
-    if (!nextOpen || !roomId) return
+    if (!nextOpen) return
+    await loadAuditLog()
+  }
+
+  // Fetch the full log and merge it with entries that already arrived live. Opening the
+  // Log tab always calls this, so a failed or stale first load is retried.
+  async function loadAuditLog() {
+    if (!roomId) return
     const sessionId = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
     setAuditLogLoading(true)
     setAuditLogError(null)
@@ -2059,13 +2108,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
         })
         const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
         if (result.ok) {
+          // showRunResult also adds the run to the history, once per request_id.
           showRunResult(result.data)
-          const passed = !result.data.timed_out && !result.data.oom_killed && result.data.exit_code === 0
-          setRunHistory((prev) => [{
-            id: result.data.request_id, who: displayName || 'You', ok: passed, time,
-            detail: passed ? (result.data.stdout?.trim() || 'Passed (exit 0)') : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
-            ms: Math.round(result.data.execution_time_ms),
-          }, ...prev])
         } else {
           setOpenRunError(result.error || 'Execution failed')
           setRunHistory((prev) => [{ id: String(Date.now()), who: displayName || 'You', ok: false, time, detail: result.error || 'Execution failed' }, ...prev])
@@ -2155,7 +2199,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           onOpenInsights={() => setInsightsOpen(true)}
       onLogoClick={() => navigate('/')}
       onInvite={() => void navigator.clipboard?.writeText(window.location.href)}
-      onOpenLog={() => { if (!auditLogOpen) void handleToggleAuditLog(); }}
+      onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
       topActions={
         joinStatus === 'joined' ? (
           <div className="github-auth-controls" data-testid="github-auth-controls">
@@ -2531,6 +2575,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                 height="100%"
                 theme={isOpenMode && uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
                 beforeMount={(monaco) => {
+                  monacoRef.current = monaco
                   monaco.editor.defineTheme('velvet-dark', {
                     base: 'vs-dark',
                     inherit: true,
@@ -2563,12 +2608,65 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   fontLigatures: false,
                   minimap: { enabled: false },
                   padding: { top: 8, bottom: 16 },
+                  ...(isOpenMode ? {
+                    fixedOverflowWidgets: true,
+                    hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
+                  } : {}),
                 }}
                 onMount={(editor: MonacoEditor.IStandaloneCodeEditor) => {
                   editorRef.current = editor
                   editor.updateOptions({ readOnly: isEditorReadOnly })
                   const doc = getActiveDoc()
                   bindEditorToDoc(doc)
+                  const monaco = monacoRef.current
+                  if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
+                  const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {
+                    const source = authorDocRef.current
+                    if (!authorsEnabledRef.current || !source || editor.getModel() !== model) return null
+                    const line = model.getLineContent(position.lineNumber)
+                    const tracker = ensureLineAttribution(source, () => myMemberIdRef.current)
+                    const start = model.getOffsetAt({ lineNumber: position.lineNumber, column: 1 })
+                    const memberId = tracker.getLineAuthor(start, line)
+                    const member = rosterRef.current.find((m) => m.member_id === memberId)
+                    const label = (member?.display_name ?? 'Author unknown')
+                    // Escape Markdown punctuation in user-controlled display names.
+                    const safeLabel = label.replace(/([\\`*_{}\[\]()#+.!|>~-])/g, '\\$1')
+                    const updatedAt = tracker.getLineUpdatedAt(start, line)
+                    const updatedLabel = updatedAt === null ? 'Unknown' : new Date(updatedAt).toLocaleString('en-IN', {
+                      day: '2-digit', month: 'short', year: 'numeric',
+                      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+                    })
+                    return { contents: [{
+                      value: '**Written by:** ' + safeLabel + '\n\n**Last updated:** ' + updatedLabel,
+                      isTrusted: false,
+                    }],
+                      range: new monaco.Range(position.lineNumber, 1, position.lineNumber, model.getLineMaxColumn(position.lineNumber)) }
+                  }
+                  for (const language of ['python', 'cpp', 'c', 'java', 'javascript']) {
+                    authorHoverDisposablesRef.current.push(monaco.languages.registerHoverProvider(language, { provideHover }))
+                  }
+                  authorHoverDisposablesRef.current.push(editor.onMouseMove((event) => {
+                    const line = authorsEnabledRef.current ? event.target.position?.lineNumber : undefined
+                    const source = authorDocRef.current
+                    const model = editor.getModel()
+                    const text = line && model ? model.getLineContent(line) : ''
+                    const start = line && model ? model.getOffsetAt({ lineNumber: line, column: 1 }) : 0
+                    const author = source && line
+                      ? ensureLineAttribution(source, () => myMemberIdRef.current).getLineAuthor(start, text)
+                      : null
+                    const index = rosterRef.current.findIndex((m) => m.member_id === author)
+                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, line ? [{
+                      range: new monaco.Range(line, 1, line, 1),
+                      options: {
+                        isWholeLine: true,
+                        className: 'us53-hover-line',
+                        linesDecorationsClassName: index >= 0 ? 'us53-author-color-' + (index % 5) : undefined,
+                      },
+                    }] : [])
+                  }))
+                  authorHoverDisposablesRef.current.push(editor.onMouseLeave(() => {
+                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
+                  }))
                 }}
               />
             </div>
@@ -2665,21 +2763,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
               onRunComplete={(result) => {
                 const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
                 if (result.ok) {
+                  // showRunResult also adds the run to the history, once per request_id.
                   showRunResult(result.data)
-                  const passed = result.data.exit_code === 0
-                  setRunHistory((prev) => [
-                    {
-                      id: result.data.request_id,
-                      who: displayName || 'You',
-                      ok: passed,
-                      time,
-                      detail: passed
-                        ? (result.data.stdout?.trim() || 'Passed (exit 0)')
-                        : (result.data.stderr?.trim() || `Failed (exit ${result.data.exit_code})`),
-                      ms: Math.round(result.data.execution_time_ms),
-                    },
-                    ...prev,
-                  ])
                 } else {
                   setRunHistory((prev) => [
                     {

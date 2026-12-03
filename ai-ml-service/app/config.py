@@ -29,7 +29,7 @@ class Settings:
         self.FAILING_INPUT_MINIMIZER_MAX_ROUNDS: int = max(1, int(os.getenv("FAILING_INPUT_MINIMIZER_MAX_ROUNDS", "8")))
         self.FAILING_INPUT_MINIMIZER_MAX_BATCHES: int = max(1, int(os.getenv("FAILING_INPUT_MINIMIZER_MAX_BATCHES", "12")))
         self.LLM_API_KEY: Optional[str] = os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY")
-        self.LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-1.5-flash")
+        self.LLM_MODEL: str = os.getenv("LLM_MODEL", "gemini-3.6-flash")
         self.LLM_BASE_URL: Optional[str] = os.getenv("LLM_BASE_URL")
 
         # FR40.4 – LLM request timeout in seconds (US-16)

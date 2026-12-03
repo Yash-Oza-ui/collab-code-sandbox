@@ -18,6 +18,7 @@ jobs:
           script: |
             set -e
             cd ~/collab-code-sandbox
-            git checkout main
-            git pull origin main
+            git fetch origin main
+            git checkout -B main origin/main
+            git reset --hard origin/main
             bash tests/integration/up.sh

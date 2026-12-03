@@ -512,6 +512,11 @@ class SocketsAndEditCheckIntegrationTest {
     void controlSocket_approvalPending_socketRemainsOpen() throws Exception {
         Map<String, Object> room = createRoom("pair", "debug_together", null);
         String roomId = (String) room.get("room_id");
+        String ownerToken = (String) room.get("owner_token");
+
+        // A Pair room only admits new joiners once the Host is in it, so the Host joins
+        // first (before approval is switched on, which would hold the Host as well).
+        assertThat(roomService.join(roomId, SESSION_B, "Host", ownerToken).isJoined()).isTrue();
 
         // Set the room to require approval (simulates FR9.3 join approval flow)
         Room r = roomStore.get(roomId);
@@ -1022,9 +1027,10 @@ class SocketsAndEditCheckIntegrationTest {
              WsClient ctrlB = connectControl(roomId, SESSION_B)) {
 
             sendJoin(ctrlA, "Alice", ownerToken);
-            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlA, 2);
+            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlB, 2);
+            drainText(ctrlA, 1);
 
             Member bob = roomService.findMemberBySession(roomId, SESSION_B);
             assertThat(bob).isNotNull();
@@ -1092,11 +1098,14 @@ class SocketsAndEditCheckIntegrationTest {
              WsClient ctrlC = connectControl(roomId, SESSION_C)) {
 
             sendJoin(ctrlA, "Alice", ownerToken);
+            drainText(ctrlA, 2);
             sendJoin(ctrlB, "Bob", null);
+            drainText(ctrlB, 2);
+            drainText(ctrlA, 1);
             sendJoin(ctrlC, "Charlie", null);
-            drainText(ctrlA, 3);
-            drainText(ctrlB, 3);
-            drainText(ctrlC, 3);
+            drainText(ctrlC, 2);
+            drainText(ctrlA, 1);
+            drainText(ctrlB, 1);
 
             Member bob = roomService.findMemberBySession(roomId, SESSION_B);
             Member charlie = roomService.findMemberBySession(roomId, SESSION_C);
@@ -1182,9 +1191,10 @@ class SocketsAndEditCheckIntegrationTest {
              WsClient ctrlB = connectControl(roomId, SESSION_B)) {
 
             sendJoin(ctrlA, "Alice", ownerToken);
-            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlA, 2);
+            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlB, 2);
+            drainText(ctrlA, 1);
 
             Member bob = roomService.findMemberBySession(roomId, SESSION_B);
             assertThat(bob).isNotNull();
@@ -1248,9 +1258,10 @@ class SocketsAndEditCheckIntegrationTest {
              WsClient ctrlB = connectControl(roomId, SESSION_B)) {
 
             sendJoin(ctrlA, "Alice", ownerToken);
-            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlA, 2);
+            sendJoin(ctrlB, "Bob", null);
             drainText(ctrlB, 2);
+            drainText(ctrlA, 1);
 
             Member bob = roomService.findMemberBySession(roomId, SESSION_B);
             assertThat(bob).isNotNull();
@@ -1303,9 +1314,10 @@ class SocketsAndEditCheckIntegrationTest {
         try (WsClient ctrlHost = connectControl(pairRoomId, SESSION_A);
              WsClient ctrlObs = connectControl(pairRoomId, SESSION_B)) {
             sendJoin(ctrlHost, "Alice", ownerToken);
-            sendJoin(ctrlObs, "Bob", null);
             drainText(ctrlHost, 2);
+            sendJoin(ctrlObs, "Bob", null);
             drainText(ctrlObs, 2);
+            drainText(ctrlHost, 1);
 
             Member bob = roomService.findMemberBySession(pairRoomId, SESSION_B);
             roomService.changeRole(pairRoomId, bob.getMemberId(), Role.OBSERVER);
@@ -1386,9 +1398,10 @@ class SocketsAndEditCheckIntegrationTest {
         try (WsClient ctrlHost = connectControl(roomId, SESSION_A);
              WsClient ctrlGuest = connectControl(roomId, SESSION_B)) {
             sendJoin(ctrlHost, "Alice", ownerToken);
-            sendJoin(ctrlGuest, "Bob", null);
             drainText(ctrlHost, 2);
+            sendJoin(ctrlGuest, "Bob", null);
             drainText(ctrlGuest, 2);
+            drainText(ctrlHost, 1);
 
             Member bob = roomService.findMemberBySession(roomId, SESSION_B);
 
@@ -1411,6 +1424,40 @@ class SocketsAndEditCheckIntegrationTest {
                     .isNotNull()
                     .contains("\"type\":\"audit-entry\"")
                     .contains("\"action\":\"edit_access\"");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Pair mode: a participant cannot enter before the Host
+    // -----------------------------------------------------------------------
+
+    @Test
+    void pairMode_participantRefusedUntilHostJoins() throws Exception {
+        Map<String, Object> room = createRoom("pair", "debug_together", null);
+        String roomId     = (String) room.get("room_id");
+        String ownerToken = (String) room.get("owner_token");
+
+        try (WsClient early = connectControl(roomId, SESSION_B)) {
+            sendJoin(early, "Bob", null);
+            String refused = pollControlMessage(early, "join-refused", 3, TimeUnit.SECONDS);
+            assertThat(refused)
+                    .as("A participant must be refused while the Host has not joined")
+                    .isNotNull()
+                    .contains("\"type\":\"join-refused\"", "HOST_NOT_PRESENT");
+        }
+
+        try (WsClient host = connectControl(roomId, SESSION_A)) {
+            sendJoin(host, "Alice", ownerToken);
+            drainText(host, 2);
+
+            try (WsClient guest = connectControl(roomId, SESSION_B)) {
+                sendJoin(guest, "Bob", null);
+                String joined = pollControlMessage(guest, "joined", 3, TimeUnit.SECONDS);
+                assertThat(joined)
+                        .as("Once the Host has joined, the participant is admitted")
+                        .isNotNull()
+                        .contains("\"type\":\"joined\"");
+            }
         }
     }
 

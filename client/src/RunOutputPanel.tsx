@@ -19,7 +19,9 @@ export interface RunOutputPanelProps {
 
 function formatRanAt(ranAt: string): string {
   const date = new Date(ranAt)
-  return Number.isNaN(date.getTime()) ? ranAt : date.toLocaleTimeString()
+  return Number.isNaN(date.getTime())
+    ? ranAt
+    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 }
 
 /**
@@ -159,6 +161,25 @@ export default function RunOutputPanel({ result, analysisResult, onSaveTestCase,
               {sv.name} v{sv.version}
             </span>
           ))}
+        </div>
+      )}
+
+      {result.failure && (
+        <div className="run-output-failure" data-testid="run-output-failure">
+          <span className="run-failure-label">Failing module: </span>
+          <span className="run-failure-module-name" data-testid="run-failure-module-name">
+            {result.failure.name}
+          </span>
+          {result.failure.owner?.display_name && (
+            <span className="run-failure-owner" data-testid="run-failure-owner">
+              {' '}(Owner: {result.failure.owner.display_name})
+            </span>
+          )}
+          {result.failure.last_saved_by?.display_name && (
+            <span className="run-failure-saver" data-testid="run-failure-saver">
+              {', '}last saved by {result.failure.last_saved_by.display_name}
+            </span>
+          )}
         </div>
       )}
 
