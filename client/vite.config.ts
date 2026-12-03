@@ -30,10 +30,18 @@ export default defineConfig({
         url: 'http://localhost:3000',
       },
     },
-    testTimeout: 15000,
-    maxWorkers: process.env.CI ? 2 : 4,
     // Gives every Node version a working localStorage (see the file for why).
     setupFiles: ['./src/vitest.setup.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json-summary'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/vitest.setup.ts',
+        'src/vite-env.d.ts',
+      ],
+    },
     server: {
       deps: {
         inline: ['y-monaco'],
