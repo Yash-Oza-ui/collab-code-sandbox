@@ -449,4 +449,105 @@ describe('Screen 5 InsightsView', () => {
     expect(container.textContent).not.toContain('Estimated complexity: O(1)')
     expect(container.textContent).toContain('Potential complexity: O(n^2)')
   })
+
+  it('sends program stdin on crash_explanation, clears statusMsg on result, and surfaces AI fallback message alongside summary', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r-crash', analysis_id: 'a-crash', status: 'accepted' }),
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-1"
+          language="cpp"
+          getCode={() => 'std::vector<int> v(3);'}
+          stdin="10"
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={{
+            request_id: 'run-1',
+            room_id: 'room-crash-1',
+            language: 'cpp',
+            stdout: '',
+            stderr: 'normal run stderr',
+            exit_code: 139,
+            execution_time_ms: 5,
+            peak_memory_mb: 1,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: 'non_zero_exit',
+            output_truncated: false,
+            message: 'Exited non-zero',
+            compile_time_ms: 100,
+          }}
+          analysisResults={{}}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-crash'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-tile-crash"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-memory-check"]') as HTMLButtonElement).click()
+    })
+    const firstBody = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as {
+      request_id: string
+      stdin: string
+    }
+    expect(firstBody.stdin).toBe('10')
+    expect(container.querySelector('[data-testid="insights-status-message"]')?.textContent).toContain('Analysis started')
+
+    // Simulate analysis-result arriving with deterministic sanitizer summary + AI PROVIDER_ERROR fallback
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-1"
+          language="cpp"
+          getCode={() => 'std::vector<int> v(3);'}
+          stdin="10"
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={null}
+          analysisResults={{
+            [firstBody.request_id]: {
+              type: 'analysis-result',
+              request_id: firstBody.request_id,
+              analysis_id: 'a-crash',
+              room_id: 'room-crash-1',
+              task: 'crash_explanation',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'PROVIDER_ERROR' },
+              message: 'AI analysis could not be completed right now.',
+              result: {
+                error_type: 'heap-buffer-overflow',
+                line_number: 4,
+                summary: 'Detected heap-buffer-overflow at line 4.',
+                explanation: null,
+                suggested_fix: null,
+              },
+            },
+          }}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-crash'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="insights-status-message"]')).toBeNull()
+    expect(container.textContent).toContain('heap-buffer-overflow on line 4')
+    expect(container.textContent).toContain('Detected heap-buffer-overflow at line 4.')
+    expect(container.querySelector('[data-testid="crash-fallback-message"]')?.textContent).toBe(
+      'AI analysis could not be completed right now.',
+    )
+  })
 })
