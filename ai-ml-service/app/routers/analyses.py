@@ -34,6 +34,7 @@ from app.internal_runner import (
     ExecutionServiceUnavailableError,
     InternalMeasurementResult,
     MeasurementRunItem,
+    MeasurementTimeoutError,
     RunBudgetExceededError,
     evaluate_run_item_status,
     get_measurement_runner,
@@ -286,6 +287,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
     measurements = payload.measurements
     orig_completed_runs = []
     step1_meas_res: Optional[InternalMeasurementResult] = None
+    step1_error_override: Optional[FixVerificationResult] = None
 
     if not measurements:
         base_n = payload.base_input_size or getattr(settings, "COMPLEXITY_BASE_INPUT_SIZE", 100)
@@ -320,35 +322,37 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
                 inputs=inputs,
                 repeats=repeats,
             )
-            if meas_res.refused and meas_res.refusal_code == "RUN_BUDGET_EXCEEDED":
-                budget_refusal_reason = meas_res.refusal_reason or "aggregate_time_budget"
-                request.state.error_code = "RUN_BUDGET_EXCEEDED"
-                raise HTTPException(
-                    status_code=429,
-                    detail={
-                        "code": "RUN_BUDGET_EXCEEDED",
-                        "message": f"Aggregate repeated-run execution budget exceeded ({budget_refusal_reason}).",
-                        "reason": budget_refusal_reason,
-                        "retry_after_seconds": meas_res.retry_after_seconds or 30,
-                    },
-                    headers={"Retry-After": str(meas_res.retry_after_seconds or 30)},
-                )
-            item_failed, item_fail_reason, item_timed_out, item_timeout_size = _inspect_completed_runs(
-                meas_res.completed_runs
-            )
-            if meas_res.failed or item_failed:
-                execution_failure_reason = meas_res.failure_reason or item_fail_reason or "Execution failure"
-            elif meas_res.timed_out or item_timed_out:
-                timed_out = True
-                timed_out_size = (
-                    meas_res.timed_out_size if meas_res.timed_out_size is not None else item_timeout_size
-                )
-            elif meas_res.incomplete:
-                incomplete_reason = meas_res.incomplete_reason
-
             step1_meas_res = meas_res
             orig_completed_runs = meas_res.completed_runs
             measurements = meas_res.measurements
+
+            if meas_res.refused and meas_res.refusal_code == "RUN_BUDGET_EXCEEDED":
+                budget_refusal_reason = meas_res.refusal_reason or "aggregate_time_budget"
+                logger.warning(
+                    "Complexity measurement refused with RUN_BUDGET_EXCEEDED (%s); falling back to static rules.",
+                    budget_refusal_reason,
+                )
+            else:
+                item_failed, item_fail_reason, item_timed_out, item_timeout_size = _inspect_completed_runs(
+                    meas_res.completed_runs
+                )
+                if meas_res.failed or item_failed:
+                    execution_failure_reason = meas_res.failure_reason or item_fail_reason or "Execution failure"
+                elif meas_res.timed_out or item_timed_out:
+                    timed_out = True
+                    timed_out_size = (
+                        meas_res.timed_out_size if meas_res.timed_out_size is not None else item_timeout_size
+                    )
+                elif meas_res.incomplete:
+                    incomplete_reason = meas_res.incomplete_reason
+        except MeasurementTimeoutError as mte:
+            logger.warning("Complexity measurement timed out (%s); falling back to static rules.", mte.message)
+            incomplete_reason = mte.message
+            step1_error_override = FixVerificationResult(
+                verified=False,
+                reason=f"Original code measurement timed out: {mte.message}",
+                error_code="TIMEOUT",
+            )
         except ExecutionServiceUnavailableError as esu:
             request.state.error_code = esu.code
             raise HTTPException(
@@ -363,17 +367,16 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         except HTTPException:
             raise
         except RunBudgetExceededError as rbe:
-            request.state.error_code = "RUN_BUDGET_EXCEEDED"
-            raise HTTPException(
-                status_code=429,
-                detail={
-                    "code": "RUN_BUDGET_EXCEEDED",
-                    "message": rbe.message,
-                    "reason": rbe.reason,
-                    "retry_after_seconds": rbe.retry_after_seconds,
-                },
-                headers={"Retry-After": str(rbe.retry_after_seconds)},
-            ) from rbe
+            budget_refusal_reason = rbe.reason or "aggregate_time_budget"
+            logger.warning(
+                "Complexity measurement raised RunBudgetExceededError (%s); falling back to static rules.",
+                budget_refusal_reason,
+            )
+            step1_error_override = FixVerificationResult(
+                verified=False,
+                reason=f"Verification could not be performed: repeated-run execution budget exceeded ({budget_refusal_reason}).",
+                error_code="RUN_BUDGET_EXCEEDED",
+            )
 
     # Compute empirical complexity metrics from measurements (FR36.1, FR36.2, US-65)
     comp_metrics = fit_complexity_curve(
@@ -427,7 +430,9 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         runner = get_measurement_runner()
 
         orig_error: Optional[FixVerificationResult] = None
-        if step1_meas_res is not None:
+        if step1_error_override is not None:
+            orig_error = step1_error_override
+        elif step1_meas_res is not None:
             orig_error = _measurement_result_to_orig_error(step1_meas_res, meas_inputs)
         elif not orig_completed_runs:
             # If measurements were provided in payload instead of executing original code,

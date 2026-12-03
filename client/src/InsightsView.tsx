@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AnalysisResultMessage } from './awarenessWs'
 import { CollabCodeLogo } from './CollabCodeLogo'
 import { config } from './config'
@@ -60,10 +60,15 @@ export default function InsightsView({
   const [consent, setConsent] = useState(false)
   const [askingFor, setAskingFor] = useState<(() => void) | 'none' | null>(null)
   const [statusMsg, setStatusMsg] = useState('')
+  const [pendingRequestId, setPendingRequestId] = useState<string | null>(null)
+  const [pendingSlowdownPrevId, setPendingSlowdownPrevId] = useState<string | null | undefined>(undefined)
   const [busyTask, setBusyTask] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [checkedSanitizer, setCheckedSanitizer] = useState(false)
   const [verifyState, setVerifyState] = useState<{ busy: boolean; text: string | null }>({ busy: false, text: null })
+
+  const analysisResultsRef = useRef(analysisResults)
+  analysisResultsRef.current = analysisResults
 
   const latestByTask = (task: string) =>
     Object.values(analysisResults).reverse().find((r) => r.task === task)
@@ -74,16 +79,32 @@ export default function InsightsView({
   const crashRes = latestByTask('crash_explanation')
   const hasLiveAnalysis = Boolean(complexityRes || slowdownRes || failingRes || crashRes)
 
+  useEffect(() => {
+    if (pendingRequestId && analysisResults[pendingRequestId]) {
+      setPendingRequestId(null)
+      setStatusMsg('')
+    }
+  }, [analysisResults, pendingRequestId])
+
+  useEffect(() => {
+    if (pendingSlowdownPrevId !== undefined && slowdownRes?.request_id && slowdownRes.request_id !== pendingSlowdownPrevId) {
+      setPendingSlowdownPrevId(undefined)
+      setStatusMsg('')
+    }
+  }, [slowdownRes?.request_id, pendingSlowdownPrevId])
+
   const submitAnalysis = async (task: string, withConsent: boolean) => {
     if (withConsent && roomAiEnabled === false) {
       setStatusMsg('The Host has turned AI off for this room. Measurements and rules still work.')
       return
     }
     const code = getCode() || '# empty'
+    const requestId = generateSecureUUID()
     setBusyTask(task)
     setStatusMsg('')
+    setPendingSlowdownPrevId(undefined)
+    setPendingRequestId(requestId)
     try {
-      const requestId = generateSecureUUID()
       const sid = getSessionId?.() ?? ''
       const res = await fetchFn(`${executionApiUrl.replace(/\/+$/, '')}/v1/analyses`, {
         method: 'POST',
@@ -101,15 +122,20 @@ export default function InsightsView({
       })
       const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null
       if (!res.ok) {
+        setPendingRequestId(null)
         if (body?.error?.code === 'AI_CAP_REACHED' || body?.error?.code === 'COST_CAP_REACHED' || res.status === 429) {
           setStatusMsg('AI is unavailable because the monthly limit is reached. Your run results are not affected.')
         } else {
           setStatusMsg(body?.error?.message || `Could not start analysis (HTTP ${res.status}).`)
         }
+      } else if (analysisResultsRef.current[requestId]) {
+        // WebSocket result already landed before the POST response resolved.
+        setPendingRequestId(null)
       } else {
         setStatusMsg('Analysis started. Results will appear as soon as it finishes.')
       }
     } catch {
+      setPendingRequestId(null)
       setStatusMsg('Analysis service is unavailable right now.')
     } finally {
       setBusyTask(null)
@@ -249,12 +275,23 @@ export default function InsightsView({
 
   const handleSlowdownTrigger = async () => {
     setStatusMsg('')
+    setPendingRequestId(null)
     if (onRunSlowdownCheck) {
+      const prevSlowdownId = slowdownRes?.request_id ?? null
       setBusyTask('slowdown')
+      setPendingSlowdownPrevId(prevSlowdownId)
       try {
         await onRunSlowdownCheck(consent)
-        setStatusMsg('Slowdown check run completed. Waiting for baseline analysis...')
+        const latestSlowdownId = Object.values(analysisResultsRef.current)
+          .reverse()
+          .find((r) => r.task === 'slowdown')?.request_id ?? null
+        if (latestSlowdownId && latestSlowdownId !== prevSlowdownId) {
+          setPendingSlowdownPrevId(undefined)
+        } else {
+          setStatusMsg('Slowdown check run completed. Waiting for baseline analysis...')
+        }
       } catch {
+        setPendingSlowdownPrevId(undefined)
         setStatusMsg('Could not run slowdown check.')
       } finally {
         setBusyTask(null)
@@ -308,7 +345,7 @@ export default function InsightsView({
               style={{ '--c': t.color } as React.CSSProperties}
               aria-current={tab === t.id ? 'true' : undefined}
               data-testid={`insight-tile-${t.id}`}
-              onClick={() => { setTab(t.id); setStatusMsg('') }}
+              onClick={() => { setTab(t.id); setStatusMsg(''); setPendingRequestId(null); setPendingSlowdownPrevId(undefined) }}
             >
               <span className="insights-ic" style={{ background: t.color }}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -348,6 +385,9 @@ export default function InsightsView({
                         {compTimeoutAt ? `, hitting the 5 s limit near n = ${String(compTimeoutAt)}` : ''}.{' '}
                       </>
                     )}
+                    {compGrowth === null && typeof compResult?.message === 'string' && compResult.message && compPatterns[0]?.message
+                      ? `${compResult.message} `
+                      : null}
                     {compPatterns[0]?.message
                       ? `${compPatterns[0].message} (Found by rules without AI.)`
                       : complexityRes.message}

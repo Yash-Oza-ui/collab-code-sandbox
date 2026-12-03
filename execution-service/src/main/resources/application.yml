@@ -77,7 +77,7 @@ app:
       # FR16 – seconds sent in Retry-After and error.retry_after_seconds
       queue-retry-after-seconds: 5
       # NFR14 / US-64 / CR10 – aggregate wall-clock time budget per repeated-run request (milliseconds)
-      aggregate-time-budget-ms: 20000
+      aggregate-time-budget-ms: 45000
       # NFR14 / US-64 / CR10 – maximum number of runs per repeated-run request
       max-runs-per-request: 10
       # NFR14 / US-64 – seconds sent in Retry-After and error.retry_after_seconds on RUN_BUDGET_EXCEEDED

@@ -228,6 +228,13 @@ public class AnalysisService {
                         emitted, response.body(), requestId, safeAnalysisId,
                         roomId, sessionId, visibility, safeTask
                 );
+            } else if (response.statusCode() == 429) {
+                String budgetErrorCode = extractUpstreamErrorCode(response.body(), "RUN_BUDGET_EXCEEDED");
+                log.warn("analysis budget/rate-limited 429: request_id={} code={}", requestId, budgetErrorCode);
+                return emitFallbackOnce(
+                        emitted, requestId, safeAnalysisId, roomId, sessionId, visibility,
+                        safeTask, budgetErrorCode, Collections.emptyMap()
+                );
             } else if (response.statusCode() >= 500) {
                 log.warn("analysis upstream error {}: request_id={}", response.statusCode(), requestId);
                 return emitFallbackOnce(
@@ -424,6 +431,32 @@ public class AnalysisService {
         } else {
             broadcastService.broadcastAnalysisResult(roomId, sessionId, "private", message);
         }
+    }
+
+    private String extractUpstreamErrorCode(String responseBody, String defaultCode) {
+        if (responseBody == null || responseBody.isBlank()) {
+            return defaultCode;
+        }
+        try {
+            Map<String, Object> body = objectMapper.readValue(
+                    responseBody,
+                    new TypeReference<Map<String, Object>>() {}
+            );
+            Object errObj = body.get("error");
+            if (errObj instanceof Map<?, ?> errMap) {
+                Object codeObj = errMap.get("code");
+                if (codeObj instanceof String codeStr && !codeStr.isBlank()) {
+                    String normalized = codeStr.trim().toUpperCase(Locale.ROOT);
+                    if (Set.of("RUN_BUDGET_EXCEEDED", "COST_CAP_REACHED", "ROOM_RATE_LIMITED", "RATE_LIMITED_PROVIDER")
+                            .contains(normalized)) {
+                        return normalized;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to defaultCode without leaking unparsed body details
+        }
+        return defaultCode;
     }
 
     private String mapTaskToEndpoint(String task) {

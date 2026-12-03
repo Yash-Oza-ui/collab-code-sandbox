@@ -74,6 +74,21 @@ class ExecutionServiceUnavailableError(Exception):
         super().__init__(self.message)
 
 
+class MeasurementTimeoutError(ExecutionServiceUnavailableError):
+    """Raised when the repeated-run HTTP request to execution-service times out."""
+
+    def __init__(
+        self,
+        message: str = "Measurement request timed out before all input sizes finished.",
+        retry_after_seconds: Optional[int] = 5,
+    ) -> None:
+        super().__init__(
+            message=message,
+            retry_after_seconds=retry_after_seconds,
+            code="MEASUREMENT_TIMEOUT",
+        )
+
+
 class MeasurementRunItem(BaseModel):
     """A single input size run item from execution-service."""
 
@@ -476,7 +491,7 @@ class HttpInternalRunClient(MeasurementRunner):
     implemented in execution-service (US-64, NFR14).
     """
 
-    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: float = 30.0) -> None:
+    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None, timeout: float = 60.0) -> None:
         self.base_url = (base_url or getattr(settings, "EXECUTION_SERVICE_URL", "http://execution-service:8082")).rstrip("/")
         self.token = token or getattr(settings, "INTERNAL_API_TOKEN", "")
         self.timeout = timeout
@@ -519,6 +534,15 @@ class HttpInternalRunClient(MeasurementRunner):
                 )
                 raise ExecutionServiceUnavailableError(
                     f"Execution service unavailable at {self.base_url} ({type(exc).__name__}). Measurements could not be performed."
+                ) from exc
+            except httpx.TimeoutException as exc:
+                logger.warning(
+                    "Measurement request to execution-service timed out after %.1fs (%s).",
+                    self.timeout,
+                    type(exc).__name__,
+                )
+                raise MeasurementTimeoutError(
+                    f"Measurement request timed out after {self.timeout:.0f}s before all input sizes finished."
                 ) from exc
             except Exception as exc:
                 logger.error("Failed to connect to execution-service internal endpoint: %s", type(exc).__name__)

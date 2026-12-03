@@ -336,4 +336,40 @@ class AnalysisServiceTest {
                 eq("room-1"), eq("sess-1"), eq("room"), eq(result)
         );
     }
+
+    @Test
+    @DisplayName("429 RUN_BUDGET_EXCEEDED from upstream maps explicitly to RUN_BUDGET_EXCEEDED budget message")
+    void testUpstream429MapsToRunBudgetExceeded() throws Exception {
+        @SuppressWarnings("unchecked")
+        HttpResponse<String> response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(429);
+        when(response.body()).thenReturn("""
+                {
+                  "request_id": "req-429",
+                  "error": {
+                    "code": "RUN_BUDGET_EXCEEDED",
+                    "message": "Aggregate repeated-run execution budget exceeded (aggregate_time_budget).",
+                    "reason": "aggregate_time_budget",
+                    "retry_after_seconds": 30
+                  }
+                }
+                """);
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(response);
+
+        AnalysisResultMessage result = analysisService.performAnalysis(
+                "req-429", "an-429", "room-1", "sess-1", "room",
+                "complexity", "python", false, true, Collections.emptyMap()
+        );
+
+        assertThat(result.getStatus()).isEqualTo("fallback");
+        assertThat(result.getAi_step().getStatus()).isEqualTo("skipped");
+        assertThat(result.getAi_step().getError_code()).isEqualTo("RUN_BUDGET_EXCEEDED");
+        assertThat(result.getMessage()).isEqualTo(FallbackMessageMapper.MSG_RUN_BUDGET_EXCEEDED);
+        assertThat(result.getMessage()).doesNotContain("AI analysis could not be completed right now.");
+
+        verify(broadcastService, times(1)).broadcastAnalysisResult(
+                eq("room-1"), eq("sess-1"), eq("room"), eq(result)
+        );
+    }
 }

@@ -222,4 +222,85 @@ describe('Screen 5 InsightsView', () => {
     )
     expect(container.querySelector('[data-testid="insight-action-crash"]')?.textContent).toContain('Explain and suggest a fix with AI')
   })
+
+  it('clears the "Analysis started" status message once the matching WebSocket result arrives and renders no-AI rules', async () => {
+    let capturedRequestId = ''
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { request_id: string }
+      capturedRequestId = parsed.request_id
+      return {
+        ok: true,
+        status: 202,
+        json: async () => ({ request_id: capturedRequestId, analysis_id: 'a-noai', status: 'accepted' }),
+      }
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-noai"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(i + 1, n):\n    pass'}
+          roomAiEnabled={true}
+          activeRun={null}
+          analysisResults={{}}
+          getSessionId={() => 'sess-noai'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          executionApiUrl="http://exec.test"
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-measure"]') as HTMLButtonElement).click()
+    })
+
+    expect(capturedRequestId).not.toBe('')
+    expect(container.querySelector('[data-testid="insights-status-message"]')?.textContent).toBe(
+      'Analysis started. Results will appear as soon as it finishes.',
+    )
+
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-noai"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(i + 1, n):\n    pass'}
+          roomAiEnabled={true}
+          activeRun={null}
+          analysisResults={{
+            [capturedRequestId]: {
+              type: 'analysis-result',
+              request_id: capturedRequestId,
+              analysis_id: 'a-noai',
+              room_id: 'room-insights-noai',
+              task: 'complexity',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'CONSENT_MISSING' },
+              message: 'AI analysis is unavailable because AI consent is turned off.',
+              result: {
+                estimated_complexity: 'no estimate',
+                growth_rate: null,
+                message: 'Analysis failed: repeated-run execution budget exceeded (RUN_BUDGET_EXCEEDED: aggregate_time_budget).',
+                slow_patterns: [
+                  { pattern: 'nested_loops', line: 2, message: 'Nested loop detected at line 2: potential quadratic time complexity O(n^2).' },
+                ],
+              },
+            },
+          }}
+          getSessionId={() => 'sess-noai'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          executionApiUrl="http://exec.test"
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="insights-status-message"]')).toBeNull()
+    expect(container.textContent).toContain('Estimated complexity: no estimate')
+    expect(container.textContent).toContain('Nested loop detected at line 2')
+    expect(container.textContent).toContain('(Found by rules without AI.)')
+  })
 })

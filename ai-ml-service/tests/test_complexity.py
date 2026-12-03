@@ -400,7 +400,7 @@ def test_api_complexity_timeout_at_4n(client):
 
 
 def test_api_complexity_budget_refusal_429(client):
-    """AC 5: A request refused with RUN_BUDGET_EXCEEDED (429) names the budget."""
+    """AC 5 / Graceful fallback: Measurement budget refusal returns 200 with no estimate, budget note, and slow_patterns."""
     runner = StubMeasurementRunner(
         refusal_code="RUN_BUDGET_EXCEEDED",
         refusal_reason="aggregate_time_budget",
@@ -414,17 +414,76 @@ def test_api_complexity_budget_refusal_429(client):
         "analysis_id": "an-us65-04",
         "request_type": "complexity",
         "language": "python",
-        "consent": True,
+        "consent": False,
         "ai_enabled": True,
-        "code": "def solve(n): pass",
+        "code": (
+            "n = int(input().strip())\n"
+            "total = 0\n"
+            "for i in range(n):\n"
+            "    for j in range(i + 1, n):\n"
+            "        total += 1\n"
+            "print(total)\n"
+        ),
     }
     resp = client.post("/v1/analyses/complexity", json=payload)
-    assert resp.status_code == 429
-    assert resp.headers.get("retry-after") == "30"
+    assert resp.status_code == 200
     data = resp.json()
-    assert data["error"]["code"] == "RUN_BUDGET_EXCEEDED"
-    assert data["error"]["reason"] == "aggregate_time_budget"
-    assert "aggregate_time_budget" in data["error"]["message"]
+    assert data["estimated_complexity"] == "no estimate"
+    assert data["growth_rate"] is None
+    assert "RUN_BUDGET_EXCEEDED" in data["message"]
+    assert "aggregate_time_budget" in data["message"]
+    assert len(data["slow_patterns"]) >= 1
+    assert data["slow_patterns"][0]["pattern"] == "nested_loops"
+    assert data["slow_patterns"][0]["line"] == 4
+    assert data["ai_step"]["status"] == "skipped"
+    assert data["ai_step"]["error_code"] == "CONSENT_MISSING"
+
+
+def test_api_complexity_measurement_timeout_falls_back_to_rules(client, monkeypatch):
+    """Measurement HTTP timeout still runs detect_slow_patterns() and returns 200 with no estimate + timeout note."""
+    import httpx
+    from app.internal_runner import HttpInternalRunClient
+
+    runner = HttpInternalRunClient(base_url="http://fake-exec:8082", token="test-token", timeout=60.0)
+    assert runner.timeout == 60.0
+    set_measurement_runner(runner)
+
+    def timeout_handler(request: httpx.Request):
+        raise httpx.ReadTimeout("timed out reading /internal/runs", request=request)
+
+    orig_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(timeout_handler)
+    with monkeypatch.context() as mp:
+        mp.setattr(httpx, "AsyncClient", lambda **kwargs: orig_async_client(transport=transport))
+        resp = client.post(
+            "/v1/analyses/complexity",
+            json={
+                "request_id": "us65-test-meas-timeout-01",
+                "room_id": "room-us65-timeout-01",
+                "analysis_id": "an-us65-timeout-01",
+                "request_type": "complexity",
+                "language": "python",
+                "consent": False,
+                "ai_enabled": True,
+                "code": (
+                    "n = int(input().strip())\n"
+                    "total = 0\n"
+                    "for i in range(n):\n"
+                    "    for j in range(i + 1, n):\n"
+                    "        total += 1\n"
+                    "print(total)\n"
+                ),
+            },
+        )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["estimated_complexity"] == "no estimate"
+    assert data["growth_rate"] is None
+    assert "timed out" in data["message"].lower()
+    assert len(data["slow_patterns"]) >= 1
+    assert data["slow_patterns"][0]["pattern"] == "nested_loops"
+    assert data["slow_patterns"][0]["line"] == 4
 
 
 def test_api_complexity_consent_false_statistics_unaffected(client):

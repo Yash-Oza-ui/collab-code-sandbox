@@ -16,6 +16,7 @@ class FallbackMessageMapperTest {
             "COST_CAP_REACHED, AI analysis is temporarily unavailable because the monthly AI limit has been reached.",
             "ROOM_RATE_LIMITED, AI analysis is temporarily unavailable for this room. Please try again later.",
             "RATE_LIMITED_PROVIDER, AI analysis is temporarily unavailable. Please try again later.",
+            "RUN_BUDGET_EXCEEDED, Repeated-run measurement budget was exceeded. Please try again in a moment.",
             "PROVIDER_ERROR, AI analysis could not be completed right now.",
             "PROVIDER_TIMEOUT, AI analysis took too long and was skipped.",
             "SERVICE_UNAVAILABLE, AI analysis service is temporarily unavailable."

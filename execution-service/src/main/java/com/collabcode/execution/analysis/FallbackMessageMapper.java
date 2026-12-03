@@ -29,6 +29,9 @@ public final class FallbackMessageMapper {
     public static final String MSG_RATE_LIMITED_PROVIDER =
             "AI analysis is temporarily unavailable. Please try again later.";
 
+    public static final String MSG_RUN_BUDGET_EXCEEDED =
+            "Repeated-run measurement budget was exceeded. Please try again in a moment.";
+
     public static final String MSG_PROVIDER_ERROR =
             "AI analysis could not be completed right now.";
 
@@ -47,6 +50,7 @@ public final class FallbackMessageMapper {
             "COST_CAP_REACHED", MSG_COST_CAP_REACHED,
             "ROOM_RATE_LIMITED", MSG_ROOM_RATE_LIMITED,
             "RATE_LIMITED_PROVIDER", MSG_RATE_LIMITED_PROVIDER,
+            "RUN_BUDGET_EXCEEDED", MSG_RUN_BUDGET_EXCEEDED,
             "PROVIDER_ERROR", MSG_PROVIDER_ERROR,
             "PROVIDER_TIMEOUT", MSG_PROVIDER_TIMEOUT,
             "SERVICE_UNAVAILABLE", MSG_SERVICE_UNAVAILABLE
