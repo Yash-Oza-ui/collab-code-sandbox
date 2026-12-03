@@ -3,6 +3,7 @@ package com.collabcode.syncservice.controller;
 import com.collabcode.syncservice.module.ModuleRecord;
 import com.collabcode.syncservice.module.ModuleService;
 import com.collabcode.syncservice.room.JoinOutcome;
+import com.collabcode.syncservice.room.Member;
 import com.collabcode.syncservice.room.RoomService;
 import com.collabcode.syncservice.room.RoomStore;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -457,12 +458,16 @@ class MembershipControllerTest {
     void us42_removalTransfersOwnedModulesAndRevokesWriters() throws Exception {
         String[] room = createOpenRoom();
         String hostId = roomService.join(room[0], HOST, "Host", room[1]).getMember().getMemberId();
-        String guestId = roomService.join(room[0], GUEST, "Guest", null).getMember().getMemberId();
+        Member guest = roomService.join(room[0], GUEST, "Guest", null).getMember();
+        String guestId = guest.getMemberId();
         String otherId = roomService.join(room[0], OTHER, "Other", null).getMember().getMemberId();
 
         ModuleRecord guestOwned = moduleService.createModule(room[0], guestId, "guest.py", false);
         guestOwned.addWriter(otherId);
-        guestOwned.setVersion(7);
+        // Seven real saves (stored in the database), so the module is at version 7.
+        for (int i = 1; i <= 7; i++) {
+            moduleService.saveModule(room[0], guestOwned.moduleId(), guest, "print(" + i + ")\n");
+        }
         guestOwned.setRunnable(false);
         guestOwned.setEntry(true);
 
