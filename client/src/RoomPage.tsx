@@ -276,6 +276,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const [myRunDeniedReason, setMyRunDeniedReason] = useState<RunDeniedReason | null>(null)
   const [hostOnlyRun, setHostOnlyRun] = useState(false)
   const [roomAiEnabled, setRoomAiEnabled] = useState<boolean | null>(null)
+  const [aiConsent, setAiConsent] = useState(false)
+  const [pairStdin, setPairStdin] = useState('')
   const [changingAiSwitch, setChangingAiSwitch] = useState(false)
   const [aiSwitchError, setAiSwitchError] = useState<string | null>(null)
   const [runControlError, setRunControlError] = useState<string | null>(null)
@@ -3007,6 +3009,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
               initialLanguage={currentLanguage}
               onLanguageChange={(lang) => setCurrentLanguage(lang)}
+              onStdinChange={(next) => setPairStdin(next)}
               executionApiUrl={wsOptions?.executionApiUrl}
               fetchFn={wsOptions?.fetchFn}
               disabled={runDisabled}
@@ -3411,7 +3414,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
           roomId={roomId || ''}
           language={isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage}
           getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
-          stdin={openStdin}
+          stdin={isOpenMode ? openStdin : pairStdin}
+          consent={aiConsent}
+          onConsentChange={setAiConsent}
           roomAiEnabled={roomAiEnabled}
           activeRun={displayRunOutput}
           analysisResults={analysisResults}
@@ -3424,13 +3429,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
             const sid = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
             if (!roomId || !sid) throw new Error('Not joined to a room')
             const lang = isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage
+            const activeStdin = isOpenMode ? openStdin : pairStdin
             const res = await executeRun(
               isOpenMode
                 ? {
                     roomId,
                     savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
                     language: lang,
-                    stdin: openStdin,
+                    stdin: activeStdin,
                     task: 'slowdown',
                     consent,
                     sessionId: sid,
@@ -3441,7 +3447,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     roomId,
                     code: getActiveDoc()?.getText('monaco').toString() ?? '',
                     language: lang,
-                    stdin: openStdin,
+                    stdin: activeStdin,
                     task: 'slowdown',
                     consent,
                     sessionId: sid,
@@ -3462,7 +3468,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               roomId,
               code: fixedCode,
               language: currentLanguage,
-              stdin: openStdin,
+              stdin: pairStdin,
               sessionId: sid,
               executionApiUrl: wsOptions?.executionApiUrl,
               fetchFn: wsOptions?.fetchFn,

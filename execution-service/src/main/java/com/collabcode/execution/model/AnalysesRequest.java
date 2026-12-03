@@ -37,6 +37,8 @@ public class AnalysesRequest {
 
     private String code;
 
+    private Boolean rules_first;
+
     public String getRequest_id() { return request_id; }
     public void setRequest_id(String request_id) { this.request_id = request_id; }
 
@@ -63,4 +65,7 @@ public class AnalysesRequest {
 
     public String getCode() { return code; }
     public void setCode(String code) { this.code = code; }
+
+    public Boolean getRules_first() { return rules_first; }
+    public void setRules_first(Boolean rules_first) { this.rules_first = rules_first; }
 }

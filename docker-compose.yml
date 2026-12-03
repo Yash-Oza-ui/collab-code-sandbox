@@ -106,7 +106,7 @@ services:
       AI_ML_SERVICE_URL: http://ai-ml-service:${AI_ML_SERVICE_PORT:-8000}
       # Wait long enough for measurement runs (n, 2n, 4n) plus the LLM call; 5 s made
       # every analysis fall back to PROVIDER_TIMEOUT.
-      AI_ML_TIMEOUT_SECONDS: ${AI_ML_TIMEOUT_SECONDS:-60}
+      AI_ML_TIMEOUT_SECONDS: ${AI_ML_TIMEOUT_SECONDS:-90}
       APP_EXECUTION_LIMITS_MAX_QUEUE_LENGTH: ${EXECUTION_MAX_QUEUE_LENGTH:-10}
       # All other NFR4 / DR3 limits (US-16) – override via .env or docker compose env
       APP_EXECUTION_LIMITS_WALL_TIME_SECONDS: ${APP_EXECUTION_LIMITS_WALL_TIME_SECONDS:-5}
