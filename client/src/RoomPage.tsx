@@ -3478,7 +3478,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
           roomAiEnabled={roomAiEnabled}
           activeRun={displayRunOutput}
           analysisResults={analysisResults}
-          runDurationsMs={runHistory.map((r) => r.ms).filter((x): x is number => typeof x === 'number')}
+          runDurationsMs={runHistory
+            .map((r) => r.ms)
+            .filter((x): x is number => typeof x === 'number')
+            .slice(0, 6)
+            .reverse()}
           executionApiUrl={wsOptions?.executionApiUrl}
           fetchFn={wsOptions?.fetchFn}
           getSessionId={() => sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()}
@@ -3488,11 +3492,25 @@ export default function RoomPage(props: RoomPageProps = {}) {
             if (!roomId || !sid) throw new Error('Not joined to a room')
             const lang = isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage
             const activeStdin = isOpenMode ? openStdin : pairStdin
+            const openSavedSource: SavedSource = entryWorkspaceModule
+              ? {
+                  kind: 'saved',
+                  target: 'entry',
+                  module_ids: [
+                    entryWorkspaceModule.module_id,
+                    ...nonEntryWorkspaceModules
+                      .filter((m) => !openUntickedIds[m.module_id])
+                      .map((m) => m.module_id),
+                  ],
+                }
+              : activeModule && !activeModule.pending
+                ? { kind: 'saved', target: 'module', module_id: activeModule.module_id }
+                : { kind: 'saved', target: 'entry', module_ids: 'all' }
             const res = await executeRun(
               isOpenMode
                 ? {
                     roomId,
-                    savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
+                    savedSource: openSavedSource,
                     language: lang,
                     stdin: activeStdin,
                     task: 'slowdown',
@@ -3515,6 +3533,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             )
             if (!res.ok) throw new Error(res.error)
             showRunResult(res.data)
+            return res.data.request_id
           }}
           onVerifyFixInSandbox={async (fixedCode) => {
             if (isOpenMode) {

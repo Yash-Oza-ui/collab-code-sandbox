@@ -23,7 +23,7 @@ export interface InsightsViewProps {
   getSessionId?: () => string
   onBack: () => void
   onSaveTestCase?: (candidate: SavedTestCandidate) => Promise<void>
-  onRunSlowdownCheck?: (consent: boolean) => Promise<void>
+  onRunSlowdownCheck?: (consent: boolean) => Promise<string | void>
   onVerifyFixInSandbox?: (fixedCode: string) => Promise<{ ok: boolean; ms?: number; message?: string }>
 }
 
@@ -100,10 +100,20 @@ export default function InsightsView({
     })
     if (completedTasks.includes(activeTabTask)) {
       setStatusMsg((prev) =>
-        prev === 'Analysis started. Results will appear as soon as it finishes.' ? '' : prev,
+        prev === 'Analysis started. Results will appear as soon as it finishes.'
+          || prev === 'Slowdown check run completed. Waiting for baseline analysis...'
+          ? ''
+          : prev,
       )
     }
   }, [activeTabTask, analysisResults, pendingRequestIds])
+
+  useEffect(() => {
+    if (!slowdownRes?.request_id) return
+    setStatusMsg((prev) =>
+      prev === 'Slowdown check run completed. Waiting for baseline analysis...' ? '' : prev,
+    )
+  }, [slowdownRes?.request_id])
 
   useEffect(() => {
     setVerifyState({ busy: false, text: null })
@@ -282,11 +292,17 @@ export default function InsightsView({
   // --- Tab 2: Slowdowns ---
   const slowResult = slowdownRes?.result as Record<string, unknown> | undefined
   const slowFactorStr = formatSlowdownLabel(slowResult?.slowdown_factor)
-  const slowBaseline = slowResult?.baseline as { median_ms?: number; sample_count?: number } | undefined
+  const slowBaseline = slowResult?.baseline as { median_ms?: number; mad_ms?: number; sample_count?: number } | undefined
   const slowChangedLines = Array.isArray(slowResult?.changed_lines)
-    ? (slowResult.changed_lines as Array<{ line?: number }>)
+    ? (slowResult.changed_lines as Array<{ line?: number; module_id?: string | null }>)
     : []
   const slowExplanation = typeof slowResult?.explanation === 'string' ? slowResult.explanation : null
+  const slowAnalysisMessage = typeof slowResult?.analysis_message === 'string' && slowResult.analysis_message.trim()
+    ? slowResult.analysis_message.trim()
+    : null
+  const slowComparisonNote = typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note.trim()
+    ? slowResult.comparison_note.trim()
+    : null
   const bars = runDurationsMs.length > 0
     ? runDurationsMs.slice(-6)
     : slowBaseline?.median_ms
@@ -295,7 +311,9 @@ export default function InsightsView({
           Math.round(slowBaseline.median_ms),
           Math.round(slowBaseline.median_ms * (typeof slowResult?.slowdown_factor === 'number' ? slowResult.slowdown_factor : 1)),
         ]
-      : [38, 41, 40, 43, 39, 352]
+      : !slowdownRes
+        ? [38, 41, 40, 43, 39, 352]
+        : []
   const maxBar = Math.max(...bars, 1)
   const codeLines = getCode().split('\n')
 
@@ -326,8 +344,15 @@ export default function InsightsView({
     if (onRunSlowdownCheck) {
       setBusyTask('slowdown')
       try {
-        await onRunSlowdownCheck(consent)
-        setStatusMsg('Slowdown check run completed. Waiting for baseline analysis...')
+        const reqId = await onRunSlowdownCheck(consent)
+        if (typeof reqId === 'string' && reqId && !analysisResults[reqId]) {
+          setPendingRequestIds((prev) => ({ ...prev, slowdown: reqId }))
+        }
+        setStatusMsg(
+          typeof reqId === 'string' && reqId && analysisResults[reqId]
+            ? ''
+            : 'Slowdown check run completed. Waiting for baseline analysis...',
+        )
       } catch {
         setStatusMsg('Could not run slowdown check.')
       } finally {
@@ -495,32 +520,40 @@ export default function InsightsView({
                 {slowdownRes
                   ? (slowResult?.is_slowdown && slowFactorStr
                       ? `Your last run was ${slowFactorStr} times slower than usual`
-                      : slowdownRes.message || 'Compare run speed against earlier runs')
+                      : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs')
                   : 'Your last run was 8.8 times slower than usual'}
               </h2>
-              <div role="img" aria-label="Recent run durations" className="insights-bars">
-                {bars.map((ms, idx) => (
-                  <div key={idx} className="insights-bar-col">
-                    <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
-                    <span
-                      style={{
-                        width: '100%',
-                        height: Math.max(12, Math.round((ms / maxBar) * 140)),
-                        background:
-                          (slowResult?.is_slowdown && idx === bars.length - 1) || (ms > maxBar * 0.6 && ms > 100)
-                            ? '#e06c10'
-                            : 'var(--line)',
-                        borderRadius: '10px 10px 4px 4px',
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
+              {bars.length > 0 && (
+                <div role="img" aria-label="Recent run durations" className="insights-bars">
+                  {bars.map((ms, idx) => (
+                    <div key={idx} className="insights-bar-col">
+                      <span style={{ fontSize: 13, color: 'var(--muted)' }}>{ms} ms</span>
+                      <span
+                        style={{
+                          width: '100%',
+                          height: Math.max(12, Math.round((ms / maxBar) * 140)),
+                          background:
+                            (slowResult?.is_slowdown && idx === bars.length - 1)
+                              || (!slowdownRes && ms > maxBar * 0.6 && ms > 100)
+                              ? '#e06c10'
+                              : 'var(--line)',
+                          borderRadius: '10px 10px 4px 4px',
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
               <p style={{ color: 'var(--muted)' }}>
-                {slowdownRes
-                  ? (typeof slowResult?.comparison_note === 'string' && slowResult.comparison_note)
-                    || 'Compared with earlier runs on the same input. Lines changed since the last normal run:'
-                  : 'Compared with earlier runs on the same input. This line changed since the last normal run:'}
+                {!slowdownRes
+                  ? 'Compared with earlier runs on the same input. This line changed since the last normal run:'
+                  : slowResult?.is_slowdown
+                    ? (slowChangedLines.length > 0
+                        ? `Compared with earlier runs on the same input. Lines changed since the last normal run${slowComparisonNote ? ` (${slowComparisonNote})` : ':'}`
+                        : slowComparisonNote || 'Compared with earlier runs on the same input. No lines changed since the last normal run.')
+                    : (slowBaseline && typeof slowBaseline.sample_count === 'number'
+                        ? `Baseline from ${slowBaseline.sample_count} run${slowBaseline.sample_count === 1 ? '' : 's'} on this input: median ${slowBaseline.median_ms ?? 0} ms${typeof slowBaseline.mad_ms === 'number' ? ` (MAD ${slowBaseline.mad_ms} ms)` : ''}.`
+                        : slowAnalysisMessage || slowdownRes.message || 'Compare run speed against earlier runs.')}
               </p>
               {slowdownRes ? (
                 slowChangedLines.length > 0 ? (
@@ -557,6 +590,17 @@ export default function InsightsView({
                 >
                   {busyTask === 'slowdown' ? 'Checking...' : 'Check slowdowns'}
                 </button>
+                {Boolean(slowResult?.is_slowdown) && !slowExplanation && activeRun?.request_id && (
+                  <button
+                    type="button"
+                    className="btn tonal"
+                    data-testid="insight-action-slowdown-ai"
+                    disabled={busyTask === 'slowdown'}
+                    onClick={() => runWithAiConsent(() => void submitAnalysis('slowdown', true))}
+                  >
+                    Explain slowdown with AI
+                  </button>
+                )}
               </div>
             </>
           )}
