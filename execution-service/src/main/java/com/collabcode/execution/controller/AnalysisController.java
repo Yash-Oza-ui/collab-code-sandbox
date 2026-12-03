@@ -129,7 +129,7 @@ public class AnalysisController {
         taskPayload.put("code", code);
         if ("crash_explanation".equalsIgnoreCase(req.getTask()) || "crash-explanation".equalsIgnoreCase(req.getTask())) {
             taskPayload.put("code_snippet", code);
-            taskPayload.put("sanitizer_output", req.getStdin() != null ? req.getStdin() : "");
+            taskPayload.put("sanitizer_output", req.getSanitizer_output() != null ? req.getSanitizer_output() : "");
         }
         if (req.getStdin() != null) {
             taskPayload.put("stdin", req.getStdin());

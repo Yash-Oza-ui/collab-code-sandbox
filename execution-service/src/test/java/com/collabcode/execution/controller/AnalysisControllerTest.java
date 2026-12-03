@@ -198,4 +198,41 @@ class AnalysisControllerTest {
                 org.mockito.ArgumentMatchers.argThat(map -> Boolean.FALSE.equals(map.get("rules_first")))
         );
     }
+
+    @Test
+    @DisplayName("crash_explanation preserves stdin as program input and keeps sanitizer_output empty unless provided")
+    void testCrashExplanationDoesNotOverwriteSanitizerOutputWithStdin() throws Exception {
+        String reqId = UUID.randomUUID().toString();
+        PermissionLookupResult permission = new PermissionLookupResult(
+                "mem-123", "User", "editor", "pair", "cpp", true, null, true
+        );
+        when(permissionLookupService.lookup("room-123", "sess-abc")).thenReturn(permission);
+        when(analysisService.performAnalysisAsync(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        String body = String.format("""
+                {
+                  "request_id": "%s",
+                  "room_id": "room-123",
+                  "task": "crash_explanation",
+                  "language": "cpp",
+                  "consent": true,
+                  "code": "int main(){return 0;}",
+                  "stdin": "5\\n"
+                }
+                """, reqId);
+
+        mockMvc.perform(post("/v1/analyses")
+                        .header("X-Session-Id", "sess-abc")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted());
+
+        verify(analysisService).performAnalysisAsync(
+                eq(reqId), any(), eq("room-123"), eq("sess-abc"), eq("room"),
+                eq("crash_explanation"), eq("cpp"), eq(true), eq(true),
+                org.mockito.ArgumentMatchers.argThat(map ->
+                        "".equals(map.get("sanitizer_output")) && "5\n".equals(map.get("stdin")))
+        );
+    }
 }

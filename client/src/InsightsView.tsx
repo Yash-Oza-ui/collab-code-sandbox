@@ -134,7 +134,7 @@ export default function InsightsView({
           consent: withConsent,
           ...(typeof rulesFirst === 'boolean' ? { rules_first: rulesFirst } : {}),
           code,
-          stdin: task === 'crash_explanation' ? activeRun?.stderr ?? stdin : stdin,
+          stdin,
           run_request_id: activeRun?.request_id,
         }),
       })
@@ -642,7 +642,11 @@ export default function InsightsView({
                   ? 'This program crashed'
                   : crashErrorType
                     ? `${crashErrorType}${crashLine ? ` on line ${crashLine}` : ''}`
-                    : 'Out-of-bounds write on line 6'}
+                    : crashRes
+                      ? (crashSummary ? 'Memory check result' : 'No crash detected')
+                      : pendingRequestIds.crash_explanation
+                        ? 'Checking program with memory checks...'
+                        : 'Out-of-bounds write on line 6'}
               </h2>
               <pre className="insights-code mono">{crashSnippet}</pre>
               {!crashReadyForAi ? (
@@ -663,8 +667,21 @@ export default function InsightsView({
               ) : (
                 <>
                   <p style={{ color: 'var(--muted)' }}>
-                    {crashSummary || crashRes?.message || 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.'}
+                    {crashSummary
+                      || crashRes?.message
+                      || (pendingRequestIds.crash_explanation
+                        ? 'Running with AddressSanitizer and UndefinedBehaviorSanitizer...'
+                        : 'Line 6 writes past the end of the vector. Read from the sanitizer report, without AI.')}
                   </p>
+                  {crashRes?.status === 'fallback' && crashRes.message && crashRes.ai_step?.error_code !== 'CONSENT_MISSING' && (
+                    <p
+                      role="status"
+                      data-testid="crash-fallback-message"
+                      style={{ padding: '12px 16px', borderRadius: 12, background: 'var(--warnsoft)', fontWeight: 600, margin: 0 }}
+                    >
+                      {crashRes.message}
+                    </p>
+                  )}
                   {(crashExpl || crashFix) ? (
                     <div style={{ padding: '16px 20px', borderRadius: 16, background: 'var(--brandsoft)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {crashExpl && <p>{crashExpl}</p>}

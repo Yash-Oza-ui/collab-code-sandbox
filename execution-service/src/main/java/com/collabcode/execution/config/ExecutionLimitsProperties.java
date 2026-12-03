@@ -52,6 +52,9 @@ public class ExecutionLimitsProperties {
     /** NFR14 / US-64 – seconds sent in Retry-After and error.retry_after_seconds on RUN_BUDGET_EXCEEDED. */
     private int budgetRetryAfterSeconds;
 
+    /** Ephemeral host-shared directory for per-run workspaces (must be mounted exec-capable for compiled binaries). */
+    private String workspacesDir = "/tmp/collab-code-workspaces";
+
     // ----- getters and setters -----
 
     public int getWallTimeSeconds()            { return wallTimeSeconds; }
@@ -89,4 +92,7 @@ public class ExecutionLimitsProperties {
 
     public int getBudgetRetryAfterSeconds()    { return budgetRetryAfterSeconds; }
     public void setBudgetRetryAfterSeconds(int v) { this.budgetRetryAfterSeconds = v; }
+
+    public String getWorkspacesDir()           { return workspacesDir; }
+    public void setWorkspacesDir(String v)     { this.workspacesDir = v; }
 }

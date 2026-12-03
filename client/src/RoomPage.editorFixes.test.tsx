@@ -172,6 +172,7 @@ describe('RoomPage editor fixes', () => {
           wsOptions={{
             WebSocketClass: MockControlSocket as unknown as typeof WebSocket,
             fetchFn: fetchFn as unknown as typeof fetch,
+            githubFetchFn: fetchFn as unknown as typeof fetch,
           }}
         />,
       )

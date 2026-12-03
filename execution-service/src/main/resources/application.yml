@@ -82,3 +82,5 @@ app:
       max-runs-per-request: 10
       # NFR14 / US-64 – seconds sent in Retry-After and error.retry_after_seconds on RUN_BUDGET_EXCEEDED
       budget-retry-after-seconds: 30
+      # Ephemeral workspace directory shared with the Docker daemon (must allow execution of compiled binaries)
+      workspaces-dir: ${EXECUTION_WORKSPACES_DIR:/tmp/collab-code-workspaces}

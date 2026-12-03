@@ -567,3 +567,90 @@ def test_crash_explanation_neutral_fallback_for_ubsan():
     assert suggested_fix is not None
     assert "boundary check" not in suggested_fix.lower()
     assert "undefined arithmetic" in suggested_fix.lower() or "inspect line" in suggested_fix.lower()
+
+
+def test_crash_explanation_runs_sanitizer_when_sanitizer_output_empty():
+    """When sanitizer_output is empty, endpoint runs purpose='sanitizer' via internal runner before parsing & AI."""
+    from app.internal_runner import StubMeasurementRunner, get_measurement_runner, set_measurement_runner
+
+    room_id = "room-us74-autorun-01"
+    clear_room(room_id)
+
+    asan_stderr = (
+        "==1==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x60200000001c\n"
+        "WRITE of size 4 at 0x60200000001c thread T0\n"
+        "    #0 0x401234 in std::vector<int>::operator[] /usr/include/c++/12/bits/stl_vector.h:1123\n"
+        "    #1 0x40176f in main /sandbox/code/main.cpp:4\n"
+    )
+    stub = StubMeasurementRunner(
+        sanitizer_status="crashed",
+        sanitizer_exit_code=1,
+        sanitizer_output=asan_stderr,
+    )
+    orig_runner = get_measurement_runner()
+    set_measurement_runner(stub)
+
+    mock_complete = AsyncMock(
+        return_value="Explanation: Loop wrote past the 3-element vector on line 4.\nSuggested Fix: Use i < 3 in the loop condition."
+    )
+    code = "#include <vector>\nint main() {\n    std::vector<int> v(3);\n    for (int i = 0; i <= 3; ++i) v[i] = i;\n    return 0;\n}\n"
+
+    payload = {
+        "request_id": "req-autorun-01",
+        "room_id": room_id,
+        "analysis_id": "ana-autorun-01",
+        "request_type": "crash_explanation",
+        "language": "cpp",
+        "consent": True,
+        "ai_enabled": True,
+        "sanitizer_output": "",
+        "code_snippet": code,
+        "stdin": "42",
+    }
+
+    try:
+        with patch("app.llm.client.LLMClient.complete", mock_complete):
+            resp = client.post("/v1/analyses/crash-explanation", json=payload)
+    finally:
+        set_measurement_runner(orig_runner)
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert stub.call_count == 1
+    assert data["error_type"] == "heap-buffer-overflow"
+    assert data["line_number"] == 4
+    assert data["summary"] == "Detected heap-buffer-overflow at line 4."
+    assert data["ai_step"]["status"] == "ok"
+    assert data["ai_step"]["explanation"] == "Loop wrote past the 3-element vector on line 4."
+    assert data["ai_step"]["suggested_fix"] == "Use i < 3 in the loop condition."
+
+
+def test_crash_explanation_missing_llm_key_returns_provider_error_with_summary():
+    """When LLM_API_KEY is missing, deterministic sanitizer summary survives and ai_step skips with PROVIDER_ERROR."""
+    room_id = "room-us74-nokey-01"
+    clear_room(room_id)
+
+    payload = {
+        "request_id": "req-nokey-01",
+        "room_id": room_id,
+        "analysis_id": "ana-nokey-01",
+        "request_type": "crash_explanation",
+        "language": "cpp",
+        "consent": True,
+        "ai_enabled": True,
+        "sanitizer_output": SAMPLE_ASAN_CRASH,
+        "code_snippet": "int val = buffer[index];",
+    }
+
+    with patch.object(settings, "LLM_API_KEY", None):
+        resp = client.post("/v1/analyses/crash-explanation", json=payload)
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["error_type"] == "heap-buffer-overflow"
+    assert data["line_number"] == 14
+    assert data["summary"] == "Detected heap-buffer-overflow at line 14."
+    assert data["ai_step"]["status"] == "skipped"
+    assert data["ai_step"]["error_code"] == "PROVIDER_ERROR"
+    assert data["ai_step"]["explanation"] is None
+    assert data["ai_step"]["suggested_fix"] is None
