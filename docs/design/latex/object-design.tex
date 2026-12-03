@@ -1,0 +1,450 @@
+% Object Design - CollabCode (IT314 Group 32)
+% Compiles with pdfLaTeX, XeLaTeX or LuaLaTeX (Overleaf default works). Figures are in ./figures.
+\documentclass[11pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+\fi
+\usepackage{lmodern}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage[margin=18mm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{pdflscape}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\definecolor{headblue}{HTML}{000000}
+\definecolor{thead}{HTML}{FFFFFF}
+\titleformat{\section}{\Large\bfseries\color{headblue}}{}{0pt}{}[{\color{black}\titlerule}]
+\titleformat{\subsection}{\large\bfseries}{}{0pt}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{}{0pt}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{8pt}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,columns=fullflexible,frame=single,backgroundcolor=\color{gray!8}}
+\sloppy
+\hypersetup{pdftitle={Object Design - CollabCode (IT314 Group 32)},pdfauthor={Femina Rathod}}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries\color{headblue} Object Design: CollabCode (collaborative code sandbox)\par}
+\vspace{2pt}{\color{headblue}\rule{\linewidth}{1.2pt}}
+\end{center}
+
+IT314 Software Engineering, Group 32. This document is the companion to \texttt{docs/\allowbreak{}design/\allowbreak{}system-\allowbreak{}design.\allowbreak{}md}. It covers all the implemented sprints together.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.200\linewidth}|>{\raggedright\arraybackslash}p{0.744\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Item} & \textbf{Value} \\ \hline
+\endhead
+Project & CollabCode, repository \texttt{Yash-\allowbreak{}Oza-\allowbreak{}ui/\allowbreak{}collab-\allowbreak{}code-\allowbreak{}sandbox} \\ \hline
+Prepared by & Femina Rathod, Group 32 \\ \hline
+Code described & \texttt{main} at commit \texttt{096682f} (3 December 2026) \\ \hline
+Requirement sources & \texttt{docs/\allowbreak{}IT314\_\allowbreak{}Group32\_\allowbreak{}Requirements\_\allowbreak{}v2\_\allowbreak{}Final.\allowbreak{}md}, \texttt{docs/\allowbreak{}IT314\_\allowbreak{}Group32\_\allowbreak{}Backlog\_\allowbreak{}v2\_\allowbreak{}Final.\allowbreak{}md} \\ \hline
+\end{longtable}
+}
+
+\vspace{6pt}
+{\small\tableofcontents}
+\clearpage
+
+Every class, attribute and method in the diagrams exists in the code at that commit. The diagrams show the members that matter for the design, not every getter. We write a method reference as \texttt{Class.\allowbreak{}method} (\texttt{File.\allowbreak{}java:\allowbreak{}line}), where the line is the line of the method declaration. The Java packages are below \texttt{com.\allowbreak{}collabcode.\allowbreak{}syncservice} (sync-service) and \texttt{com.\allowbreak{}collabcode.\allowbreak{}execution} (execution-service).
+
+\section*{1. Object design goals}
+\addcontentsline{toc}{section}{1. Object design goals}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.219\linewidth}|>{\raggedright\arraybackslash}p{0.725\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Goal} & \textbf{How it shows in the classes} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Goal} & \textbf{How it shows in the classes} \\ \hline
+\endhead
+One owner for each kind of state & \texttt{Room\allowbreak{}Service} owns rooms and members, \texttt{Module\allowbreak{}Service} owns modules, \texttt{Audit\allowbreak{}Log\allowbreak{}Service} owns the audit log and \texttt{Run\allowbreak{}Record\allowbreak{}Store} owns run records. Controllers and socket handlers never change state themselves. \\ \hline
+Each rule is checked in exactly one place & Run permission: \texttt{Room.\allowbreak{}run\allowbreak{}Denied\allowbreak{}Reason} (\texttt{Room.\allowbreak{}java:\allowbreak{}157}). Edit permission: \texttt{Module\allowbreak{}Service.\allowbreak{}can\allowbreak{}Edit} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}597}) and \texttt{Member.\allowbreak{}is\allowbreak{}Can\allowbreak{}Edit}. Host check: \texttt{Host\allowbreak{}Guard.\allowbreak{}require\allowbreak{}Host} (\texttt{Host\allowbreak{}Guard.\allowbreak{}java:\allowbreak{}54}). Join rules: \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}). \\ \hline
+Infrastructure that can be replaced & Every outside dependency sits behind an interface: \texttt{Room\allowbreak{}Persistence}, \texttt{Code\allowbreak{}Runner}, \texttt{Permission\allowbreak{}Lookup\allowbreak{}Service}, \texttt{Saved\allowbreak{}Version\allowbreak{}Reader}, \texttt{Workspace\allowbreak{}Module\allowbreak{}Lookup} (Java) and \texttt{Measurement\allowbreak{}Runner} (Python). Tests and the \texttt{stub-\allowbreak{}*} Spring profiles swap the implementation. \\ \hline
+Thread safety without a database round trip on the hot path & \texttt{synchronized} service methods, \texttt{Concurrent\allowbreak{}Hash\allowbreak{}Map} state, and \texttt{volatile} fields on \texttt{Room}, \texttt{Member} and \texttt{Module\allowbreak{}Record}. \\ \hline
+No secrets or user text in logs (NFR8.2, NFR10) & Owner tokens and session ids are stored only as hashes (\texttt{Owner\allowbreak{}Tokens}, \texttt{Session\allowbreak{}Ids}). \texttt{Persistence\allowbreak{}Unavailable\allowbreak{}Exception} carries no cause. \\ \hline
+\end{longtable}
+}
+
+\section*{2. Reuse}
+\addcontentsline{toc}{section}{2. Reuse}
+
+\subsection*{2.1 Off-the-shelf components}
+\addcontentsline{toc}{subsection}{2.1 Off-the-shelf components}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.234\linewidth}|>{\raggedright\arraybackslash}p{0.328\linewidth}|>{\raggedright\arraybackslash}p{0.354\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Component} & \textbf{Version (from build files)} & \textbf{Used for} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Component} & \textbf{Version (from build files)} & \textbf{Used for} \\ \hline
+\endhead
+Spring Boot (web, websocket, actuator, data-jpa, validation) & 3.2.5 (sync-service), 3.3.4 (execution-service) & REST controllers, WebSocket handlers, health, JPA \\ \hline
+Flyway + PostgreSQL JDBC & Spring Boot BOM & Migrations of schema \texttt{sync} (\texttt{V1\_\allowbreak{}\_\allowbreak{}initial\_\allowbreak{}schema.\allowbreak{}sql}) \\ \hline
+PostgreSQL & 16.4 (\texttt{postgres:\allowbreak{}16.\allowbreak{}4-\allowbreak{}alpine}) & Persistent store of sync-service \\ \hline
+Docker CLI & in the execution-service image (\texttt{apk add docker-\allowbreak{}cli}) & Starting sandbox containers through \texttt{Process\allowbreak{}Builder} \\ \hline
+React, Vite, TypeScript & \texttt{react \textasciicircum{}19.\allowbreak{}2.\allowbreak{}8}, \texttt{vite \textasciicircum{}8.\allowbreak{}3.\allowbreak{}0} & Browser client \\ \hline
+Yjs, y-protocols, y-monaco, Monaco editor & \texttt{yjs \textasciicircum{}13.\allowbreak{}6.\allowbreak{}33}, \texttt{y-\allowbreak{}protocols \textasciicircum{}1.\allowbreak{}0.\allowbreak{}7}, \texttt{y-\allowbreak{}monaco \textasciicircum{}0.\allowbreak{}1.\allowbreak{}6}, \texttt{monaco-\allowbreak{}editor \textasciicircum{}0.\allowbreak{}57.\allowbreak{}0} & CRDT documents, wire format for sync and awareness, editor binding \\ \hline
+FastAPI, uvicorn, httpx, pydantic & 0.115.0, 0.30.6, 0.27.2, 2.9.2 & HTTP API of ai-ml-service and its outgoing calls \\ \hline
+\end{longtable}
+}
+
+\texttt{client/\allowbreak{}package.\allowbreak{}json} also lists \texttt{y-\allowbreak{}websocket \textasciicircum{}3.\allowbreak{}1.\allowbreak{}0}, but the running client does not use it. Instead, it has its own two-socket implementation of the same wire protocol in \texttt{client/\allowbreak{}src/\allowbreak{}awareness\allowbreak{}Ws.\allowbreak{}ts}. \texttt{Websocket\allowbreak{}Provider} is imported only by \texttt{room\allowbreak{}Connection.\allowbreak{}ts}, and only a test uses that file.
+
+\subsection*{2.2 Design patterns used}
+\addcontentsline{toc}{subsection}{2.2 Design patterns used}
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.201\linewidth}|>{\raggedright\arraybackslash}p{0.486\linewidth}|>{\raggedright\arraybackslash}p{0.229\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Pattern} & \textbf{Where (classes)} & \textbf{Why we use it} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Pattern} & \textbf{Where (classes)} & \textbf{Why we use it} \\ \hline
+\endhead
+\textbf{Publish/subscribe (Observer)} & \texttt{Room\allowbreak{}Registry} keeps the sockets of each room. \texttt{Control\allowbreak{}Handler.\allowbreak{}broadcast\allowbreak{}Roster} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}418}), \texttt{Control\allowbreak{}Handler.\allowbreak{}broadcast\allowbreak{}Module\allowbreak{}Updated} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}439}), \texttt{Internal\allowbreak{}Message\allowbreak{}Controller.\allowbreak{}broadcast} (\texttt{Internal\allowbreak{}Message\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}292}) and \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}) publish to them. & A change made by one person reaches everyone in the room (FR2, FR3, FR4.5) \\ \hline
+\textbf{Port and adapter + Null Object} & Port \texttt{Room\allowbreak{}Persistence}, adapter \texttt{Jpa\allowbreak{}Room\allowbreak{}Persistence}, null object \texttt{No\allowbreak{}Op\allowbreak{}Room\allowbreak{}Persistence.\allowbreak{}INSTANCE} & Domain services do not depend on JPA. Unit tests build services with \texttt{new} and no database. \\ \hline
+\textbf{Repository} & 8 Spring Data \texttt{Jpa\allowbreak{}Repository} interfaces in \texttt{persistence.\allowbreak{}repository}, plus \texttt{Room\allowbreak{}Store} and \texttt{Run\allowbreak{}Record\allowbreak{}Store} as in-memory repositories & Access to stored objects as if they were a collection \\ \hline
+\textbf{Strategy (chosen by Spring profile)} & \texttt{Code\allowbreak{}Runner} $\rightarrow$ \texttt{Docker\allowbreak{}Runner} / \texttt{Fake\allowbreak{}Code\allowbreak{}Runner}; \texttt{Permission\allowbreak{}Lookup\allowbreak{}Service} $\rightarrow$ \texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service} / \texttt{Stub\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service}; \texttt{Saved\allowbreak{}Version\allowbreak{}Reader} $\rightarrow$ \texttt{Http\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Reader} / \texttt{Stub\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Reader}; \texttt{Workspace\allowbreak{}Module\allowbreak{}Lookup} $\rightarrow$ \texttt{Http\allowbreak{}Workspace\allowbreak{}Module\allowbreak{}Lookup} / \texttt{Stub\allowbreak{}Workspace\allowbreak{}Module\allowbreak{}Lookup}; Python \texttt{Measurement\allowbreak{}Runner} $\rightarrow$ \texttt{Http\allowbreak{}Internal\allowbreak{}Run\allowbreak{}Client} / \texttt{Stub\allowbreak{}Measurement\allowbreak{}Runner} & The same controller logic runs with a real or a test implementation \\ \hline
+\textbf{Template Method} & \texttt{Control\allowbreak{}Handler} and \texttt{Document\allowbreak{}Handler} override the hooks of Spring's \texttt{Abstract\allowbreak{}Web\allowbreak{}Socket\allowbreak{}Handler}. \texttt{Docker\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}222}) is a fixed algorithm with protected hooks (\texttt{create\allowbreak{}Container\allowbreak{}Name}, \texttt{build\allowbreak{}Isolated\allowbreak{}Container\allowbreak{}Process}, \texttt{stop\allowbreak{}Container}) that the tests override. & The control flow is fixed, the steps can change \\ \hline
+\textbf{Facade / coordinator} & \texttt{Run\allowbreak{}Controller.\allowbreak{}run} (\texttt{Run\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}111}) coordinates validation, permission, snapshot, queue, runner, store, broadcast and analysis. Also \texttt{Room\allowbreak{}Cleanup\allowbreak{}Coordinator.\allowbreak{}end\allowbreak{}Room} (\texttt{Room\allowbreak{}Cleanup\allowbreak{}Coordinator.\allowbreak{}java:\allowbreak{}51}) and \texttt{chain.\allowbreak{}answer} in \texttt{app/\allowbreak{}chain.\allowbreak{}py}. & One entry point for a use case with many steps \\ \hline
+\textbf{Chain of Responsibility} & \texttt{answer} in \texttt{ai-\allowbreak{}ml-\allowbreak{}service/\allowbreak{}app/\allowbreak{}chain.\allowbreak{}py} (\texttt{chain.\allowbreak{}py:\allowbreak{}415}): cache $\rightarrow$ rules $\rightarrow$ local model hook $\rightarrow$ paid model. It stops at the first stage that answers. & Try the cheapest method first (FR40.3) \\ \hline
+\textbf{Guard / bulkhead} & \texttt{Run\allowbreak{}Queue\allowbreak{}Gate} (a \texttt{Semaphore}), \texttt{Run\allowbreak{}Budget}, \texttt{Usage\allowbreak{}Tracker.\allowbreak{}reserve\_\allowbreak{}call}, \texttt{Room\allowbreak{}Rate\allowbreak{}Limiter.\allowbreak{}check\_\allowbreak{}and\_\allowbreak{}reserve}, \texttt{Git\allowbreak{}Hub\allowbreak{}Import\allowbreak{}Rate\allowbreak{}Limiter} & Protect shared resources (FR16, NFR14, NFR7.2, NFR5.3) \\ \hline
+\textbf{Factory / static factory} & \texttt{Run\allowbreak{}Budget\allowbreak{}Factory.\allowbreak{}create}; \texttt{Join\allowbreak{}Outcome.\allowbreak{}joined} / \texttt{refused}; \texttt{Room\allowbreak{}Messages} message builders; \texttt{Owner\allowbreak{}Tokens.\allowbreak{}generate}, \texttt{Room\allowbreak{}Ids.\allowbreak{}generate}, \texttt{Member\allowbreak{}Ids.\allowbreak{}generate}; \texttt{Module\allowbreak{}Changes.\allowbreak{}upsert} & Objects are created the same way, in one place \\ \hline
+\textbf{Immutable value object} & \texttt{Module\allowbreak{}State} (with \texttt{with*} methods), \texttt{Run\allowbreak{}Spec}, \texttt{Batch\allowbreak{}Run\allowbreak{}Spec}, \texttt{Execution\allowbreak{}Result}, \texttt{Member\allowbreak{}Rights}, \texttt{Restored\allowbreak{}State} & Safe to share between threads, and safe to write to the database before the change is applied in memory \\ \hline
+\textbf{Polymorphic DTO} & \texttt{Run\allowbreak{}Source} with \texttt{@Json\allowbreak{}Sub\allowbreak{}Types} \texttt{Inline\allowbreak{}Source} (\texttt{kind:\allowbreak{} inline}) and \texttt{Saved\allowbreak{}Source} (\texttt{kind:\allowbreak{} saved}), with \texttt{Unknown\allowbreak{}Source} as the default & One \texttt{source} field for two run shapes (Pair vs Open, \texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md} V2.8) \\ \hline
+\textbf{Intercepting filter} & \texttt{Request\allowbreak{}Body\allowbreak{}Size\allowbreak{}Limit\allowbreak{}Filter} (a \texttt{Once\allowbreak{}Per\allowbreak{}Request\allowbreak{}Filter}) on \texttt{POST /\allowbreak{}v1/\allowbreak{}runs} and \texttt{POST /\allowbreak{}internal/\allowbreak{}runs} & Reject bodies over 1 MiB before they are parsed \\ \hline
+\textbf{Exception translation (controller advice)} & \texttt{Global\allowbreak{}Exception\allowbreak{}Handler}, \texttt{Queue\allowbreak{}Full\allowbreak{}Exception\allowbreak{}Handler}, \texttt{Run\allowbreak{}Budget\allowbreak{}Exceeded\allowbreak{}Exception\allowbreak{}Handler}, \texttt{Persistence\allowbreak{}Error\allowbreak{}Advice} & Each error code gets one error envelope and one status \\ \hline
+\textbf{Retry with exponential backoff} & \texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}retry\allowbreak{}Pending} (\texttt{Room\allowbreak{}Ended\allowbreak{}Notifier.\allowbreak{}java:\allowbreak{}67}), and \texttt{schedule\allowbreak{}Reconnect} in the client's \texttt{awareness\allowbreak{}Ws.\allowbreak{}ts} & Get through short outages (US-56, FR11.1) \\ \hline
+\end{longtable}
+}
+
+No class implements a Builder. There is also no Strategy class for each language. Behaviour that depends on the language is a \texttt{switch} in \texttt{Docker\allowbreak{}Runner.\allowbreak{}build\allowbreak{}Compile\allowbreak{}Command} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}876}), \texttt{Docker\allowbreak{}Runner.\allowbreak{}build\allowbreak{}Run\allowbreak{}Command} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}927}) and \texttt{Failure\allowbreak{}Parser.\allowbreak{}parse\allowbreak{}Failing\allowbreak{}Module} (\texttt{Failure\allowbreak{}Parser.\allowbreak{}java:\allowbreak{}101}).
+
+\section*{3. Class diagrams}
+\addcontentsline{toc}{section}{3. Class diagrams}
+
+\subsection*{3.1 sync-service: rooms, members and the relay}
+\addcontentsline{toc}{subsection}{3.1 sync-service: rooms, members and the relay}
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig1a.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 1a. Room model (\texttt{room} package).\par}
+\end{figure}
+\end{landscape}
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig1b.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 1b. The two socket handlers and the room lifecycle classes (\texttt{handler} and \texttt{room} packages). Both handlers are created as beans in \texttt{Web\allowbreak{}Socket\allowbreak{}Config}.\par}
+\end{figure}
+\end{landscape}
+
+Notes:
+
+\begin{itemize}
+  \item \texttt{Room} and \texttt{Member} are plain classes kept in memory. \texttt{Room\allowbreak{}Store.\allowbreak{}put} (\texttt{Room\allowbreak{}Store.\allowbreak{}java:\allowbreak{}33}) writes the room to the database before it adds the room to the map.
+  \item We keep roles and rights separate on purpose. \texttt{role} says who someone is. \texttt{can\allowbreak{}Edit} and \texttt{can\allowbreak{}Run} are the rights that the Host can change. \texttt{Room\allowbreak{}Service.\allowbreak{}compute\allowbreak{}Can\allowbreak{}Edit} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}414}) gives the default edit right. Observer: never. Open mode: never, because rights are per module. Pair Host: always. Pair participant: only with the \texttt{debug\_\allowbreak{}together} preset (FR19.2).
+\end{itemize}
+
+\subsection*{3.2 sync-service: Open mode workspace}
+\addcontentsline{toc}{subsection}{3.2 sync-service: Open mode workspace}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig2.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 2. Workspace classes (\texttt{module} package and \texttt{Module\allowbreak{}Controller}).\par}
+\end{figure}
+
+\texttt{Module\allowbreak{}Service} keeps these invariants (written as OCL-style constraints):
+
+\begin{lstlisting}
+context ModuleRecord inv oneOwner:      self.ownerMemberId <> null                         -- FR21.3
+context ModuleService inv oneEntry:     byRoom[r]->select(m | m.isEntry)->size() <= 1   -- FR20.3, ux_module_one_entry
+context ModuleService inv cap:          byRoom[r]->select(m | not m.pending)->size() <= maxModulesPerRoom
+                                        (when maxModulesPerRoom > 0)                        -- NFR15
+context ModuleService inv uniqueName:   byRoom[r]->isUnique(m | m.name)                    -- DR4
+\end{lstlisting}
+
+\subsection*{3.3 sync-service: persistence}
+\addcontentsline{toc}{subsection}{3.3 sync-service: persistence}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig3.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 3. Persistence port and adapter (\texttt{persistence} package). Three more repositories are left out of the figure: \texttt{Module\allowbreak{}Writer\allowbreak{}Repository}, \texttt{Run\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Repository} and \texttt{Saved\allowbreak{}Test\allowbreak{}Case\allowbreak{}Repository}.\par}
+\end{figure}
+
+\subsection*{3.4 execution-service}
+\addcontentsline{toc}{subsection}{3.4 execution-service}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig4a.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 4a. The run use case in execution-service: \texttt{Run\allowbreak{}Controller} and the classes it works with.\par}
+\end{figure}
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig4b.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 4b. Interfaces and their implementations. The \texttt{Stub*} and \texttt{Fake*} classes are active only under the \texttt{stub-\allowbreak{}permissions}, \texttt{stub-\allowbreak{}snapshot} and \texttt{stub-\allowbreak{}runner} Spring profiles. \texttt{Stub\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Reader} and the \texttt{Workspace\allowbreak{}Module\allowbreak{}Lookup} pair follow the same pattern and are left out.\par}
+\end{figure}
+\end{landscape}
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig4c.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 4c. Repeated runs for ai-ml-service (\texttt{/\allowbreak{}internal/\allowbreak{}runs}) and the value types.\par}
+\end{figure}
+\end{landscape}
+
+\subsection*{3.5 ai-ml-service}
+\addcontentsline{toc}{subsection}{3.5 ai-ml-service}
+
+ai-ml-service is written in Python. Most of it is functions in modules. The classes below are the ones that hold state or define an interface.
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig5.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 5. ai-ml-service classes and the two main functions. \texttt{Measurement\allowbreak{}Runner} is defined at \texttt{internal\_\allowbreak{}runner.\allowbreak{}py:\allowbreak{}286}, \texttt{Http\allowbreak{}Internal\allowbreak{}Run\allowbreak{}Client} at \texttt{internal\_\allowbreak{}runner.\allowbreak{}py:\allowbreak{}514}, \texttt{LLMClient} at \texttt{client.\allowbreak{}py:\allowbreak{}131}, \texttt{Usage\allowbreak{}Tracker} at \texttt{counters.\allowbreak{}py:\allowbreak{}192}, \texttt{Room\allowbreak{}Rate\allowbreak{}Limiter} at \texttt{limiter.\allowbreak{}py:\allowbreak{}17}, \texttt{Analysis\allowbreak{}Cache} at \texttt{cache.\allowbreak{}py:\allowbreak{}710} and \texttt{Slowdown\allowbreak{}Store} at \texttt{slowdown.\allowbreak{}py:\allowbreak{}163}.\par}
+\end{figure}
+\end{landscape}
+
+\subsection*{3.6 Client modules}
+\addcontentsline{toc}{subsection}{3.6 Client modules}
+
+The client has no classes of its own. It is made of React function components and TypeScript modules in \texttt{client/\allowbreak{}src}, which is a flat folder.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig6.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 6. Client module dependencies.\par}
+\end{figure}
+
+\section*{4. Interface specification (contracts)}
+\addcontentsline{toc}{section}{4. Interface specification (contracts)}
+
+We wrote the pre- and postconditions from the code. \textquotedbl{}Throws X\textquotedbl{} means the method raises X and the controller maps it to the error code shown.
+
+\subsection*{4.1 \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88})}
+\addcontentsline{toc}{subsection}{4.1 \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88})}
+
+\texttt{synchronized Join\allowbreak{}Outcome join(\allowbreak{}String room\allowbreak{}Id,\allowbreak{} String session\allowbreak{}Id,\allowbreak{} String display\allowbreak{}Name,\allowbreak{} String owner\allowbreak{}Token,\allowbreak{} boolean require\allowbreak{}Host)}
+
+\begin{itemize}
+  \item \textbf{Pre:} \texttt{session\allowbreak{}Id} is a UUID v4 and \texttt{display\allowbreak{}Name} is 1 to 50 characters long. \texttt{Control\allowbreak{}Handler} checks both before the call.
+  \item \textbf{Post (refused):} returns \texttt{refused(\allowbreak{}reason)} and changes nothing. The checks run in this order:
+
+\begin{enumerate}
+  \item \texttt{ROOM\_\allowbreak{}CLOSED} (unknown or closed room).
+  \item \texttt{USER\_\allowbreak{}BLOCKED} (FR9.6).
+  \item A returning session is accepted as it is.
+  \item \texttt{HOST\_\allowbreak{}NOT\_\allowbreak{}PRESENT} (Pair mode, the Host is absent and \texttt{require\allowbreak{}Host} is set).
+  \item \texttt{NAME\_\allowbreak{}TAKEN} (FR42, case-insensitive).
+  \item \texttt{ROOM\_\allowbreak{}FULL} (member count $\geq$ \texttt{max-\allowbreak{}members-\allowbreak{}per-\allowbreak{}room}, unless the owner token matches, NFR15).
+  \item \texttt{APPROVAL\_\allowbreak{}PENDING} (FR9.3).
+\end{enumerate}
+  \item \textbf{Post (joined):} a returning session gets its existing \texttt{Member} back. Any other session gets a new \texttt{Member}. Its \texttt{role =\allowbreak{} HOST} if \texttt{Owner\allowbreak{}Tokens.\allowbreak{}matches(\allowbreak{}owner\allowbreak{}Token,\allowbreak{} owner\allowbreak{}Token\allowbreak{}Hash)}, else \texttt{PARTICIPANT}. It has \texttt{can\allowbreak{}Run =\allowbreak{} true} and \texttt{can\allowbreak{}Edit =\allowbreak{} compute\allowbreak{}Can\allowbreak{}Edit(\allowbreak{}room,\allowbreak{} role)}. The new member is written through \texttt{Room\allowbreak{}Persistence.\allowbreak{}add\allowbreak{}Member} first and then added to \texttt{room.\allowbreak{}members}.
+  \item \textbf{Throws:} \texttt{Persistence\allowbreak{}Unavailable\allowbreak{}Exception} if the database refuses. Memory stays unchanged and the control socket is closed with \texttt{1011}.
+\end{itemize}
+
+\subsection*{4.2 \texttt{Document\allowbreak{}Handler.\allowbreak{}is\allowbreak{}Document\allowbreak{}Change} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}473}) and the edit check}
+\addcontentsline{toc}{subsection}{4.2 \texttt{Document\allowbreak{}Handler.\allowbreak{}is\allowbreak{}Document\allowbreak{}Change} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}473}) and the edit check}
+
+\texttt{static boolean is\allowbreak{}Document\allowbreak{}Change(\allowbreak{}byte[\allowbreak{}] bytes)}
+
+\begin{itemize}
+  \item \textbf{Post:} returns \texttt{false} for an empty frame, an awareness frame (first byte 1), a query-awareness frame (3) and Yjs sync step 1 (\texttt{0,\allowbreak{}0}). Returns \texttt{true} for every other frame. Only the first two bytes are read (CR13).
+\end{itemize}
+
+\texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}):
+
+\begin{itemize}
+  \item \textbf{Pre:} the socket has passed \texttt{after\allowbreak{}Connection\allowbreak{}Established}, so the member has joined and the \texttt{doc\_\allowbreak{}id} is known.
+  \item \textbf{Post:} a frame larger than 1 MiB closes the socket with \texttt{1009}. A document change from a sender who may not edit is dropped, and \texttt{edit-\allowbreak{}rejected} is sent to the sender's control socket. The edit check is \texttt{member.\allowbreak{}is\allowbreak{}Can\allowbreak{}Edit(\allowbreak{})} in Pair mode and \texttt{Module\allowbreak{}Service.\allowbreak{}can\allowbreak{}Edit} in Open mode. Every other frame is forwarded unchanged to the other sockets of the same room \textbf{and the same \texttt{doc\_\allowbreak{}id}}. Awareness frames are sanitised and also echoed back to the sender.
+  \item \textbf{Invariant:} the handler never stores or parses document content.
+\end{itemize}
+
+\subsection*{4.3 \texttt{Module\allowbreak{}Service.\allowbreak{}approve} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}169})}
+\addcontentsline{toc}{subsection}{4.3 \texttt{Module\allowbreak{}Service.\allowbreak{}approve} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}169})}
+
+\texttt{synchronized Module\allowbreak{}Record approve(\allowbreak{}String room\allowbreak{}Id,\allowbreak{} String module\allowbreak{}Id,\allowbreak{} Member caller,\allowbreak{} String owner\allowbreak{}Token,\allowbreak{} String optional\allowbreak{}New\allowbreak{}Owner\allowbreak{}Id)}
+
+\begin{itemize}
+  \item \textbf{Pre:} the room is Open (\texttt{require\allowbreak{}Open\allowbreak{}Room}). \texttt{caller.\allowbreak{}role =\allowbreak{}=\allowbreak{} HOST} and \texttt{Owner\allowbreak{}Tokens.\allowbreak{}matches(\allowbreak{}owner\allowbreak{}Token,\allowbreak{} room.\allowbreak{}owner\allowbreak{}Token\allowbreak{}Hash)}, otherwise \texttt{Security\allowbreak{}Exception(\allowbreak{}\char34{}NOT\_\allowbreak{}OWNER\char34{})} $\rightarrow$ 403. The module exists, otherwise \texttt{MODULE\_\allowbreak{}NOT\_\allowbreak{}FOUND}. If a new owner is given, that person is a member and not an Observer.
+  \item \textbf{Post:} if the module was pending and the number of approved modules is already \texttt{max-\allowbreak{}modules-\allowbreak{}per-\allowbreak{}room}, it throws \texttt{LIMIT\_\allowbreak{}REACHED} ($\rightarrow$ 409) and nothing changes. Otherwise the module is no longer pending. Its owner is \texttt{optional\allowbreak{}New\allowbreak{}Owner\allowbreak{}Id} if given, or else the requester (FR21.2). The change is written to the database before memory (\texttt{persist\allowbreak{}And\allowbreak{}Apply}).
+\end{itemize}
+
+\subsection*{4.4 \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}637})}
+\addcontentsline{toc}{subsection}{4.4 \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}637})}
+
+\texttt{synchronized Module\allowbreak{}Record save\allowbreak{}Module(\allowbreak{}String room\allowbreak{}Id,\allowbreak{} String module\allowbreak{}Id,\allowbreak{} Member caller,\allowbreak{} String text)}
+
+\begin{itemize}
+  \item \textbf{Pre:} the room is Open. The module exists and is not pending (\texttt{MODULE\_\allowbreak{}PENDING}). \texttt{caller} is not an Observer and \texttt{module.\allowbreak{}can\allowbreak{}Edit(\allowbreak{}caller.\allowbreak{}member\allowbreak{}Id)} is true, otherwise \texttt{NOT\_\allowbreak{}MODULE\_\allowbreak{}WRITER}. \texttt{text !=\allowbreak{} null}.
+  \item \textbf{Pre (NFR15):} the UTF-8 length of \texttt{text} is $\leq$ \texttt{max-\allowbreak{}module-\allowbreak{}size-\allowbreak{}bytes} when that limit is \textgreater{} 0. Otherwise the result is \texttt{LIMIT\_\allowbreak{}REACHED} and the previous saved version is kept.
+  \item \textbf{Post:} \texttt{version} = old version + 1, \texttt{saved\allowbreak{}Text =\allowbreak{} text}, \texttt{saved\allowbreak{}By\allowbreak{}Member\allowbreak{}Id =\allowbreak{} caller.\allowbreak{}member\allowbreak{}Id}, \texttt{saved\allowbreak{}At =\allowbreak{} now}, \texttt{dirty =\allowbreak{} false}. The change is written to the database first (FR24.1, FR25.1).
+\end{itemize}
+
+\subsection*{4.5 \texttt{Room\allowbreak{}Persistence} (port)}
+\addcontentsline{toc}{subsection}{4.5 \texttt{Room\allowbreak{}Persistence} (port)}
+
+\begin{itemize}
+  \item \textbf{Contract for every method:} the method runs as one database transaction, which first locks the room row. If it fails, it throws \texttt{Persistence\allowbreak{}Unavailable\allowbreak{}Exception} and has written nothing. Callers apply the change to memory only after the method returns.
+  \item \texttt{load\allowbreak{}All(\allowbreak{})} returns the open rooms with all their children, the tombstones and the pending remote clean-ups. It is called once, by \texttt{Room\allowbreak{}State\allowbreak{}Loader.\allowbreak{}after\allowbreak{}Singletons\allowbreak{}Instantiated} (\texttt{Room\allowbreak{}State\allowbreak{}Loader.\allowbreak{}java:\allowbreak{}54}).
+  \item \texttt{No\allowbreak{}Op\allowbreak{}Room\allowbreak{}Persistence} meets the contract in the simplest way: it stores nothing, and \texttt{load\allowbreak{}All} returns an empty state.
+\end{itemize}
+
+\subsection*{4.6 \texttt{Code\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Code\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}25}) / \texttt{Docker\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}222})}
+\addcontentsline{toc}{subsection}{4.6 \texttt{Code\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Code\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}25}) / \texttt{Docker\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}222})}
+
+\texttt{Execution\allowbreak{}Result execute(\allowbreak{}Run\allowbreak{}Spec spec)}
+
+\begin{itemize}
+  \item \textbf{Pre:} \texttt{spec.\allowbreak{}language} is one of \texttt{cpp}, \texttt{c}, \texttt{java}, \texttt{javascript}, \texttt{python} (DR1). File names are plain names with the language's extension (DR4). The entry file is one of the files.
+  \item \textbf{Post:} exactly one new container ran the code, plus one compile container for C, C++ and Java. Both are removed and the workspace directory is deleted, even when something fails (FR5.1, FR5.2). The result always carries \texttt{stdout} and \texttt{stderr} (FR4.2). It also carries \texttt{exit\allowbreak{}Code}, \texttt{execution\allowbreak{}Time\allowbreak{}Ms}, \texttt{peak\allowbreak{}Memory\allowbreak{}Mb}, \texttt{timed\allowbreak{}Out}, \texttt{oom\allowbreak{}Killed} and \texttt{failure\allowbreak{}Kind} (\texttt{compile\_\allowbreak{}error}, \texttt{timeout}, \texttt{non\_\allowbreak{}zero\_\allowbreak{}exit} or null).
+\end{itemize}
+
+\subsection*{4.7 \texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}run} (\texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}java:\allowbreak{}59})}
+\addcontentsline{toc}{subsection}{4.7 \texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}run} (\texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}java:\allowbreak{}59})}
+
+\texttt{\char60{}T\char62{} T run(\allowbreak{}String request\allowbreak{}Id,\allowbreak{} Supplier\char60{}T\char62{} work)}
+
+\begin{itemize}
+  \item \textbf{Pre:} none.
+  \item \textbf{Post:} if fewer than \texttt{max-\allowbreak{}queue-\allowbreak{}length} runs are in flight, \texttt{work} is executed and its value is returned. The slot is released in \texttt{finally}. Otherwise \texttt{Queue\allowbreak{}Full\allowbreak{}Exception} is thrown and \texttt{work} is \textbf{not} called ($\rightarrow$ 503 \texttt{QUEUE\_\allowbreak{}FULL} with \texttt{Retry-\allowbreak{}After}, FR16).
+  \item \textbf{Invariant:} \texttt{0 $\leq$ in\allowbreak{}Flight(\allowbreak{}) $\leq$ max\allowbreak{}Queue\allowbreak{}Length}.
+\end{itemize}
+
+\subsection*{4.8 \texttt{Run\allowbreak{}Budget} (\texttt{Run\allowbreak{}Budget.\allowbreak{}java:\allowbreak{}36})}
+\addcontentsline{toc}{subsection}{4.8 \texttt{Run\allowbreak{}Budget} (\texttt{Run\allowbreak{}Budget.\allowbreak{}java:\allowbreak{}36})}
+
+\begin{itemize}
+  \item \texttt{check\allowbreak{}Budget\allowbreak{}Before\allowbreak{}Next\allowbreak{}Run} (\texttt{Run\allowbreak{}Budget.\allowbreak{}java:\allowbreak{}126}): \textbf{Post:} throws \texttt{Run\allowbreak{}Budget\allowbreak{}Exceeded\allowbreak{}Exception(\allowbreak{}MAX\_\allowbreak{}RUNS\_\allowbreak{}PER\_\allowbreak{}REQUEST)} when \texttt{runs\allowbreak{}Completed $\geq$ max\allowbreak{}Runs}. Throws it with \texttt{(\allowbreak{}AGGREGATE\_\allowbreak{}TIME\_\allowbreak{}BUDGET)} when \texttt{total\allowbreak{}Run\allowbreak{}Time\allowbreak{}Ms $\geq$ aggregate\allowbreak{}Time\allowbreak{}Budget\allowbreak{}Ms}. Otherwise it simply returns (NFR14).
+  \item \texttt{record\allowbreak{}Run} (\texttt{Run\allowbreak{}Budget.\allowbreak{}java:\allowbreak{}163}): \textbf{Post:} \texttt{runs\allowbreak{}Completed} goes up by 1, and \texttt{total\allowbreak{}Run\allowbreak{}Time\allowbreak{}Ms} += max(wall time, execution + compile time).
+\end{itemize}
+
+\subsection*{4.9 \texttt{Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}lookup} (\texttt{Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}java:\allowbreak{}18})}
+\addcontentsline{toc}{subsection}{4.9 \texttt{Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}lookup} (\texttt{Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}java:\allowbreak{}18})}
+
+\begin{itemize}
+  \item \textbf{Post:} returns the caller's \texttt{member\_\allowbreak{}id}, \texttt{display\_\allowbreak{}name}, \texttt{role}, \texttt{mode}, \texttt{language}, \texttt{can\_\allowbreak{}run}, \texttt{run\_\allowbreak{}denied\_\allowbreak{}reason} and \texttt{ai\_\allowbreak{}enabled}, as sync-service sees them right now. The result is never cached (FR41.4).
+  \item \textbf{Throws:} \texttt{Room\allowbreak{}Not\allowbreak{}Found\allowbreak{}Exception}. \texttt{Run\allowbreak{}Not\allowbreak{}Allowed\allowbreak{}Exception(\allowbreak{}\char34{}not\_\allowbreak{}in\_\allowbreak{}room\char34{})} for an unknown session. \texttt{Room\allowbreak{}Service\allowbreak{}Unavailable\allowbreak{}Exception} when sync-service does not answer (fail closed).
+\end{itemize}
+
+\subsection*{4.10 \texttt{call\_\allowbreak{}llm\_\allowbreak{}with\_\allowbreak{}consent} (\texttt{client.\allowbreak{}py:\allowbreak{}388}, ai-ml-service)}
+\addcontentsline{toc}{subsection}{4.10 \texttt{call\_\allowbreak{}llm\_\allowbreak{}with\_\allowbreak{}consent} (\texttt{client.\allowbreak{}py:\allowbreak{}388}, ai-ml-service)}
+
+\begin{itemize}
+  \item \textbf{Pre:} \texttt{consent} is true (else \texttt{Consent\allowbreak{}Missing\allowbreak{}Error}, FR12.2) and \texttt{ai\_\allowbreak{}enabled} is true (else \texttt{AIDisabled\allowbreak{}Error}, FR35.3).
+  \item \textbf{Post:} before the call is sent, it is reserved against the monthly cap with \texttt{Usage\allowbreak{}Tracker.\allowbreak{}reserve\_\allowbreak{}call}. This gives \texttt{COST\_\allowbreak{}CAP\_\allowbreak{}REACHED} when the projected spend is over \texttt{MONTHLY\_\allowbreak{}BUDGET\_\allowbreak{}USD} (NFR7.2). The call is then made through \texttt{LLMClient}, and the token usage is committed.
+\end{itemize}
+
+\section*{5. Sequence diagrams}
+\addcontentsline{toc}{section}{5. Sequence diagrams}
+
+\subsection*{5.1 Join a room}
+\addcontentsline{toc}{subsection}{5.1 Join a room}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig7.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 7. Join. Code: \texttt{Control\allowbreak{}Handler.\allowbreak{}after\allowbreak{}Connection\allowbreak{}Established} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}121}), \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} (\texttt{Control\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}312}), \texttt{Room\allowbreak{}Service.\allowbreak{}join} (\texttt{Room\allowbreak{}Service.\allowbreak{}java:\allowbreak{}88}); client \texttt{connect\allowbreak{}Awareness\allowbreak{}Ws} (\texttt{awareness\allowbreak{}Ws.\allowbreak{}ts:\allowbreak{}492}), \texttt{send\allowbreak{}Join} (\texttt{awareness\allowbreak{}Ws.\allowbreak{}ts:\allowbreak{}741}).\par}
+\end{figure}
+
+\subsection*{5.2 Edit relay}
+\addcontentsline{toc}{subsection}{5.2 Edit relay}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig8.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 8. Edit relay. Code: \texttt{Document\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Binary\allowbreak{}Message} (\texttt{Document\allowbreak{}Handler.\allowbreak{}java:\allowbreak{}321}), \texttt{Module\allowbreak{}Service.\allowbreak{}can\allowbreak{}Edit} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}597}), \texttt{Module\allowbreak{}Service.\allowbreak{}mark\allowbreak{}Dirty} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}677}).\par}
+\end{figure}
+
+\subsection*{5.3 Module request and Host approval (Open mode)}
+\addcontentsline{toc}{subsection}{5.3 Module request and Host approval (Open mode)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig9.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 9. Module request and approval (US-40, FR21.1, FR21.2). Code: \texttt{Module\allowbreak{}Controller.\allowbreak{}create\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}137}), \texttt{Module\allowbreak{}Controller.\allowbreak{}approve\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}209}), \texttt{Module\allowbreak{}Service.\allowbreak{}create\allowbreak{}Module} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}104}), \texttt{Module\allowbreak{}Service.\allowbreak{}approve} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}169}); client \texttt{request\allowbreak{}Module} (\texttt{workspace\allowbreak{}Api.\allowbreak{}ts:\allowbreak{}202}), \texttt{approve\allowbreak{}Module} (\texttt{workspace\allowbreak{}Api.\allowbreak{}ts:\allowbreak{}212}).\par}
+\end{figure}
+
+\subsection*{5.4 Code run (Open mode, saved versions) with optional analysis}
+\addcontentsline{toc}{subsection}{5.4 Code run (Open mode, saved versions) with optional analysis}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig10a.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 10a. Code run in Open mode (saved versions). Every call from \texttt{Permission\allowbreak{}Lookup} and \texttt{Saved\allowbreak{}Version\allowbreak{}Reader} to sync-service carries \texttt{X-\allowbreak{}Internal-\allowbreak{}Token}.\par}
+\end{figure}
+
+\begin{landscape}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.86\textheight,keepaspectratio]{figures/od-fig10b.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 10b. Analysis after the run, and sharing a result. Code for Figures 10a and 10b: \texttt{Run\allowbreak{}Controller.\allowbreak{}run} (\texttt{Run\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}111}), \texttt{Run\allowbreak{}Controller.\allowbreak{}share\allowbreak{}Run} (\texttt{Run\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}261}), \texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}lookup} (\texttt{Http\allowbreak{}Permission\allowbreak{}Lookup\allowbreak{}Service.\allowbreak{}java:\allowbreak{}73}), \texttt{Http\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Reader.\allowbreak{}read\allowbreak{}Snapshot} (\texttt{Http\allowbreak{}Saved\allowbreak{}Version\allowbreak{}Reader.\allowbreak{}java:\allowbreak{}78}), \texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}run} (\texttt{Run\allowbreak{}Queue\allowbreak{}Gate.\allowbreak{}java:\allowbreak{}59}), \texttt{Docker\allowbreak{}Runner.\allowbreak{}execute} (\texttt{Docker\allowbreak{}Runner.\allowbreak{}java:\allowbreak{}222}), \texttt{Room\allowbreak{}Broadcast\allowbreak{}Service.\allowbreak{}broadcast} (\texttt{Room\allowbreak{}Broadcast\allowbreak{}Service.\allowbreak{}java:\allowbreak{}72}), \texttt{Analysis\allowbreak{}Service.\allowbreak{}perform\allowbreak{}Analysis\allowbreak{}With\allowbreak{}Fresh\allowbreak{}Switch\allowbreak{}Async} (\texttt{Analysis\allowbreak{}Service.\allowbreak{}java:\allowbreak{}122}), \texttt{Internal\allowbreak{}Message\allowbreak{}Controller.\allowbreak{}broadcast} (\texttt{Internal\allowbreak{}Message\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}292}); client \texttt{execute\allowbreak{}Run} (\texttt{run\allowbreak{}Code.\allowbreak{}ts:\allowbreak{}459}). In Pair mode the source is \texttt{\{\allowbreak{}kind:\allowbreak{}\char34{}inline\char34{}\}}, there is no snapshot read, and the result goes to the whole room (FR4.5).\par}
+\end{figure}
+\end{landscape}
+
+\section*{6. State diagram: module lifecycle}
+\addcontentsline{toc}{section}{6. State diagram: module lifecycle}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{figures/od-fig11.pdf}
+\par\vspace{4pt}{\small\itshape\raggedright Figure 11. Module states. When a module's owner is removed, the module goes to the Host in the same transaction (FR21.5). This happens in \texttt{Module\allowbreak{}Service.\allowbreak{}remove\allowbreak{}Member\allowbreak{}And\allowbreak{}Reassign\allowbreak{}Modules} (\texttt{Module\allowbreak{}Service.\allowbreak{}java:\allowbreak{}395}).\par}
+\end{figure}
+
+\section*{7. Mapping to code: error codes}
+\addcontentsline{toc}{section}{7. Mapping to code: error codes}
+
+The services signal errors with exceptions. At the controller boundary, each one is mapped to a single error code.
+
+{\small
+\begin{longtable}{|>{\raggedright\arraybackslash}p{0.231\linewidth}|>{\raggedright\arraybackslash}p{0.088\linewidth}|>{\raggedright\arraybackslash}p{0.299\linewidth}|>{\raggedright\arraybackslash}p{0.270\linewidth}|}
+\hline
+\rowcolor{thead}\textbf{Code} & \textbf{HTTP} & \textbf{Raised by} & \textbf{Mapped in} \\ \hline
+\endfirsthead
+\hline
+\rowcolor{thead}\textbf{Code} & \textbf{HTTP} & \textbf{Raised by} & \textbf{Mapped in} \\ \hline
+\endhead
+\texttt{NOT\_\allowbreak{}OWNER} & 403 & \texttt{Security\allowbreak{}Exception(\allowbreak{}\char34{}NOT\_\allowbreak{}OWNER\char34{})} in \texttt{Module\allowbreak{}Service}, \texttt{Host\allowbreak{}Guard} & \texttt{Module\allowbreak{}Controller}, \texttt{Host\allowbreak{}Guard.\allowbreak{}require\allowbreak{}Host} \\ \hline
+\texttt{NOT\_\allowbreak{}MODULE\_\allowbreak{}WRITER} & 403 & \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} & \texttt{Module\allowbreak{}Controller.\allowbreak{}save\allowbreak{}Module} (\texttt{Module\allowbreak{}Controller.\allowbreak{}java:\allowbreak{}718}) \\ \hline
+\texttt{LIMIT\_\allowbreak{}REACHED} & 409 & \texttt{Module\allowbreak{}Service.\allowbreak{}create\allowbreak{}Module}, \texttt{Module\allowbreak{}Service.\allowbreak{}approve}, \texttt{Module\allowbreak{}Service.\allowbreak{}save\allowbreak{}Module} & \texttt{Module\allowbreak{}Controller} \\ \hline
+\texttt{ROOM\_\allowbreak{}FULL}, \texttt{NAME\_\allowbreak{}TAKEN}, \texttt{USER\_\allowbreak{}BLOCKED}, \texttt{HOST\_\allowbreak{}NOT\_\allowbreak{}PRESENT} & WS \texttt{join-\allowbreak{}refused} & \texttt{Room\allowbreak{}Service.\allowbreak{}join} & \texttt{Control\allowbreak{}Handler.\allowbreak{}handle\allowbreak{}Join} \\ \hline
+\texttt{PERSISTENCE\_\allowbreak{}UNAVAILABLE} & 503 & \texttt{Jpa\allowbreak{}Room\allowbreak{}Persistence} & \texttt{Persistence\allowbreak{}Error\allowbreak{}Advice} \\ \hline
+\texttt{RUN\_\allowbreak{}NOT\_\allowbreak{}ALLOWED} & 403 & \texttt{Run\allowbreak{}Not\allowbreak{}Allowed\allowbreak{}Exception} & \texttt{Global\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+\texttt{QUEUE\_\allowbreak{}FULL} & 503 & \texttt{Queue\allowbreak{}Full\allowbreak{}Exception} & \texttt{Queue\allowbreak{}Full\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+\texttt{RUN\_\allowbreak{}BUDGET\_\allowbreak{}EXCEEDED} & 429 & \texttt{Run\allowbreak{}Budget\allowbreak{}Exceeded\allowbreak{}Exception} & \texttt{Run\allowbreak{}Budget\allowbreak{}Exceeded\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+\texttt{ROOM\_\allowbreak{}SERVICE\_\allowbreak{}UNAVAILABLE} & 503 & \texttt{Room\allowbreak{}Service\allowbreak{}Unavailable\allowbreak{}Exception} & \texttt{Global\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+\texttt{MODULE\_\allowbreak{}NOT\_\allowbreak{}RUNNABLE}, \texttt{MODULE\_\allowbreak{}NOT\_\allowbreak{}SAVED}, \texttt{NO\_\allowbreak{}ENTRY\_\allowbreak{}FILE} & 422 & the snapshot read & \texttt{Global\allowbreak{}Exception\allowbreak{}Handler} \\ \hline
+\texttt{REQUEST\_\allowbreak{}TOO\_\allowbreak{}LARGE} / 413 & 413 & \texttt{Request\allowbreak{}Body\allowbreak{}Size\allowbreak{}Limit\allowbreak{}Filter} & the filter itself \\ \hline
+\end{longtable}
+}
+
+The full list, with response bodies, is in \texttt{docs/\allowbreak{}api-\allowbreak{}contracts.\allowbreak{}md} (section V2.12, \textquotedbl{}All HTTP error codes in one place\textquotedbl{}).
+
+\end{document}
