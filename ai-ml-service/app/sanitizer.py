@@ -74,10 +74,27 @@ def extract_sanitizer_error_type(output: str) -> Optional[str]:
     return None
 
 
+USER_SOURCE_LINE_RE = re.compile(
+    r"(?P<path>(?:/[^\s:]+|[a-zA-Z0-9_\-]+)\.(?:cpp|c|cc|cxx|h|hpp)):(?P<line>\d+)",
+    re.IGNORECASE,
+)
+
+
 def extract_sanitizer_line_number(output: str) -> Optional[int]:
-    """Extract line number from sanitizer output."""
+    """Extract line number from sanitizer output, preferring user source files over system headers."""
     if not output:
         return None
+
+    for m in USER_SOURCE_LINE_RE.finditer(output):
+        path = m.group("path")
+        if path.startswith(("/usr/", "/lib/")):
+            continue
+        try:
+            line = int(m.group("line"))
+            if line > 0:
+                return line
+        except ValueError:
+            continue
 
     for pattern in LINE_PATTERNS:
         matches = pattern.findall(output)

@@ -449,4 +449,290 @@ describe('Screen 5 InsightsView', () => {
     expect(container.textContent).not.toContain('Estimated complexity: O(1)')
     expect(container.textContent).toContain('Potential complexity: O(n^2)')
   })
+
+  it('shows Slowdowns baseline message when consent is off, clears waiting status, and supports AI explanation after consent', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r-ai-slow', analysis_id: 'a-ai-slow', status: 'accepted' }),
+    })
+    const onRunSlowdownCheck = vi.fn().mockResolvedValue('req-slow-1')
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-slow-ui"
+          language="python"
+          getCode={() => 'print(1)'}
+          roomAiEnabled={true}
+          consent={false}
+          activeRun={{
+            request_id: 'req-slow-1',
+            room_id: 'room-slow-ui',
+            language: 'python',
+            stdout: '1\n',
+            stderr: '',
+            exit_code: 0,
+            execution_time_ms: 25,
+            peak_memory_mb: 12,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: null,
+            output_truncated: false,
+            message: null,
+            compile_time_ms: null,
+          }}
+          analysisResults={{}}
+          runDurationsMs={[24, 26, 25]}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-slow'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+          onRunSlowdownCheck={onRunSlowdownCheck}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-tile-slow"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-slowdown"]') as HTMLButtonElement).click()
+    })
+    expect(container.querySelector('[data-testid="insights-status-message"]')?.textContent).toContain('Waiting for baseline analysis')
+
+    // Baseline establishing result arrives with CONSENT_MISSING fallback envelope
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-slow-ui"
+          language="python"
+          getCode={() => 'print(1)'}
+          roomAiEnabled={true}
+          consent={false}
+          activeRun={{
+            request_id: 'req-slow-1',
+            room_id: 'room-slow-ui',
+            language: 'python',
+            stdout: '1\n',
+            stderr: '',
+            exit_code: 0,
+            execution_time_ms: 25,
+            peak_memory_mb: 12,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: null,
+            output_truncated: false,
+            message: null,
+            compile_time_ms: null,
+          }}
+          analysisResults={{
+            'req-slow-1': {
+              type: 'analysis-result',
+              request_id: 'req-slow-1',
+              analysis_id: 'as-1',
+              room_id: 'room-slow-ui',
+              task: 'slowdown',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'CONSENT_MISSING' },
+              message: 'AI analysis is unavailable because AI consent is turned off.',
+              result: {
+                is_slowdown: false,
+                slowdown_factor: 1.0,
+                baseline: { median_ms: 25.0, mad_ms: 0.0, sample_count: 1 },
+                changed_lines: [],
+                comparison_available: false,
+                comparison_note: null,
+                analysis_message: 'Recorded run measurements. Baseline establishing (1 of 3 minimum samples collected).',
+              },
+            },
+          }}
+          runDurationsMs={[24, 26, 25]}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-slow'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+          onRunSlowdownCheck={onRunSlowdownCheck}
+        />,
+      )
+    })
+
+    expect(container.querySelector('h2')?.textContent).toContain('Baseline establishing (1 of 3 minimum samples collected)')
+    expect(container.querySelector('h2')?.textContent).not.toContain('AI consent is turned off')
+    expect(container.textContent).toContain('Baseline from 1 run on this input: median 25 ms (MAD 0 ms).')
+    expect(container.textContent).not.toContain('Lines changed since the last normal run')
+    expect(container.querySelector('[data-testid="insights-status-message"]')).toBeNull()
+
+    // Flagged slowdown arrives without AI explanation yet -> user can click Explain slowdown with AI
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-slow-ui"
+          language="python"
+          getCode={() => 'import time\ntime.sleep(0.4)'}
+          roomAiEnabled={true}
+          consent={false}
+          activeRun={{
+            request_id: 'req-slow-4',
+            room_id: 'room-slow-ui',
+            language: 'python',
+            stdout: '',
+            stderr: '',
+            exit_code: 0,
+            execution_time_ms: 410,
+            peak_memory_mb: 12,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: null,
+            output_truncated: false,
+            message: null,
+            compile_time_ms: null,
+          }}
+          analysisResults={{
+            'req-slow-4': {
+              type: 'analysis-result',
+              request_id: 'req-slow-4',
+              analysis_id: 'as-4',
+              room_id: 'room-slow-ui',
+              task: 'slowdown',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'CONSENT_MISSING' },
+              message: 'AI analysis is unavailable because AI consent is turned off.',
+              result: {
+                is_slowdown: true,
+                slowdown_factor: 16.4,
+                baseline: { median_ms: 25.0, mad_ms: 1.0, sample_count: 3 },
+                changed_lines: [{ line: 2 }],
+                comparison_available: true,
+                comparison_note: null,
+                analysis_message: 'Execution runtime was 16.4x slower than normal baseline.',
+              },
+            },
+          }}
+          runDurationsMs={[24, 26, 25, 410]}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-slow'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+          onRunSlowdownCheck={onRunSlowdownCheck}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-action-slowdown-ai"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insights-allow-consent"]') as HTMLButtonElement).click()
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://exec.test/v1/analyses',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('"task":"slowdown"'),
+      }),
+    )
+  })
+
+  it('sends program stdin on crash_explanation, clears statusMsg on result, and surfaces AI fallback message alongside summary', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r-crash', analysis_id: 'a-crash', status: 'accepted' }),
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-1"
+          language="cpp"
+          getCode={() => 'std::vector<int> v(3);'}
+          stdin="10"
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={{
+            request_id: 'run-1',
+            room_id: 'room-crash-1',
+            language: 'cpp',
+            stdout: '',
+            stderr: 'normal run stderr',
+            exit_code: 139,
+            execution_time_ms: 5,
+            peak_memory_mb: 1,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: 'non_zero_exit',
+            output_truncated: false,
+            message: 'Exited non-zero',
+            compile_time_ms: 100,
+          }}
+          analysisResults={{}}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-crash'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-tile-crash"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-memory-check"]') as HTMLButtonElement).click()
+    })
+    const firstBody = JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string) as {
+      request_id: string
+      stdin: string
+    }
+    expect(firstBody.stdin).toBe('10')
+    expect(container.querySelector('[data-testid="insights-status-message"]')?.textContent).toContain('Analysis started')
+
+    // Simulate analysis-result arriving with deterministic sanitizer summary + AI PROVIDER_ERROR fallback
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-1"
+          language="cpp"
+          getCode={() => 'std::vector<int> v(3);'}
+          stdin="10"
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={null}
+          analysisResults={{
+            [firstBody.request_id]: {
+              type: 'analysis-result',
+              request_id: firstBody.request_id,
+              analysis_id: 'a-crash',
+              room_id: 'room-crash-1',
+              task: 'crash_explanation',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'PROVIDER_ERROR' },
+              message: 'AI analysis could not be completed right now.',
+              result: {
+                error_type: 'heap-buffer-overflow',
+                line_number: 4,
+                summary: 'Detected heap-buffer-overflow at line 4.',
+                explanation: null,
+                suggested_fix: null,
+              },
+            },
+          }}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-crash'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="insights-status-message"]')).toBeNull()
+    expect(container.textContent).toContain('heap-buffer-overflow on line 4')
+    expect(container.textContent).toContain('Detected heap-buffer-overflow at line 4.')
+    expect(container.querySelector('[data-testid="crash-fallback-message"]')?.textContent).toBe(
+      'AI analysis could not be completed right now.',
+    )
+  })
 })
