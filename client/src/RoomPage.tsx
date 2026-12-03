@@ -2722,7 +2722,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     aria-label="Import from GitHub"
                     onClick={handleOpenImportModal}
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg className="cc-mobile-only" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M12 3v12" />
                       <polyline points="8 11 12 15 16 11" />
                       <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
@@ -3081,7 +3081,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               <div className="room-editor">
                 <Editor
                   height="100%"
-                  theme={isOpenMode && uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
+                  theme={uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
                   beforeMount={(monaco) => {
                     monacoRef.current = monaco
                     monaco.editor.defineTheme('velvet-dark', {
@@ -3089,7 +3089,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                       inherit: true,
                       rules: [],
                       colors: {
-                        'editor.background': isOpenMode ? '#161224' : '#171326',
+                        'editor.background': '#161224',
                         'editorLineNumber.foreground': '#6f658f',
                         'editorLineNumber.activeForeground': '#c9bfe6',
                       },
