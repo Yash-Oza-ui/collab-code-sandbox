@@ -69,11 +69,13 @@ describe('createModuleScopedAwareness', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
-  it('does nothing when the local state is gone', () => {
+  it('does nothing when the local state is gone and forwards non-function properties', () => {
     const awareness = new Awareness(new Y.Doc())
     awareness.setLocalState(null)
-    createModuleScopedAwareness(awareness, 'mod_a').setLocalStateField('selection', { anchor: 1, head: 1 })
+    const scoped = createModuleScopedAwareness(awareness, 'mod_a')
+    scoped.setLocalStateField('selection', { anchor: 1, head: 1 })
     expect(awareness.getLocalState()).toBeNull()
+    expect(scoped.clientID).toBe(awareness.clientID)
   })
 })
 

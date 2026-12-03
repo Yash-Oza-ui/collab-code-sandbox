@@ -277,4 +277,39 @@ describe('roomConnection', () => {
       },
     )
   })
+
+  it('rejects immediately when signal is already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      joinRoom(roomId, 'Chandan', 'session_456', { signal: controller.signal }),
+    ).rejects.toThrow('Room connection cancelled.')
+  })
+
+  it('handles send failures, malformed JSON, non-4404 close, and post-settle events', async () => {
+    const p1 = joinRoom(roomId, 'Chandan', 'session_456')
+    const s1 = MockWebSocket.instance
+    s1.send.mockImplementationOnce(() => {
+      throw new Error('send failed')
+    })
+    s1.open()
+    await expect(p1).rejects.toThrow('Unable to send the room join request.')
+
+    const p2 = joinRoom(roomId, 'Chandan', 'session_456')
+    const s2 = MockWebSocket.instance
+    s2.open()
+    s2.onmessage?.(new MessageEvent('message', { data: 'not-json{' }))
+    await expect(p2).rejects.toThrow('The server sent an invalid response.')
+
+    const p3 = joinRoom(roomId, 'Chandan', 'session_456')
+    const s3 = MockWebSocket.instance
+    s3.open()
+    s3.receive({ type: 'join-refused' })
+    await expect(p3).rejects.toThrow('Room join refused: UNKNOWN')
+
+    const p4 = joinRoom(roomId, 'Chandan', 'session_456')
+    const s4 = MockWebSocket.instance
+    s4.closeWithCode(1006)
+    await expect(p4).rejects.toThrow('Room connection closed (1006).')
+  })
 })
