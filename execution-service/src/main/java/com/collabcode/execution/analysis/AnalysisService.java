@@ -311,7 +311,9 @@ public class AnalysisService {
                 // Analysis completed cleanly (either AI succeeded or deterministic/rules step resolved without error)
                 String msg = (respMap.get("message") instanceof String s && !s.isBlank())
                         ? s
-                        : (respMap.get("summary") instanceof String sum ? "Crash explained: " + sum : "Analysis completed successfully.");
+                        : (respMap.get("summary") instanceof String sum && !sum.isBlank()
+                            ? "Crash explained: " + sum
+                            : "Analysis completed successfully.");
 
                 AnalysisResultMessage message = new AnalysisResultMessage(
                         requestId,
