@@ -105,9 +105,10 @@ public class MembershipController {
         // (so a racing reconnect is already refused) and drop the member from the
         // roster (US-28), then give every module they owned to the current Host,
         // revoke their writer access and delete their pending requests (US-40/43).
-        // No approve, grant or list can run in between.
+        // No approve, grant or list can run in between. The removal, the block and
+        // the module changes are written to the database in one transaction.
         ModuleService.MemberRemovalResult removal = moduleService.removeMemberAndReassignModules(
-                roomId, memberId, () -> roomService.removeMember(roomId, memberId));
+                roomId, memberId, changes -> roomService.removeMember(roomId, memberId, changes));
         Member removed = removal.removed();
         if (removed == null) {
             // Removed by another request between the lookup and here.

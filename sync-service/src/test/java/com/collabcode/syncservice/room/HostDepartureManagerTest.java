@@ -1,6 +1,12 @@
 package com.collabcode.syncservice.room;
 
 import com.collabcode.syncservice.config.RoomLimitsProperties;
+import com.collabcode.syncservice.module.ModuleService;
+import com.collabcode.syncservice.persistence.NoOpRoomPersistence;
+import com.collabcode.syncservice.persistence.PersistenceUnavailableException;
+import com.collabcode.syncservice.persistence.RoomPersistence;
+import com.collabcode.syncservice.run.RunRecordStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.socket.CloseStatus;
@@ -12,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -142,6 +149,63 @@ class HostDepartureManagerTest {
         manager.checkExpiredDepartures();
         assertThat(room.isClosed()).isFalse();
         clock.advanceMillis(1);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isTrue();
+    }
+
+    @Test
+    void afterRestartRoomGetsLongerOfTimeoutAndRestartGrace() {
+        // FR31.2 / D6: after a restart no Host is connected; the room is not closed at
+        // the normal 30 s timeout but only once the 120 s restart grace has passed.
+        manager.setRestartGraceMs(120_000);
+        manager.scheduleAfterRestart(ROOM_ID);
+        clock.advanceMillis(30_000);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isFalse();
+        clock.advanceMillis(89_999);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isFalse();
+        clock.advanceMillis(1);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isTrue();
+    }
+
+    @Test
+    void hostRejoiningAfterRestartCancelsRestartDeadline() {
+        manager.setRestartGraceMs(120_000);
+        manager.scheduleAfterRestart(ROOM_ID);
+        registry.add(ROOM_ID, socket("ws-host", "host", true));
+        manager.hostReturned(ROOM_ID, service.join(ROOM_ID, "host", "Host", "owner").getMember());
+        clock.advanceMillis(300_000);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isFalse();
+    }
+
+    @Test
+    void databaseFailureKeepsRoomOpenAndDeadlineIsRetried() {
+        AtomicBoolean databaseDown = new AtomicBoolean(true);
+        RoomPersistence failingEnd = (RoomPersistence) Proxy.newProxyInstance(
+                RoomPersistence.class.getClassLoader(), new Class<?>[]{RoomPersistence.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("endRoom") && databaseDown.get()) {
+                        throw new PersistenceUnavailableException("endRoom");
+                    }
+                    return method.invoke(NoOpRoomPersistence.INSTANCE, args);
+                });
+        RoomCleanupCoordinator cleanup = new RoomCleanupCoordinator(store, registry, new ModuleService(store),
+                new RunRecordStore(),
+                new RoomEndedNotifier("http://localhost:1", "", 3_600_000L, new ObjectMapper()));
+        cleanup.setPersistence(failingEnd);
+        manager.setRoomCleanupCoordinator(cleanup);
+
+        manager.hostDisconnected(ROOM_ID, "host");
+        clock.advanceMillis(30_000);
+        manager.checkExpiredDepartures();
+        assertThat(room.isClosed()).isFalse(); // the database did not record the end
+        assertThat(room.getMembers()).isNotEmpty();
+
+        databaseDown.set(false);
+        clock.advanceMillis(1_000);
         manager.checkExpiredDepartures();
         assertThat(room.isClosed()).isTrue();
     }
