@@ -95,11 +95,13 @@ import { ensureLineAttribution } from './lineAttribution'
 import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './openModeCursors'
 import {
   collectRemoteCursors,
+  filterActiveLockCursors,
   findEditingPeerOnLine,
   findNearestUnlockedLine,
   resolveLineLock,
   type LineLockPeer,
   type LinePresenceRecord,
+  type RemoteActivityRecord,
   type RemoteCursorEntry,
 } from './lineLock'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
@@ -396,7 +398,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const isApplyingDecorationsRef = useRef(false)
   const remoteCursorsRef = useRef<RemoteCursorEntry[]>([])
   const localLinePresenceRef = useRef<LinePresenceRecord>({ line: 1, since: Date.now() })
+  const localLastActiveAtRef = useRef<number>(Date.now())
   const remoteLinePresenceRef = useRef<Map<number, LinePresenceRecord>>(new Map())
+  const remoteActivityStatesRef = useRef<Map<number, RemoteActivityRecord>>(new Map())
   const [lineLockPeer, setLineLockPeer] = useState<LineLockPeer | null>(null)
   const lineLockPeerRef = useRef<LineLockPeer | null>(null)
   lineLockPeerRef.current = lineLockPeer
@@ -410,8 +414,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const evaluateLineLock = useCallback(() => {
     const editor = editorRef.current
     const awareness = awarenessInstanceRef.current
+    const doc = getActiveDoc()
     const model = editor?.getModel()
-    if (!editor || !awareness || !model || isEditorReadOnlyRef.current) {
+    if (!editor || !awareness || !doc || !model || isEditorReadOnlyRef.current) {
       if (lineLockPeerRef.current !== null) {
         lineLockPeerRef.current = null
         setLineLockPeer(null)
@@ -422,6 +427,26 @@ export default function RoomPage(props: RoomPageProps = {}) {
       return
     }
     if (isRedirectingCursorRef.current) return
+
+    // Always re-resolve remote cursor positions against the current Y.Text/model so
+    // an Enter keystroke on line N sees that a peer on line N+1 has already shifted to N+2.
+    const freshRemoteCursors = collectRemoteCursors({
+      awareness,
+      doc,
+      model,
+      roster: rosterRef.current,
+      mode: roomModeRef.current?.mode,
+      activeModuleId: activeModuleIdRef.current,
+      openModules: workspaceModulesRef.current,
+    })
+    remoteCursorsRef.current = freshRemoteCursors
+
+    const now = Date.now()
+    const activeLockCursors = filterActiveLockCursors(
+      freshRemoteCursors,
+      remoteActivityStatesRef.current,
+      now,
+    )
 
     const selections =
       typeof editor.getSelections === 'function'
@@ -434,11 +459,13 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
     const prevLine = localLinePresenceRef.current.line
     const nextLock = resolveLineLock(
-      remoteCursorsRef.current,
+      activeLockCursors,
       selections,
       awareness.clientID,
       localLinePresenceRef.current,
       remoteLinePresenceRef.current,
+      now,
+      localLastActiveAtRef.current,
     )
 
     if (nextLock !== null) {
@@ -446,7 +473,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       let targetLine = findNearestUnlockedLine(
         nextLock.lineNumber,
         totalLines,
-        remoteCursorsRef.current,
+        activeLockCursors,
         prevLine !== nextLock.lineNumber ? prevLine : undefined,
       )
 
@@ -470,11 +497,13 @@ export default function RoomPage(props: RoomPageProps = {}) {
         if (targetLine !== null && typeof editor.setPosition === 'function') {
           const targetCol = typeof model.getLineMaxColumn === 'function' ? model.getLineMaxColumn(targetLine) : 1
           editor.setPosition({ lineNumber: targetLine, column: targetCol })
-          localLinePresenceRef.current = { line: targetLine, since: Date.now() }
+          localLinePresenceRef.current = { line: targetLine, since: now }
+          localLastActiveAtRef.current = now
           awareness.setLocalStateField('line_lock', {
             startLine: targetLine,
             endLine: targetLine,
-            since: localLinePresenceRef.current.since,
+            since: now,
+            lastActiveAt: now,
           })
         }
       } finally {
@@ -498,22 +527,24 @@ export default function RoomPage(props: RoomPageProps = {}) {
     if (selections.length > 0) {
       const selStart = Math.min(selections[0].startLineNumber, selections[0].endLineNumber)
       const selEnd = Math.max(selections[0].startLineNumber, selections[0].endLineNumber)
-      const localState = awareness.getLocalState() as { line_lock?: { startLine?: number; endLine?: number; since?: number } } | null
+      const localState = awareness.getLocalState() as { line_lock?: { startLine?: number; endLine?: number; since?: number; lastActiveAt?: number } } | null
       if (
         prevLine !== localLinePresenceRef.current.line ||
         localState?.line_lock?.startLine !== selStart ||
-        localState?.line_lock?.endLine !== selEnd
+        localState?.line_lock?.endLine !== selEnd ||
+        localState?.line_lock?.lastActiveAt !== localLastActiveAtRef.current
       ) {
         awareness.setLocalStateField('line_lock', {
           startLine: selStart,
           endLine: selEnd,
           since: localLinePresenceRef.current.since,
+          lastActiveAt: localLastActiveAtRef.current,
         })
       }
     }
 
     editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
-  }, [])
+  }, [getActiveDoc])
 
   const renderRemoteCursorLabels = useCallback(() => {
     if (isApplyingDecorationsRef.current) return
@@ -1009,6 +1040,12 @@ export default function RoomPage(props: RoomPageProps = {}) {
     applySyncedPairLanguage()
     metaMap.observe(applySyncedPairLanguage)
 
+    const inactivitySweepTimer = window.setInterval(() => {
+      if (remoteCursorsRef.current.length > 0) {
+        evaluateLineLock()
+      }
+    }, 1000)
+
     // Connect awareness and Yjs document sync to room WebSocket relay if in a room (US-02 / US-05 / T-20)
     let wsCleanup: (() => void) | undefined
     if (roomId) {
@@ -1455,6 +1492,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       awareness.off('change', handleAwarenessChange)
       awareness.off('change', handleRemoteCursorChange)
       metaMap.unobserve(applySyncedPairLanguage)
+      window.clearInterval(inactivitySweepTimer)
 
       const editor = editorRef.current
       if (editor && typeof editor.deltaDecorations === 'function') {
@@ -3159,19 +3197,27 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     if (monacoArg) monacoRef.current = monacoArg
                     editorRef.current = editor
                     editor.getModel()?.setEOL?.(monacoArg?.editor?.EndOfLineSequence?.LF ?? 0)
-                    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || lineLockPeerRef.current !== null })
+                    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
                     const doc = getActiveDoc()
                     bindEditorToDoc(doc)
                     if (typeof editor.onDidChangeModelContent === 'function') {
                       authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
                     }
                     if (typeof editor.onDidChangeCursorSelection === 'function') {
-                      authorHoverDisposablesRef.current.push(editor.onDidChangeCursorSelection(() => evaluateLineLock()))
+                      authorHoverDisposablesRef.current.push(
+                        editor.onDidChangeCursorSelection(() => {
+                          if (!isRedirectingCursorRef.current) {
+                            localLastActiveAtRef.current = Date.now()
+                          }
+                          evaluateLineLock()
+                        }),
+                      )
                     }
                     if (typeof editor.onKeyDown === 'function') {
                       authorHoverDisposablesRef.current.push(
                         editor.onKeyDown((e) => {
                           if (isEditorReadOnlyRef.current) return
+                          localLastActiveAtRef.current = Date.now()
                           evaluateLineLock()
                           const model = editor.getModel()
                           const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
@@ -3179,9 +3225,13 @@ export default function RoomPage(props: RoomPageProps = {}) {
                           const keyCode = e.keyCode
                           const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
                           const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
+                          const activeLockCursors = filterActiveLockCursors(
+                            remoteCursorsRef.current,
+                            remoteActivityStatesRef.current,
+                          )
 
                           if (keyCode === backspaceKey && pos.column === 1 && pos.lineNumber > 1) {
-                            const prevPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber - 1)
+                            const prevPeer = findEditingPeerOnLine(activeLockCursors, pos.lineNumber - 1)
                             if (prevPeer) {
                               e.preventDefault()
                               e.stopPropagation()
@@ -3190,7 +3240,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                           }
 
                           if (keyCode === deleteKey && pos.column === model.getLineMaxColumn(pos.lineNumber) && pos.lineNumber < model.getLineCount()) {
-                            const nextPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber + 1)
+                            const nextPeer = findEditingPeerOnLine(activeLockCursors, pos.lineNumber + 1)
                             if (nextPeer) {
                               e.preventDefault()
                               e.stopPropagation()

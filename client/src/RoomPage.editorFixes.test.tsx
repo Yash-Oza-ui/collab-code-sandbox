@@ -12,6 +12,7 @@ const mockState = vi.hoisted(() => ({
   setModelLanguage: vi.fn(),
   updateOptions: vi.fn(),
   setPosition: vi.fn(),
+  getPositionAt: (offset: number) => ({ lineNumber: 1, column: offset + 1 }),
   deltaDecorations: vi.fn(() => ['dec-1']),
   selections: [{ startLineNumber: 1, endLineNumber: 1 }] as Array<{ startLineNumber: number; endLineNumber: number }>,
   cursorListeners: [] as Array<() => void>,
@@ -23,7 +24,7 @@ vi.mock('@monaco-editor/react', () => ({
       const model = {
         getEOL: () => '\n',
         setEOL: mockState.setEOL,
-        getPositionAt: (offset: number) => ({ lineNumber: 1, column: offset + 1 }),
+        getPositionAt: (offset: number) => mockState.getPositionAt(offset),
         getLineMaxColumn: () => 20,
         getLineCount: () => 2,
         isDisposed: () => false,
@@ -138,6 +139,7 @@ describe('RoomPage editor fixes', () => {
     mockState.setModelLanguage.mockClear()
     mockState.updateOptions.mockClear()
     mockState.setPosition.mockClear()
+    mockState.getPositionAt = (offset: number) => ({ lineNumber: 1, column: offset + 1 })
     mockState.deltaDecorations.mockClear()
     mockState.selections = [{ startLineNumber: 1, endLineNumber: 1 }]
     mockState.cursorListeners = []
@@ -267,5 +269,46 @@ describe('RoomPage editor fixes', () => {
     const hostRow = container.querySelector('[data-testid="participant-m_oza"]')
     expect(hostRow?.textContent).toContain('Oza (you)')
     expect(hostRow?.textContent).toContain('host')
+  })
+
+  it('does not skip over a peer on line 2 when pressing Enter on line 1', async () => {
+    mockState.selections = [{ startLineNumber: 1, endLineNumber: 1 }]
+    const { doc, awareness } = await mountPairRoom()
+    const ytext = doc.getText('monaco')
+    mockState.getPositionAt = (offset: number) => {
+      const lines = ytext.toString().split('\n')
+      let rem = offset
+      for (let i = 0; i < lines.length; i++) {
+        if (rem <= lines[i].length) return { lineNumber: i + 1, column: rem + 1 }
+        rem -= lines[i].length + 1
+      }
+      return { lineNumber: lines.length, column: 1 }
+    }
+    ytext.insert(0, 'abc\ndef')
+
+    // Peer is on line 2 (offset 5 -> line 2 in 'abc\ndef')
+    const remoteRel = Y.createRelativePositionFromTypeIndex(ytext, 5)
+    await act(async () => {
+      const remoteClientId = Math.max(1, awareness.clientID + 1)
+      awareness.getStates().set(remoteClientId, {
+        user: { name: 'kiiirtan', color: USER_COLORS[1], member_id: 'm_peer' },
+        selection: { head: remoteRel, anchor: remoteRel },
+      })
+      awareness.emit('change', [{ added: [remoteClientId], updated: [], removed: [] }, 'remote'])
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+    mockState.setPosition.mockClear()
+
+    // Local presses Enter on line 1 -> Y.Text becomes 'abc\n\ndef', shifting peer to line 3,
+    // and local cursor moves to line 2 (NOT bounced to line 3/4!).
+    await act(async () => {
+      ytext.insert(3, '\n')
+      mockState.selections = [{ startLineNumber: 2, endLineNumber: 2 }]
+      mockState.cursorListeners.forEach((cb) => cb())
+      await new Promise((r) => setTimeout(r, 10))
+    })
+
+    expect(mockState.setPosition).not.toHaveBeenCalled()
   })
 })

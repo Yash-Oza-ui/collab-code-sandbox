@@ -3,6 +3,8 @@ import type { RosterMember } from './awarenessWs'
 import { USER_COLORS } from './userColor'
 import type { WorkspaceModule } from './workspaceApi'
 
+export const LINE_LOCK_INACTIVITY_MS = 10_000
+
 export interface RemoteCursorEntry {
   clientId: number
   memberId: string
@@ -14,6 +16,7 @@ export interface RemoteCursorEntry {
   startLine: number
   endLine: number
   remoteSince?: number
+  remoteLastActiveAt?: number
 }
 
 export interface LineLockPeer {
@@ -115,7 +118,7 @@ export function collectRemoteCursors({
         : member.permissions?.can_edit !== false)
 
     const peerLineLock = (
-      state as { line_lock?: { startLine?: number; endLine?: number; since?: number } }
+      state as { line_lock?: { startLine?: number; endLine?: number; since?: number; lastActiveAt?: number } }
     ).line_lock
 
     entries.push({
@@ -129,15 +132,57 @@ export function collectRemoteCursors({
       startLine,
       endLine,
       remoteSince: typeof peerLineLock?.since === 'number' ? peerLineLock.since : undefined,
+      remoteLastActiveAt: typeof peerLineLock?.lastActiveAt === 'number' ? peerLineLock.lastActiveAt : undefined,
     })
   })
 
   return entries
 }
 
+export interface RemoteActivityRecord {
+  sig: string
+  at: number
+}
+
+/**
+ * Updates per-client activity timestamps and filters out remote cursors that have been
+ * inactive for more than `inactivityMs` (default 10s).
+ */
+export function filterActiveLockCursors(
+  remoteCursors: RemoteCursorEntry[],
+  remoteActivityStates: Map<number, RemoteActivityRecord>,
+  now = Date.now(),
+  inactivityMs = LINE_LOCK_INACTIVITY_MS,
+): RemoteCursorEntry[] {
+  const activeIds = new Set<number>()
+  const result: RemoteCursorEntry[] = []
+
+  for (const cursor of remoteCursors) {
+    if (!cursor.isWriting) continue
+    activeIds.add(cursor.clientId)
+    const sig = `${cursor.headLine}:${cursor.headColumn}:${cursor.remoteLastActiveAt ?? ''}`
+    const prev = remoteActivityStates.get(cursor.clientId)
+    if (!prev || prev.sig !== sig) {
+      remoteActivityStates.set(cursor.clientId, { sig, at: now })
+    }
+    const lastActive = remoteActivityStates.get(cursor.clientId)!.at
+    if (now - lastActive <= inactivityMs) {
+      result.push(cursor)
+    }
+  }
+
+  for (const existingId of Array.from(remoteActivityStates.keys())) {
+    if (!activeIds.has(existingId)) {
+      remoteActivityStates.delete(existingId)
+    }
+  }
+
+  return result
+}
+
 /**
  * Updates per-client line-entry timestamps and returns the blocking remote peer if any
- * line in the local selection is already occupied by an editing peer.
+ * line in the local selection is already occupied by an active editing peer.
  *
  * Uses first-on-line timestamp (with clientID tie-breaker) so two peers on the same line
  * never deadlock each other.
@@ -149,6 +194,8 @@ export function resolveLineLock(
   localLineState: LinePresenceRecord,
   remoteLineStates: Map<number, LinePresenceRecord>,
   now = Date.now(),
+  localLastActiveAt = now,
+  inactivityMs = LINE_LOCK_INACTIVITY_MS,
 ): LineLockPeer | null {
   if (localSelections.length === 0) return null
 
@@ -177,6 +224,8 @@ export function resolveLineLock(
     localLineState.since = now
   }
 
+  const localIsInactive = now - localLastActiveAt > inactivityMs
+
   for (const cursor of remoteCursors) {
     if (!cursor.isWriting) continue
     for (const sel of localSelections) {
@@ -185,6 +234,7 @@ export function resolveLineLock(
       if (cursor.startLine <= selEnd && cursor.endLine >= selStart) {
         const peerSince = remoteLineStates.get(cursor.clientId)?.since ?? now
         const peerOwnsLine =
+          localIsInactive ||
           peerSince < localLineState.since ||
           (peerSince === localLineState.since && cursor.clientId < localClientId)
         if (peerOwnsLine) {

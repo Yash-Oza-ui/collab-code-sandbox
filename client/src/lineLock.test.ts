@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import {
   collectRemoteCursors,
+  filterActiveLockCursors,
   findEditingPeerOnLine,
   findNearestUnlockedLine,
+  LINE_LOCK_INACTIVITY_MS,
   resolveLineLock,
   type LinePresenceRecord,
+  type RemoteActivityRecord,
 } from './lineLock'
 import { USER_COLORS } from './userColor'
 import type { RosterMember } from './awarenessWs'
@@ -143,5 +146,32 @@ describe('lineLock', () => {
 
     const oneLineCursors = [{ ...cursors[0], headLine: 1, startLine: 1, endLine: 1 }]
     expect(findNearestUnlockedLine(1, 1, oneLineCursors, 1)).toBeNull()
+  })
+
+  it('unlocks a line when the remote write cursor is inactive for more than 10 seconds', () => {
+    const activityStates = new Map<number, RemoteActivityRecord>()
+    const cursors = [
+      {
+        clientId: 2,
+        memberId: 'm_peer',
+        displayName: 'oza',
+        colorIndex: 1,
+        isWriting: true,
+        headLine: 1,
+        headColumn: 4,
+        startLine: 1,
+        endLine: 1,
+        remoteLastActiveAt: 1000,
+      },
+    ]
+
+    expect(filterActiveLockCursors(cursors, activityStates, 1000)).toHaveLength(1)
+    expect(filterActiveLockCursors(cursors, activityStates, 1000 + LINE_LOCK_INACTIVITY_MS)).toHaveLength(1)
+    // Inactive > 10s -> line is unlocked
+    expect(filterActiveLockCursors(cursors, activityStates, 1000 + LINE_LOCK_INACTIVITY_MS + 1)).toHaveLength(0)
+
+    // Typing / moving cursor updates activity -> locked again
+    const moved = [{ ...cursors[0], headColumn: 5, remoteLastActiveAt: 12000 }]
+    expect(filterActiveLockCursors(moved, activityStates, 12000)).toHaveLength(1)
   })
 })
