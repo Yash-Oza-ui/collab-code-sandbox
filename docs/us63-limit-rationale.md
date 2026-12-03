@@ -60,12 +60,24 @@ T-21 (keeping deleted content in Yjs documents) recorded its measurements in `do
 
 ## Final-Host Verification
 
-These are development-machine measurements, not final deployment results.
+The measurements above were taken on a development machine. US-31 repeated them on the final host (the deployed sync-service on the Azure VM, `main` at `9a973f6`) on 2026-12-03. The full table is in `docs/us31-final-host-latency.md`, and the raw files are in `docs/us31-final-host/2026-12-03/`.
 
-US-31 is responsible for repeating the load tests on the final deployment host and verifying that the supported room capacity of ten members rejects an additional join with `ROOM_FULL`.
+Limit values in force on the final host: people per room **10**, modules per Open room **10**, saved-module size **1,048,576 bytes**. These are the defaults; no host value was changed.
+
+| Scenario on the final host | Members | Modules | p95 Latency | NFR1 Target | Result |
+|---|---:|---:|---:|---:|---|
+| T1-P (Pair Room) | 10 | Not applicable | 52.19 ms | 200 ms | PASS |
+| T1-O (Open Room) | 10 | 5 | 51.66 ms | 200 ms | PASS |
+| T1-O, nine modules (nearest measurable case to ten) | 10 | 9 | 65.53 ms | 200 ms | PASS |
+| T1-O, ten modules | 10 | 10 | Not measurable (no reader) | 200 ms | Ten modules created and approved |
+
+- **People limit:** in every 10-user run, 10 people joined and the eleventh join was refused with `ROOM_FULL` (harness `room_full_check.status: "ENFORCED"`). `us63-room-limits.mjs` against the final host also passed: eleventh join refused, a reconnect from the same session accepted and counted once, and the Host returning with the owner token accepted.
+- **Module count:** ten modules were requested and approved. `us63-room-limits.mjs` got `LIMIT_REACHED` on creation and on approval past ten, and the refused request stayed pending.
+- **Module size:** `us63-module-size-limit.mjs` against the final host: a save of exactly 1,048,576 bytes was stored; one byte over was refused with `LIMIT_REACHED`, and the old version stayed.
+- **Ten modules:** the harness gives each module to one user, so with ten modules and ten users nobody is left to read, and latency cannot be measured without changing the harness. Nine modules with nine typists met NFR1 (p95 65.53 ms), so the module-count default of 10 stays.
 
 ## Follow-ups (not blocking US-63)
 
-- A T1-O run at ten modules, to confirm the provisional module-count default of 10.
+- A T1-O run at ten modules, to confirm the provisional module-count default of 10. US-31 created and approved ten modules on the final host and measured nine (section "Final-Host Verification"). A latency figure at exactly ten modules and ten users needs a reader, which the unchanged harness does not have.
 - T-21: when the Sprint 6 `gc` decision is made (`docs/decisions/t21-yjs-gc.md`), check the 1 MiB size default against the document-state growth T-21 measured.
-- US-31: repeat these runs on the final deployment host.
+- US-31: repeat these runs on the final deployment host. Done on 2026-12-03 (see "Final-Host Verification").

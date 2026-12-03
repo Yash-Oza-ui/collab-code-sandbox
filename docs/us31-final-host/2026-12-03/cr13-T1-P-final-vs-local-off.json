@@ -1,0 +1,29 @@
+{
+  "cr13": "cost of the per-edit write-permission check (NFR13 vs NFR1)",
+  "variant": "T1-P",
+  "checks_on": {
+    "samples": 450,
+    "p50_ms": 40.66,
+    "p95_ms": 52.19,
+    "max_ms": 61.63
+  },
+  "checks_off": {
+    "samples": 450,
+    "p50_ms": 3.11,
+    "p95_ms": 5.25,
+    "max_ms": 6.8
+  },
+  "check_cost_ms": {
+    "p50": 37.55,
+    "p95": 46.94
+  },
+  "nfr1_met_with_checks_on": true,
+  "nfr13_note": "NFR13 is verified only when NFR1 (p95 < 200 ms) holds with the check ON. Modes are server-verified.",
+  "machine": {
+    "platform": "Windows_NT 10.0.26300",
+    "arch": "x64",
+    "cpus": 16,
+    "node": "v24.16.0"
+  },
+  "ran_at": "2026-12-03T11:32:03.067Z"
+}
