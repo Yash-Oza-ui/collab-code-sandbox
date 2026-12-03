@@ -69,13 +69,13 @@ def test_evaluation_failing_input_429_partial_and_cap(monkeypatch):
 
 def test_evaluation_failing_input_edge_case_skip_unknown_bounds():
     cases,skipped=target.edge_cases("import sys\nprint(sys.stdin.read().split())")
-    assert cases==["","1","1 1","1 2 3","10 -5 20"]
+    assert cases==["","1","0","-1","1 1","1 2 3","10 -5 20"]
     assert "maximum_bounds (not supplied)" in skipped
     assert "10 -5 20" in cases
     simpler,unknown=target.edge_cases("print(1)")
-    assert simpler==["","1"]
+    assert simpler==["","1","0","-1"]
     assert "duplicates (format not supplied)" in unknown
-    assert "negative_values (format not supplied)" in unknown
+    assert "-1" in simpler
 
 def test_evaluation_failing_input_harness_never_executes_source(monkeypatch):
     monkeypatch.setattr("task3_evaluation.send",lambda *args:(

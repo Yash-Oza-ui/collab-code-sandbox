@@ -38,6 +38,9 @@ public class AnalysisService {
 
     private static final Logger log = LoggerFactory.getLogger(AnalysisService.class);
 
+    @org.springframework.beans.factory.annotation.Value("${app.internal.token:${app.sync-service.internal-token:}}")
+    private String internalApiToken = "";
+
     private final AnalysisProperties properties;
     private final RoomBroadcastService broadcastService;
     private final ObjectMapper objectMapper;
@@ -192,12 +195,14 @@ public class AnalysisService {
 
             byte[] jsonBytes = objectMapper.writeValueAsBytes(requestBody);
 
-            HttpRequest httpRequest = HttpRequest.newBuilder()
+            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(targetUrl))
                     .timeout(Duration.ofSeconds(timeoutSeconds))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes))
-                    .build();
+                    .header("Content-Type", "application/json");
+            if ("failing_input".equals(safeTask) && internalApiToken != null && !internalApiToken.isBlank()) {
+                requestBuilder.header("X-Internal-Token", internalApiToken);
+            }
+            HttpRequest httpRequest = requestBuilder.POST(HttpRequest.BodyPublishers.ofByteArray(jsonBytes)).build();
 
             // Execute HTTP request with bounded wait
             HttpResponse<String> response;
@@ -300,7 +305,8 @@ public class AnalysisService {
                 }
             }
 
-            if (errorCode != null && !errorCode.isBlank()) {
+            boolean deterministic = "failing_input".equals(task) && resultPayload.get("failure_found") instanceof Boolean;
+            if (!deterministic && errorCode != null && !errorCode.isBlank()) {
                 // Blocked AI step -> produce fallback message (FR40.5, US-78)
                 String fallbackMsg = FallbackMessageMapper.getFallbackMessage(errorCode);
                 return emitFallbackOnce(
@@ -315,13 +321,18 @@ public class AnalysisService {
                             ? "Crash explained: " + sum
                             : "Analysis completed successfully.");
 
+                if (deterministic) {
+                    msg = Boolean.TRUE.equals(resultPayload.get("failure_found"))
+                            ? "Found a failing input."
+                            : "No failing input found in the tested inputs; correctness is not proven.";
+                }
                 AnalysisResultMessage message = new AnalysisResultMessage(
                         requestId,
                         analysisId,
                         roomId,
                         task,
                         "ok",
-                        new AnalysisResultMessage.AIStep(aiStatus, null),
+                        new AnalysisResultMessage.AIStep(aiStatus, deterministic ? errorCode : null),
                         resultPayload,
                         msg
                 );

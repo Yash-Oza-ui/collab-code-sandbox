@@ -133,7 +133,12 @@ public class AnalysisController {
         }
 
         // Extract code content
-        String code = resolveCode(req);
+        boolean failingInput = "failing_input".equalsIgnoreCase(req.getTask());
+        Map<String, Object> workspace = failingInput ? resolveFailingWorkspace(req) : Collections.emptyMap();
+        String code = workspace.isEmpty() ? resolveCode(req) : (String) workspace.get("code");
+        if (failingInput && (code == null || code.isBlank())) {
+            throw new InvalidRequestException(req.getRequest_id(), "Write some code first before searching for failing inputs.");
+        }
 
         // Visibility matching mode
         String mode = (lookup.getMode() != null) ? lookup.getMode().toLowerCase() : "pair";
@@ -170,6 +175,12 @@ public class AnalysisController {
             currentRun.put("peak_memory_mb", runResp.getPeak_memory_mb());
             currentRun.put("code", code);
             taskPayload.put("current_run", currentRun);
+        } else if (failingInput) {
+            taskPayload.put("code", code);
+            taskPayload.putAll(workspace);
+            if (req.getReference_solution() != null && !req.getReference_solution().isBlank()) {
+                taskPayload.put("reference_solution", req.getReference_solution());
+            }
         } else {
             taskPayload.put("code", code);
             if ("crash_explanation".equals(taskLower) || "crash-explanation".equals(taskLower)) {
@@ -203,6 +214,28 @@ public class AnalysisController {
 
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(new AnalysesResponse(req.getRequest_id(), analysisId));
+    }
+
+    private Map<String, Object> resolveFailingWorkspace(AnalysesRequest req) {
+        RunSource source = req.getSource();
+        if (source == null) return Collections.emptyMap();
+        List<RunFile> files;
+        String entry;
+        if (source instanceof InlineSource inline) {
+            files = inline.getFiles();
+            entry = inline.getEntry();
+        } else if (source instanceof SavedSource saved) {
+            SnapshotResult snapshot = savedVersionReader.readSnapshot(req.getRoom_id(), saved);
+            if (snapshot == null || snapshot.getModules() == null) {
+                throw new InvalidRequestException(req.getRequest_id(), "Workspace snapshot unavailable.");
+            }
+            files = snapshot.getModules().stream().map(m -> new RunFile(m.getName(), m.getContent())).toList();
+            entry = snapshot.getEntry();
+        } else {
+            throw new InvalidRequestException(req.getRequest_id(), "Invalid workspace source.");
+        }
+        RunFile entryFile = BatchWorkspaceValidator.validate(req.getRequest_id(), req.getLanguage(), files, entry);
+        return Map.of("files", files, "entry", entry, "code", entryFile.getContent());
     }
 
     private String resolveCode(AnalysesRequest req) {
