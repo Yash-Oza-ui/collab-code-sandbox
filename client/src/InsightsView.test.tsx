@@ -222,4 +222,231 @@ describe('Screen 5 InsightsView', () => {
     )
     expect(container.querySelector('[data-testid="insight-action-crash"]')?.textContent).toContain('Explain and suggest a fix with AI')
   })
+
+  it('persists controlled consent across remounts, sends rules_first flags, renders real medians, and hides fake sample bars on error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r3', analysis_id: 'a3', status: 'accepted' }),
+    })
+
+    let persistedConsent = false
+    const onConsentChange = vi.fn((next: boolean) => {
+      persistedConsent = next
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{}}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-456'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-measure"]') as HTMLButtonElement).click()
+    })
+    expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string)).toMatchObject({
+      task: 'complexity',
+      consent: false,
+      rules_first: true,
+    })
+
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insight-action-complexity"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      ;(container.querySelector('[data-testid="insights-allow-consent"]') as HTMLButtonElement).click()
+    })
+    expect(onConsentChange).toHaveBeenCalledWith(true)
+    expect(persistedConsent).toBe(true)
+    expect(JSON.parse((fetchMock.mock.calls[1]?.[1] as RequestInit).body as string)).toMatchObject({
+      task: 'complexity',
+      consent: true,
+      rules_first: false,
+    })
+
+    // Simulate closing and reopening Insights with persisted session consent and real medians result
+    await act(async () => {
+      root?.unmount()
+    })
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{
+            reqReal: {
+              type: 'analysis-result',
+              request_id: 'reqReal',
+              analysis_id: 'ar1',
+              room_id: 'room-insights-4',
+              task: 'complexity',
+              status: 'ok',
+              ai_step: { status: 'ok', error_code: null },
+              message: 'Time complexity estimated as O(n^2).',
+              result: {
+                estimated_complexity: 'O(n^2)',
+                growth_rate: 2.01,
+                r2_score: 0.998,
+                medians: { '100': 4.2, '200': 16.5, '400': 65.0 },
+                suggested_fix: 'print(n * n)',
+                patch_runtime_ms: 2.1,
+                original_runtime_ms: 65.0,
+              },
+            },
+          }}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-456'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="insights-consent-toggle"]')?.textContent).toBe('Withdraw consent')
+    expect(container.textContent).toContain('n = 100')
+    expect(container.textContent).toContain('4.2 ms')
+    expect(container.textContent).toContain('Verified: 2 ms instead of 65 ms')
+    expect(container.querySelector('[data-testid="insight-action-measure"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="insight-action-complexity"]')).not.toBeNull()
+
+    // Fallback error without measurements must NOT show hardcoded 1,000 -> 4 ms sample bars
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-4"
+          language="python"
+          getCode={() => 'bad syntax'}
+          roomAiEnabled={true}
+          consent={persistedConsent}
+          onConsentChange={onConsentChange}
+          activeRun={null}
+          analysisResults={{
+            reqErr: {
+              type: 'analysis-result',
+              request_id: 'reqErr',
+              analysis_id: 'ar2',
+              room_id: 'room-insights-4',
+              task: 'complexity',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'PROVIDER_ERROR' },
+              message: 'AI analysis could not be completed right now.',
+              result: {},
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('Could not estimate time complexity')
+    expect(container.textContent).not.toContain('n = 1,000')
+  })
+
+  it('does not claim Verified when backend reports verified: false with patch_runtime_ms', () => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-5"
+          language="python"
+          getCode={() => 'print(1)'}
+          roomAiEnabled={true}
+          consent={true}
+          activeRun={null}
+          analysisResults={{
+            reqUnverified: {
+              type: 'analysis-result',
+              request_id: 'reqUnverified',
+              analysis_id: 'ar3',
+              room_id: 'room-insights-5',
+              task: 'complexity',
+              status: 'ok',
+              ai_step: { status: 'ok', error_code: null },
+              message: 'Time complexity estimated as O(1).',
+              result: {
+                estimated_complexity: 'O(1)',
+                growth_rate: 0.0,
+                medians: { '100': 17.0, '200': 17.2, '400': 17.1 },
+                suggested_fix: 'print(2)',
+                verified: false,
+                original_runtime_ms: 17.1,
+                patch_runtime_ms: 17.0,
+                verification_reason: 'Output mismatch on input \'100\': fix produced different output than original code.',
+              },
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Verified:')
+    expect(container.textContent).toContain("Output mismatch on input '100'")
+  })
+
+  it('does not show Estimated complexity: O(1) when fit is poor and nested_loops rule fired', () => {
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-insights-6"
+          language="python"
+          getCode={() => 'for i in range(n):\n  for j in range(n):\n    pass'}
+          roomAiEnabled={true}
+          consent={false}
+          activeRun={null}
+          analysisResults={{
+            reqPoorFit: {
+              type: 'analysis-result',
+              request_id: 'reqPoorFit',
+              analysis_id: 'ar4',
+              room_id: 'room-insights-6',
+              task: 'complexity',
+              status: 'fallback',
+              ai_step: { status: 'skipped', error_code: 'CONSENT_MISSING' },
+              message: 'AI analysis is unavailable because AI consent is turned off.',
+              result: {
+                estimated_complexity: 'O(1)',
+                growth_rate: -0.02,
+                r2_score: 0.357,
+                is_poor_fit: true,
+                medians: { '100': 18.0, '200': 17.0, '400': 17.0 },
+                slow_patterns: [
+                  {
+                    pattern: 'nested_loops',
+                    line: 2,
+                    message: 'Nested loop detected at line 2: potential quadratic time complexity O(n^2).',
+                  },
+                ],
+              },
+            },
+          }}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(container.textContent).not.toContain('Estimated complexity: O(1)')
+    expect(container.textContent).toContain('Potential complexity: O(n^2)')
+  })
 })

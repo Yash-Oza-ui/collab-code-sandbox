@@ -125,6 +125,7 @@ class ComplexityResponse(BaseModel):
     timeout_at_size: Optional[int] = None
     is_poor_fit: Optional[bool] = None
     message: Optional[str] = None
+    medians: dict[str, float] = Field(default_factory=dict)
     slow_patterns: list[SlowPatternItem] = Field(default_factory=list)
     ai_step: AIStepResponse
 
@@ -269,6 +270,139 @@ def _measurement_result_to_orig_error(
     return None
 
 
+def _extract_probe_runtimes(meas_res: InternalMeasurementResult) -> tuple[bool, bool, dict[str, float]]:
+    """Return (failed, timed_out, {input_str: median_ms}) from a lightweight probe measurement."""
+    item_failed, _, item_timed_out, _ = _inspect_completed_runs(meas_res.completed_runs)
+    if meas_res.refused or meas_res.failed or item_failed:
+        return True, False, {}
+    runtimes_by_input: dict[str, float] = {}
+    for item in meas_res.completed_runs:
+        item_to, item_fl, _ = evaluate_run_item_status(item)
+        if item_fl:
+            return True, False, runtimes_by_input
+        if not item_to and item.runtimes_ms:
+            valid = [max(0.0, float(t)) for t in item.runtimes_ms if t is not None]
+            if valid:
+                runtimes_by_input[item.input] = float(np.median(valid))
+    return False, bool(meas_res.timed_out or item_timed_out), runtimes_by_input
+
+
+async def _maybe_scale_measurements_above_startup_noise(
+    runner: Any,
+    payload: ComplexityRequest,
+    repeats: int,
+    initial_meas_res: InternalMeasurementResult,
+    initial_metrics: ComplexityFitResult,
+) -> tuple[Optional[InternalMeasurementResult], Optional[ComplexityFitResult], Optional[list[str]]]:
+    """Scale up input sizes when default [100, 200, 400] runs are dominated by process startup overhead."""
+    if not initial_metrics.can_estimate or not initial_metrics.medians:
+        return None, None, None
+
+    max_med = max(initial_metrics.medians.values())
+    if max_med >= 80.0:
+        return None, None, None
+
+    has_slow_patterns = bool(detect_slow_patterns(payload.code, language=payload.language))
+    growth = initial_metrics.growth_rate if initial_metrics.growth_rate is not None else 0.0
+    if not initial_metrics.is_poor_fit and growth >= 0.2 and not (has_slow_patterns and growth < 1.8):
+        return None, None, None
+
+    # Probe 1: 2 single-repeat runs at [1000, 2500] to safely locate compute-dominated regime.
+    try:
+        probe1 = await runner.run_measurement(
+            request_id=f"{payload.request_id}-probe1",
+            room_id=payload.room_id,
+            language=payload.language,
+            code=payload.code,
+            inputs=["1000", "2500"],
+            repeats=1,
+        )
+    except Exception:
+        return None, None, None
+
+    p1_failed, p1_timed_out, p1_times = _extract_probe_runtimes(probe1)
+    if p1_failed:
+        return None, None, None
+
+    target_inputs: Optional[list[str]] = None
+    if p1_timed_out:
+        t_1000 = p1_times.get("1000")
+        if t_1000 is not None and t_1000 < 1500.0:
+            target_inputs = ["500", "1000", "2000"]
+        else:
+            return None, None, None
+    else:
+        t_2500 = p1_times.get("2500", 0.0)
+        if t_2500 >= 1500.0:
+            target_inputs = ["500", "1000", "2000"]
+        elif t_2500 >= 450.0:
+            target_inputs = ["1000", "2000", "4000"]
+        elif t_2500 >= 120.0:
+            target_inputs = ["2500", "5000", "10000"]
+        else:
+            # Still near startup floor; probe [25000, 100000] for O(n)/O(n log n) or fast compiled code.
+            try:
+                probe2 = await runner.run_measurement(
+                    request_id=f"{payload.request_id}-probe2",
+                    room_id=payload.room_id,
+                    language=payload.language,
+                    code=payload.code,
+                    inputs=["25000", "100000"],
+                    repeats=1,
+                )
+            except Exception:
+                return None, None, None
+
+            p2_failed, p2_timed_out, p2_times = _extract_probe_runtimes(probe2)
+            if p2_failed:
+                return None, None, None
+            if p2_timed_out:
+                t_25k = p2_times.get("25000")
+                if t_25k is not None and t_25k < 1500.0:
+                    target_inputs = ["5000", "10000", "20000"]
+                else:
+                    target_inputs = ["2500", "5000", "10000"]
+            else:
+                t_100k = p2_times.get("100000", 0.0)
+                if t_100k >= 800.0:
+                    target_inputs = ["25000", "50000", "100000"]
+                elif t_100k >= 120.0:
+                    target_inputs = ["100000", "200000", "400000"]
+                elif t_100k >= 35.0:
+                    target_inputs = ["200000", "400000", "800000"]
+                else:
+                    target_inputs = ["1000000", "2000000", "4000000"]
+
+    if not target_inputs:
+        return None, None, None
+
+    try:
+        scaled_res = await runner.run_measurement(
+            request_id=f"{payload.request_id}-scaled",
+            room_id=payload.room_id,
+            language=payload.language,
+            code=payload.code,
+            inputs=target_inputs,
+            repeats=repeats,
+        )
+    except Exception:
+        return None, None, None
+
+    s_failed, s_timed_out, _ = _extract_probe_runtimes(scaled_res)
+    if s_failed or s_timed_out or scaled_res.incomplete:
+        return None, None, None
+
+    scaled_metrics = fit_complexity_curve(
+        measurements=scaled_res.measurements,
+        time_limit_ms=getattr(settings, "COMPLEXITY_TIMEOUT_MS", 5000.0),
+        r2_threshold=getattr(settings, "COMPLEXITY_R2_POOR_FIT_THRESHOLD", 0.85),
+    )
+    if not scaled_metrics.can_estimate:
+        return None, None, None
+
+    return scaled_res, scaled_metrics, target_inputs
+
+
 @router.post("/analyses/complexity", response_model=ComplexityResponse)
 async def analyze_complexity(payload: ComplexityRequest, request: Request) -> ComplexityResponse:
     """Analyze time complexity using rules-first static analysis and central method chain (US-17, US-65..US-67, US-77, FR12.3, FR40.3)."""
@@ -286,11 +420,17 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
     measurements = payload.measurements
     orig_completed_runs = []
     step1_meas_res: Optional[InternalMeasurementResult] = None
+    base_n = payload.base_input_size or getattr(settings, "COMPLEXITY_BASE_INPUT_SIZE", 100)
+    repeats = payload.repeats or getattr(settings, "COMPLEXITY_DEFAULT_REPEATS", 3)
+    effective_inputs = payload.inputs or [str(base_n), str(base_n * 2), str(base_n * 4)]
+    use_adaptive_scaling = (
+        not measurements
+        and "inputs" not in payload.model_fields_set
+        and "base_input_size" not in payload.model_fields_set
+    )
 
     if not measurements:
-        base_n = payload.base_input_size or getattr(settings, "COMPLEXITY_BASE_INPUT_SIZE", 100)
-        repeats = payload.repeats or getattr(settings, "COMPLEXITY_DEFAULT_REPEATS", 3)
-        inputs = payload.inputs or [str(base_n), str(base_n * 2), str(base_n * 4)]
+        inputs = effective_inputs
 
         # Pre-validate 10-run per-request limit before dispatching (US-64, NFR14)
         total_runs_requested = len(inputs) * repeats
@@ -387,6 +527,21 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         timed_out_size=timed_out_size,
     )
 
+    if use_adaptive_scaling and step1_meas_res is not None:
+        scaled_res, scaled_metrics, scaled_inputs = await _maybe_scale_measurements_above_startup_noise(
+            runner=get_measurement_runner(),
+            payload=payload,
+            repeats=repeats,
+            initial_meas_res=step1_meas_res,
+            initial_metrics=comp_metrics,
+        )
+        if scaled_res is not None and scaled_metrics is not None and scaled_inputs is not None:
+            step1_meas_res = scaled_res
+            orig_completed_runs = scaled_res.completed_runs
+            measurements = scaled_res.measurements
+            comp_metrics = scaled_metrics
+            effective_inputs = scaled_inputs
+
     # 2. Rules-First Static Analysis via Central Method Chain (US-77, US-67, FR40.3)
     rules_first = (
         payload.rules_first is not False
@@ -421,9 +576,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         if ai_step.get("error_code") not in ("CONSENT_MISSING", "AI_DISABLED") and not ai_step.get("suggested_fix"):
             ai_step["suggested_fix"] = candidate_fix
 
-        base_n = payload.base_input_size or getattr(settings, "COMPLEXITY_BASE_INPUT_SIZE", 100)
-        meas_inputs = payload.inputs or [str(base_n), str(base_n * 2), str(base_n * 4)]
-        repeats = payload.repeats or getattr(settings, "COMPLEXITY_DEFAULT_REPEATS", 3)
+        meas_inputs = effective_inputs
         runner = get_measurement_runner()
 
         orig_error: Optional[FixVerificationResult] = None
@@ -509,6 +662,7 @@ async def analyze_complexity(payload: ComplexityRequest, request: Request) -> Co
         timeout_at_size=comp_metrics.timeout_at_size,
         is_poor_fit=comp_metrics.is_poor_fit,
         message=comp_metrics.message,
+        medians={str(k): v for k, v in comp_metrics.medians.items()},
         slow_patterns=slow_patterns_list,
         ai_step=AIStepResponse(
             status=ai_step["status"],

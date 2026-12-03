@@ -162,4 +162,40 @@ class AnalysisControllerTest {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
     }
+
+    @Test
+    @DisplayName("Optional rules_first flag is forwarded in analysis payload")
+    void testRulesFirstForwarded() throws Exception {
+        String reqId = UUID.randomUUID().toString();
+        PermissionLookupResult permission = new PermissionLookupResult(
+                "mem-123", "User", "editor", "pair", "python", true, null, true
+        );
+        when(permissionLookupService.lookup("room-123", "sess-abc")).thenReturn(permission);
+        when(analysisService.performAnalysisAsync(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        String body = String.format("""
+                {
+                  "request_id": "%s",
+                  "room_id": "room-123",
+                  "task": "complexity",
+                  "language": "python",
+                  "consent": true,
+                  "rules_first": false,
+                  "code": "for i in range(n): pass"
+                }
+                """, reqId);
+
+        mockMvc.perform(post("/v1/analyses")
+                        .header("X-Session-Id", "sess-abc")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isAccepted());
+
+        verify(analysisService).performAnalysisAsync(
+                eq(reqId), any(), eq("room-123"), eq("sess-abc"), eq("room"),
+                eq("complexity"), eq("python"), eq(true), eq(true),
+                org.mockito.ArgumentMatchers.argThat(map -> Boolean.FALSE.equals(map.get("rules_first")))
+        );
+    }
 }

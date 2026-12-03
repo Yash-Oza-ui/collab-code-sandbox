@@ -13,6 +13,10 @@
     "timeout_at_size": { "type": ["integer", "null"] },
     "is_poor_fit": { "type": ["boolean", "null"] },
     "message": { "type": ["string", "null"] },
+    "medians": {
+      "type": "object",
+      "additionalProperties": { "type": "number" }
+    },
     "slow_patterns": {
       "type": "array",
       "items": {
