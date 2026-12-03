@@ -92,6 +92,7 @@ import {
 import { pickUserColor, USER_COLORS } from './userColor'
 import { config } from './config'
 import { ensureLineAttribution } from './lineAttribution'
+import { clearYMonacoRemoteDecorations, createModuleScopedAwareness } from './openModeCursors'
 import GitHubImportModal, { type GitHubImportSubmitPayload } from './GitHubImportModal'
 import {
   fetchGitHubSession,
@@ -393,10 +394,22 @@ export default function RoomPage(props: RoomPageProps = {}) {
       const selection = (
         state as AwarenessUserState & {
           selection?: { head?: Y.RelativePosition }
+          module_id?: string
         }
       ).selection
 
       if (!user?.name || !user.color || !selection?.head) return
+
+      // Open mode: a selection belongs to the module its owner published it for. A state that names
+      // no module (an older client) is still resolved against the shown module's document below.
+      const peerModuleId = (state as { module_id?: unknown }).module_id
+      if (
+        roomModeRef.current?.mode === 'open' &&
+        typeof peerModuleId === 'string' &&
+        peerModuleId !== activeModuleIdRef.current
+      ) {
+        return
+      }
 
       const member = rosterRef.current.find(
         (entry) => entry.member_id === user.member_id,
@@ -553,7 +566,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
             targetDoc.getText('monaco'),
             createdModel,
             new Set([editor]),
-            awareness,
+            createModuleScopedAwareness(awareness, effectiveModuleId),
           )
           entry = { model: createdModel, binding: createdBinding }
           moduleBindingsRef.current.set(effectiveModuleId, entry)
@@ -563,6 +576,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
         authorDocRef.current = targetDoc
         ensureLineAttribution(targetDoc, () => myMemberIdRef.current)
+        if (bindingRef.current) {
+          // The binding made before any module existed (default model + main doc) is not used in
+          // Open mode. Left alive, it keeps publishing selections for the wrong document.
+          const placeholderModel = bindingRef.current.monacoModel
+          bindingRef.current.destroy()
+          bindingRef.current = null
+          clearYMonacoRemoteDecorations(placeholderModel)
+        }
         if (oldModel !== entry.model) {
           if (
             oldModel &&
@@ -578,7 +599,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
             }
             authorDecorationsRef.current = []
           }
+          // Leaving a module: take our cursor out of it, and wipe the remote carets y-monaco left on it.
+          awareness.setLocalStateField('selection', null)
+          clearYMonacoRemoteDecorations(oldModel)
+          clearYMonacoRemoteDecorations(entry.model)
           editor.setModel(entry.model)
+          // y-monaco redraws remote carets only on an awareness change; fire one so the module
+          // just opened shows its current collaborators straight away.
+          awareness.emit('change', [{ added: [], updated: [], removed: [] }, 'module-switch'])
         }
 
         const savedViewState = moduleViewStatesRef.current.get(effectiveModuleId)
@@ -1658,6 +1686,44 @@ export default function RoomPage(props: RoomPageProps = {}) {
     [roomId, wsOptions, getModuleDoc],
   )
 
+  // Ctrl+S / Cmd+S saves the open module (Open mode only), like the Save button. The browser's own
+  // "Save page" dialog is suppressed in Open mode even when there is nothing to save, so a habitual
+  // Ctrl+S never pops it up in the middle of a session. Read through a ref so the listener is
+  // attached once and always sees the current module, permissions and saving state.
+  const saveShortcutRef = useRef<{ active: boolean; moduleId: string | null }>({
+    active: false,
+    moduleId: null,
+  })
+  const saveShortcutHandlerRef = useRef(handleSaveModule)
+  useEffect(() => {
+    saveShortcutHandlerRef.current = handleSaveModule
+    saveShortcutRef.current = {
+      active: joinStatus === 'joined' && roomMode?.mode === 'open',
+      moduleId:
+        !isObserver &&
+        isModuleWriter &&
+        activeModule &&
+        !activeModule.pending &&
+        activeModule.dirty &&
+        savingModuleId === null
+          ? activeModule.module_id
+          : null,
+    }
+  }, [handleSaveModule, joinStatus, roomMode?.mode, isObserver, isModuleWriter, activeModule, savingModuleId])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      if (event.key?.toLowerCase() !== 's' && event.code !== 'KeyS') return
+      const { active, moduleId } = saveShortcutRef.current
+      if (!active) return
+      event.preventDefault()
+      if (event.repeat || !moduleId) return
+      void saveShortcutHandlerRef.current(moduleId)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const handleRequestModule = useCallback(
     async (name: string) => {
       if (!roomId) return
@@ -2632,6 +2698,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
                       type="button"
                       className={`btn editor-save-pill ${activeModule.dirty ? 'is-dirty' : 'is-clean'}`}
                       data-testid="editor-save-button"
+                      title="Save (Ctrl+S)"
                       disabled={!activeModule.dirty || savingModuleId === activeModule.module_id}
                       onClick={() => void handleSaveModule(activeModule.module_id)}
                     >
