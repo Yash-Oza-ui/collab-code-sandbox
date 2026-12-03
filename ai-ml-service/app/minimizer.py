@@ -132,7 +132,7 @@ async def minimize_failure(
             # A reference-backed batch is now tested with each authoritative
             # reference result as its expected output, rejecting invalid inputs.
             rows, stopped = await sandbox_batch(payload, budget, payload.code, group,
-                                                expected=expected)
+                                                expected=expected, candidate=True)
             batches += 1
             tests += len(rows)
             for i, row in enumerate(rows):

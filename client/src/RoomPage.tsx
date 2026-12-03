@@ -3768,6 +3768,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           roomId={roomId || ''}
           language={isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage}
           getCode={() => getActiveDoc()?.getText('monaco').toString() ?? ''}
+          failingInputSource={isOpenMode ? { kind: 'saved', target: 'entry', module_ids: 'all' } : undefined}
           stdin={isOpenMode ? openStdin : pairStdin}
           consent={aiConsent}
           onConsentChange={setAiConsent}

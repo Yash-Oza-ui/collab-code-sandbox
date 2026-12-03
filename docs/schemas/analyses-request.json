@@ -58,9 +58,10 @@
             "kind": { "type": "string", "const": "saved" },
             "target": { "type": "string", "const": "entry" },
             "module_ids": {
-              "type": "array",
-              "minItems": 1,
-              "items": { "type": "string", "minLength": 1 }
+              "oneOf": [
+                { "const": "all" },
+                { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+              ]
             }
           },
           "required": ["kind", "target"],
@@ -70,7 +71,9 @@
     },
     "run_request_id": { "type": "string", "format": "uuid" },
     "stdin": { "type": "string" },
-    "code": { "type": "string", "minLength": 1 }
+    "code": { "type": "string", "minLength": 1 },
+    "reference_solution": { "type": "string", "minLength": 1, "description": "Optional standalone reference for failing_input." },
+    "rules_first": { "type": "boolean" }
   },
   "required": ["request_id", "room_id", "task", "language", "consent"],
   "anyOf": [

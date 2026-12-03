@@ -862,8 +862,8 @@ US-72 owns actual input minimization: US-70 preserves the original value in
 
 Set `EXECUTION_SERVICE_URL` to the internal execution-service origin and
 `INTERNAL_API_TOKEN` to the shared internal secret. Additional configurable
-limits: `FAILING_INPUT_MAX_RUNS` (default 8; max 10),
-`FAILING_INPUT_BUDGET_SECONDS` (default/max 20),
+limits: `FAILING_INPUT_MAX_RUNS` (default/max 20 across batches; execution-service still caps each batch at 10),
+`FAILING_INPUT_BUDGET_SECONDS` (default 45; max 60),
 `FAILING_INPUT_HTTP_TIMEOUT_SECONDS` (default 35), and
 `FAILING_INPUT_SCRIPT_MAX_CHARS` (default 4000).
 

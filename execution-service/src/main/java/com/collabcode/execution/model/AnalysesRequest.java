@@ -37,6 +37,11 @@ public class AnalysesRequest {
 
     private String code;
 
+    private String reference_solution;
+
+    public String getReference_solution() { return reference_solution; }
+    public void setReference_solution(String reference_solution) { this.reference_solution = reference_solution; }
+
     private String sanitizer_output;
 
     private Boolean rules_first;
