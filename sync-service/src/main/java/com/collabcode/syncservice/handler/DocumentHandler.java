@@ -380,10 +380,36 @@ public class DocumentHandler extends AbstractWebSocketHandler {
         }
         // Forward only to sessions in the SAME room subscribed to the SAME doc_id
         List<WebSocketSession> others = registry.getOthers(roomId, session);
+        // US-53: relay-authenticated identity accompanies live Open-mode updates.
+        // History/sync step 2 cannot be assigned to the peer retransmitting it.
+        // No Yjs document data is parsed, written to logs or stored (CR13).
+        Room activeRoom = roomStore.get(roomId);
+        boolean liveUpdate = activeRoom != null && activeRoom.getMode() == RoomMode.OPEN
+                && bytes.length > 1 && bytes[0] == YJS_SYNC && bytes[1] == YJS_SYNC_UPDATE;
+        Member updateSender = liveUpdate
+                ? roomService.findMemberBySession(roomId, (String) session.getAttributes().get(ATTR_SESSION_ID))
+                : null;
+        String authorFrame = updateSender == null ? null
+                : objectMapper.writeValueAsString(Map.of(
+                        "type", "doc-update-author", "member_id", updateSender.getMemberId(),
+                        "updated_at", java.time.Instant.now().toString()));
         for (WebSocketSession target : others) {
             Object targetDocId = target.getAttributes().get(ATTR_DOC_ID);
             if (docId != null && docId.equals(targetDocId)) {
-                sendBinaryBytes(target, bytes);
+                if (authorFrame == null) {
+                    sendBinaryBytes(target, bytes);
+                } else {
+                    try {
+                        synchronized (target) {
+                            if (target.isOpen()) {
+                                target.sendMessage(new TextMessage(authorFrame));
+                                target.sendMessage(new BinaryMessage(bytes));
+                            }
+                        }
+                    } catch (IOException e) {
+                        log.warn("Doc: US-53 forwarding failed for wsSession={}", target.getId());
+                    }
+                }
             }
         }
 

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { CollabCodeLogo } from './CollabCodeLogo';
 
-export type PhoneTab = 'code' | 'output' | 'people';
-export type DrawerTab = 'people' | 'history' | 'log' | 'settings' | null;
+export type PhoneTab = 'code' | 'output' | 'module' | 'people';
+export type DrawerTab = 'module' | 'people' | 'history' | 'log' | 'settings' | null;
 
 export interface TopParticipant {
   id: string;
@@ -22,10 +22,13 @@ export interface PairRoomShellProps {
   isExporting?: boolean;
   onLogoClick?: () => void;
   onOpenLog?: () => void;
+  defaultDrawer?: DrawerTab;
+  modulesPane?: ReactNode;
   topActions?: ReactNode;
   bannerPane?: ReactNode;
   codePane: ReactNode;
   outputPane: ReactNode;
+  modulePane?: ReactNode;
   peoplePane?: ReactNode;
   historyPane?: ReactNode;
   logPane?: ReactNode;
@@ -43,17 +46,20 @@ export function PairRoomShell({
   isExporting = false,
   onLogoClick,
   onOpenLog,
+  defaultDrawer = 'people',
+  modulesPane,
   topActions,
   bannerPane,
   codePane,
   outputPane,
+  modulePane,
   peoplePane,
   historyPane,
   logPane,
   settingsPane,
 }: PairRoomShellProps) {
   const [phoneTab, setPhoneTab] = useState<PhoneTab>('code');
-  const [drawer, setDrawer] = useState<DrawerTab>('people');
+  const [drawer, setDrawer] = useState<DrawerTab>(defaultDrawer);
   const [copied, setCopied] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof document !== 'undefined') {
@@ -85,89 +91,108 @@ export function PairRoomShell({
     setTimeout(() => setCopied(false), 2400);
   };
 
+  const isOpenLayout = Boolean(modulesPane || modulePane);
   const drawerTitle =
-    drawer === 'people'
-      ? 'People'
-      : drawer === 'history'
-        ? 'Run history'
-        : drawer === 'log'
-          ? 'Activity log'
-          : 'Room settings';
+    drawer === 'module'
+      ? 'Module'
+      : drawer === 'people'
+        ? 'People'
+        : drawer === 'history'
+          ? 'Run history'
+          : drawer === 'log'
+            ? (isOpenLayout ? 'Activity' : 'Activity log')
+            : 'Room settings';
+
+  const drawerVisibleMobile = phoneTab === 'people' || phoneTab === 'module';
+
+  const railNav = (modulePane || peoplePane || historyPane || logPane || settingsPane) && (
+    <nav
+      className="rail cc-desktop-only"
+      aria-label="Room panels"
+      style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start' }}
+    >
+      <button
+        type="button"
+        onClick={onLogoClick}
+        title="CollabCode Home"
+        style={{ padding: '6px 0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+      >
+        <svg width="30" height="30" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="cc-rail-logo" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#6d28d9" />
+              <stop offset="100%" stopColor="#db2777" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="40" height="40" rx="12" fill="url(#cc-rail-logo)" />
+          <path d="M17 15L10.5 22L17 29" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M27 15L33.5 22L27 29" stroke="#fde68a" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="22" cy="18.5" r="2.2" fill="#ffffff" />
+          <circle cx="22" cy="25.5" r="2.2" fill="#fbcfe8" />
+        </svg>
+      </button>
+
+      {modulePane && (
+        <button type="button" className="rail-btn" data-testid="rail-btn-module" aria-pressed={drawer === 'module'} onClick={() => toggleDrawer('module')}>
+          <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 3h7l4 4v14H7z" />
+            <path d="M14 3v4h4M10 13h5M10 17h5" />
+          </svg>
+          <span>Module</span>
+        </button>
+      )}
+
+      <button type="button" className="rail-btn" aria-pressed={drawer === 'people'} onClick={() => toggleDrawer('people')}>
+        <span style={{ position: 'relative', display: 'inline-flex' }}>
+          <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          {participants.length > 0 && <span className="rail-badge">{participants.length}</span>}
+        </span>
+        <span>People</span>
+      </button>
+
+      <button type="button" className="rail-btn" aria-pressed={drawer === 'history'} onClick={() => toggleDrawer('history')}>
+        <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5M12 7v5l3 2" />
+        </svg>
+        <span>History</span>
+      </button>
+
+      <button type="button" className="rail-btn" aria-pressed={drawer === 'log'} onClick={() => toggleDrawer('log')}>
+        <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 7h16M4 12h16M4 17h10" />
+        </svg>
+        <span>Activity</span>
+      </button>
+
+      <button type="button" className="rail-btn" aria-pressed={drawer === 'settings'} onClick={() => toggleDrawer('settings')}>
+        <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+        </svg>
+        <span>Settings</span>
+      </button>
+
+      {onOpenInsights && (
+        <button type="button" className="rail-btn" onClick={onOpenInsights}>
+          <svg width={isOpenLayout ? 22 : 20} height={isOpenLayout ? 22 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isOpenLayout ? 1.8 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 18h6M10 22h4M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14" />
+          </svg>
+          <span>Insights</span>
+        </button>
+      )}
+    </nav>
+  );
 
   return (
-    <div className="cc-room-shell" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'row' }}>
-      {/* Full-height Left Rail (Desktop) */}
-      {(peoplePane || historyPane || logPane || settingsPane) && (
-        <nav
-          className="rail cc-desktop-only"
-          aria-label="Room panels"
-          style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start' }}
-        >
-          <button
-            type="button"
-            onClick={onLogoClick}
-            title="CollabCode Home"
-            style={{ padding: '6px 0 12px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <svg width="30" height="30" viewBox="0 0 44 44" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="cc-rail-logo" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#6d28d9" />
-                  <stop offset="100%" stopColor="#db2777" />
-                </linearGradient>
-              </defs>
-              <rect x="2" y="2" width="40" height="40" rx="12" fill="url(#cc-rail-logo)" />
-              <path d="M17 15L10.5 22L17 29" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M27 15L33.5 22L27 29" stroke="#fde68a" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-              <circle cx="22" cy="18.5" r="2.2" fill="#ffffff" />
-              <circle cx="22" cy="25.5" r="2.2" fill="#fbcfe8" />
-            </svg>
-          </button>
-
-          <button type="button" className="rail-btn" aria-pressed={drawer === 'people'} onClick={() => toggleDrawer('people')}>
-            <span style={{ position: 'relative', display: 'inline-flex' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
-              </svg>
-              {participants.length > 0 && <span className="rail-badge">{participants.length}</span>}
-            </span>
-            <span>People</span>
-          </button>
-
-          <button type="button" className="rail-btn" aria-pressed={drawer === 'history'} onClick={() => toggleDrawer('history')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-              <path d="M3 3v5h5M12 7v5l3 2" />
-            </svg>
-            <span>History</span>
-          </button>
-
-          <button type="button" className="rail-btn" aria-pressed={drawer === 'log'} onClick={() => toggleDrawer('log')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 7h16M4 12h16M4 17h10" />
-            </svg>
-            <span>Activity</span>
-          </button>
-
-          <button type="button" className="rail-btn" aria-pressed={drawer === 'settings'} onClick={() => toggleDrawer('settings')}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
-            </svg>
-            <span>Settings</span>
-          </button>
-
-          {onOpenInsights && (
-            <button type="button" className="rail-btn" onClick={onOpenInsights}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 18h6M10 22h4M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14" />
-              </svg>
-              <span>Insights</span>
-            </button>
-          )}
-        </nav>
-      )}
+    <div
+      className={`cc-room-shell${isOpenLayout ? ' open-room-shell' : ''}`}
+      style={{ minHeight: '100vh', display: 'flex', flexDirection: 'row' }}
+    >
+      {railNav}
 
       {/* Main Content Area (Top bar + Workspace + Right Drawer) */}
       <div
@@ -205,9 +230,9 @@ export function PairRoomShell({
           </strong>
           <span
             style={{
-              fontSize: 12,
+              fontSize: isOpenLayout ? 13 : 12,
               fontWeight: 600,
-              padding: '3px 10px',
+              padding: isOpenLayout ? '4px 12px' : '3px 10px',
               borderRadius: 999,
               background: 'var(--brandsoft)',
               color: 'var(--brand)',
@@ -272,6 +297,21 @@ export function PairRoomShell({
               </button>
             )}
 
+            {onOpenInsights && (
+              <button
+                type="button"
+                className="btn quiet cc-mobile-only"
+                style={{ width: 36, height: 36, padding: 0 }}
+                onClick={onOpenInsights}
+                title="Insights"
+                aria-label="Insights"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 18h6M10 22h4M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14" />
+                </svg>
+              </button>
+            )}
+
             {onInvite && (
               <button
                 type="button"
@@ -295,27 +335,33 @@ export function PairRoomShell({
         {bannerPane}
 
         <div
-          className="room-main"
+          className={`room-main${isOpenLayout ? ' open-room-main' : ''}`}
           style={{
             flex: 1,
             minHeight: 0,
             display: 'flex',
-            gap: 0,
-            padding: 0,
+            gap: isOpenLayout ? 16 : 0,
+            padding: isOpenLayout ? '6px 20px 20px 14px' : 0,
             alignItems: 'stretch',
             overflow: 'hidden',
           }}
         >
+          {modulesPane && (
+            <div className={`open-modules-pane ${phoneTab !== 'code' ? 'cc-desktop-only' : ''}`}>
+              {modulesPane}
+            </div>
+          )}
+
           <div
-            className={phoneTab === 'people' ? 'cc-desktop-only' : ''}
+            className={`${isOpenLayout ? 'open-workspace-col ' : ''}${drawerVisibleMobile ? 'cc-desktop-only' : ''}`}
             style={{
               flex: 1,
               minWidth: 0,
               minHeight: 0,
               display: 'flex',
               flexDirection: 'column',
-              gap: 12,
-              padding: '12px 16px 16px',
+              gap: isOpenLayout ? 16 : 12,
+              padding: isOpenLayout ? 0 : '12px 16px 16px',
               overflow: 'hidden',
             }}
           >
@@ -334,7 +380,7 @@ export function PairRoomShell({
 
             {/* Bottom Input/Output Slot flush to bottom padding */}
             <div
-              className={`cc-io-slot ${phoneTab !== 'output' ? 'cc-desktop-only' : ''}`}
+              className={`cc-io-slot ${isOpenLayout ? 'open-io-slot ' : ''}${phoneTab !== 'output' ? 'cc-desktop-only' : ''}`}
               style={{
                 flex: '1.15 1 0',
                 minHeight: 170,
@@ -346,28 +392,52 @@ export function PairRoomShell({
             </div>
           </div>
 
-          {(peoplePane || historyPane || logPane || settingsPane) && (
+          {(modulePane || peoplePane || historyPane || logPane || settingsPane) && (
             <aside
-              className={`drawer ${phoneTab !== 'people' ? 'cc-desktop-only' : ''}`}
-              style={{ width: 310, display: drawer ? 'flex' : 'none' }}
+              className={`drawer ${!drawerVisibleMobile ? 'cc-desktop-only' : ''}`}
+              style={{ width: isOpenLayout ? 300 : 310, display: drawer ? 'flex' : 'none' }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 16 }}>{drawerTitle}</strong>
-                <button type="button" className="btn quiet" style={{ height: 30, padding: '0 8px' }} onClick={() => setDrawer(null)}>
+              <div
+                className="drawer-head"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: isOpenLayout ? '14px 12px 6px 20px' : undefined,
+                }}
+              >
+                <strong style={{ fontSize: isOpenLayout ? 18 : 16 }}>{drawerTitle}</strong>
+                <button
+                  type="button"
+                  className="btn quiet"
+                  style={{ height: 30, padding: '0 8px' }}
+                  aria-label="Close panel"
+                  onClick={() => {
+                    setDrawer(null);
+                    if (drawerVisibleMobile) setPhoneTab('code');
+                  }}
+                >
                   ✕
                 </button>
               </div>
-              <div style={{ display: drawer === 'people' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
-                {peoplePane}
-              </div>
-              <div style={{ display: drawer === 'history' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
-                {historyPane}
-              </div>
-              <div style={{ display: drawer === 'log' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
-                {logPane}
-              </div>
-              <div style={{ display: drawer === 'settings' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
-                {settingsPane}
+              <div className={isOpenLayout ? 'open-drawer-body' : undefined} style={isOpenLayout ? undefined : { display: 'contents' }}>
+                {modulePane && (
+                  <div style={{ display: drawer === 'module' ? 'flex' : 'none', flexDirection: 'column', gap: 12 }}>
+                    {modulePane}
+                  </div>
+                )}
+                <div style={{ display: drawer === 'people' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+                  {peoplePane}
+                </div>
+                <div style={{ display: drawer === 'history' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+                  {historyPane}
+                </div>
+                <div style={{ display: drawer === 'log' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+                  {logPane}
+                </div>
+                <div style={{ display: drawer === 'settings' ? 'flex' : 'none', flexDirection: 'column', gap: 10 }}>
+                  {settingsPane}
+                </div>
               </div>
             </aside>
           )}
@@ -378,10 +448,29 @@ export function PairRoomShell({
             Code
           </button>
           <button type="button" aria-pressed={phoneTab === 'output'} onClick={() => setPhoneTab('output')}>
-            Output / Input
+            {isOpenLayout ? 'Output' : 'Output / Input'}
           </button>
+          {modulePane && (
+            <button
+              type="button"
+              aria-pressed={phoneTab === 'module'}
+              onClick={() => {
+                setPhoneTab('module');
+                setDrawer('module');
+              }}
+            >
+              Module
+            </button>
+          )}
           {peoplePane && (
-            <button type="button" aria-pressed={phoneTab === 'people'} onClick={() => setPhoneTab('people')}>
+            <button
+              type="button"
+              aria-pressed={phoneTab === 'people'}
+              onClick={() => {
+                setPhoneTab('people');
+                if (!drawer || drawer === 'module') setDrawer('people');
+              }}
+            >
               People
             </button>
           )}
