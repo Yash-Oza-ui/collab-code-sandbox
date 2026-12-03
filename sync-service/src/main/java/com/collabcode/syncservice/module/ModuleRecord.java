@@ -1,4 +1,5 @@
 package com.collabcode.syncservice.module;
+import com.collabcode.syncservice.persistence.ModuleState;
 import com.collabcode.syncservice.room.Member;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,6 +41,53 @@ public final class ModuleRecord {
         this.name = name;
         this.ownerMemberId = ownerMemberId;
         this.pending = pending;
+    }
+
+    /**
+     * A module read back from the database at start-up. The {@code dirty} flag is
+     * not stored (it is set from the relay path, docs/decisions/persistence.md 5.3),
+     * so it starts false; earlier saved texts are not stored either (D3).
+     */
+    public static ModuleRecord restore(ModuleState state, String savedByDisplayName) {
+        ModuleRecord record = new ModuleRecord(state.moduleId(), state.name(), state.ownerMemberId(), state.pending());
+        record.applyState(state, savedByDisplayName);
+        return record;
+    }
+
+    /** The stored image of this module (table {@code module} and its writer rows). */
+    public synchronized ModuleState state() {
+        boolean saved = version > 0 && savedAt != null;
+        return new ModuleState(moduleId, name, ownerMemberId, Set.copyOf(writers), pending, runnable, isEntry,
+                saved ? version : 0, saved ? savedText : null, saved ? savedByMemberId : null,
+                saved ? savedAt : null);
+    }
+
+    /**
+     * Make this record match a state that has just been written to the database, so
+     * memory and the database cannot drift apart. A writer present in both the old
+     * and the new set is never removed, even for a moment (the relay reads
+     * {@link #canEdit} without a lock).
+     */
+    synchronized void applyState(ModuleState state, String savedByDisplayName) {
+        this.name = state.name();
+        this.ownerMemberId = state.ownerMemberId();
+        this.writers.retainAll(state.writers());
+        this.writers.addAll(state.writers());
+        this.pending = state.pending();
+        this.runnable = state.runnable();
+        this.isEntry = state.entry();
+        this.version = state.savedVersion();
+        if (state.savedVersion() > 0) {
+            this.savedText = state.savedText();
+            this.savedByMemberId = state.savedByMemberId();
+            this.savedByDisplayName = savedByDisplayName;
+            this.savedAt = state.savedAt();
+        } else {
+            this.savedText = "";
+            this.savedByMemberId = null;
+            this.savedByDisplayName = null;
+            this.savedAt = null;
+        }
     }
 
     public String moduleId() { return moduleId; }
@@ -119,7 +167,12 @@ public final class ModuleRecord {
     }
 
     public synchronized SavedVersion save(Member saver, String text, Instant when) {
-        this.version += 1;
+        return applySave(saver, text, when, this.version + 1);
+    }
+
+    /** The in-memory half of a save whose new version number is already stored (US-45). */
+    synchronized SavedVersion applySave(Member saver, String text, Instant when, int newVersion) {
+        this.version = newVersion;
         this.savedText = text;
         this.savedByMemberId = saver.getMemberId();
         this.savedByDisplayName = saver.getDisplayName();

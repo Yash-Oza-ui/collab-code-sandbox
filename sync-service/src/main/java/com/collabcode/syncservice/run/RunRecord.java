@@ -1,5 +1,6 @@
 package com.collabcode.syncservice.run;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -27,6 +28,13 @@ public final class RunRecord {
 
     @JsonProperty("room_id")
     private final String roomId;
+
+    /**
+     * The runner's public member id, kept for attribution in the database
+     * ({@code run_record.runner_member_id}). Not part of the API response.
+     */
+    @JsonIgnore
+    private final String runnerMemberId;
 
     @JsonProperty("runner_display_name")
     private final String runnerDisplayName;
@@ -62,7 +70,23 @@ public final class RunRecord {
             String inputHash,
             double executionTimeMs,
             double peakMemoryMb) {
+        this(roomId, null, runnerDisplayName, ranAt, language, files, savedVersions, inputHash,
+                executionTimeMs, peakMemoryMb);
+    }
+
+    public RunRecord(
+            String roomId,
+            String runnerMemberId,
+            String runnerDisplayName,
+            String ranAt,
+            String language,
+            List<String> files,
+            List<SavedVersionSummary> savedVersions,
+            String inputHash,
+            double executionTimeMs,
+            double peakMemoryMb) {
         this.roomId = roomId;
+        this.runnerMemberId = runnerMemberId;
         this.runnerDisplayName = runnerDisplayName != null ? runnerDisplayName : "";
         this.ranAt = ranAt != null ? ranAt : "";
         this.language = language != null ? language : "";
@@ -74,6 +98,8 @@ public final class RunRecord {
     }
 
     public String getRoomId() { return roomId; }
+    @JsonIgnore
+    public String getRunnerMemberId() { return runnerMemberId; }
     public String getRunnerDisplayName() { return runnerDisplayName; }
     public String getRanAt() { return ranAt; }
     public String getLanguage() { return language; }
