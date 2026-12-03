@@ -86,4 +86,10 @@ class ExecutionLimitsPropertiesTest {
     void sanitizerMemoryMb_hasConfiguredValue() {
         assertThat(limits.getSanitizerMemoryMb()).isGreaterThanOrEqualTo(128);
     }
+
+    @Test
+    @DisplayName("compile-memory-mb has a configured value >= 256 MB (NFR4.5, DR3)")
+    void compileMemoryMb_hasConfiguredValue() {
+        assertThat(limits.getCompileMemoryMb()).isGreaterThanOrEqualTo(256);
+    }
 }

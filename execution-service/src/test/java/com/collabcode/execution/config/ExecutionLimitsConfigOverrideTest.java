@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = {
         "app.execution.limits.wall-time-seconds=2",
         "app.execution.limits.memory-mb=64",
+        "app.execution.limits.compile-memory-mb=256",
         "app.execution.limits.pids-limit=16",
         "app.execution.limits.max-output-bytes=512",
         "app.execution.limits.compile-timeout-seconds=3",
@@ -45,6 +46,12 @@ class ExecutionLimitsConfigOverrideTest {
     @DisplayName("memory-mb can be overridden at deploy time (NFR4.2, US-16)")
     void memoryMb_isOverridable() {
         assertThat(limits.getMemoryMb()).isEqualTo(64);
+    }
+
+    @Test
+    @DisplayName("compile-memory-mb can be overridden at deploy time (NFR4.5, US-16)")
+    void compileMemoryMb_isOverridable() {
+        assertThat(limits.getCompileMemoryMb()).isEqualTo(256);
     }
 
     @Test

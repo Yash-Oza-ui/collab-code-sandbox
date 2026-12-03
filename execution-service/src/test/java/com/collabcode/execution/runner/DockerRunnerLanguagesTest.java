@@ -1,9 +1,13 @@
 package com.collabcode.execution.runner;
 
+import com.collabcode.execution.budget.RunBudget;
 import com.collabcode.execution.config.ExecutionLanguageProperties;
 import com.collabcode.execution.config.ExecutionLimitsProperties;
+import com.collabcode.execution.model.BatchRunSpec;
 import com.collabcode.execution.model.RunFile;
 import com.collabcode.execution.model.RunSpec;
+import com.collabcode.execution.queue.RunQueueGate;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,9 +18,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -248,6 +254,7 @@ class DockerRunnerLanguagesTest {
         assertTrue(cppCompile.contains("/sandbox/code/helper.cpp"));
         assertFalse(cppCompile.contains("/sandbox/code/helper.h"));
         assertTrue(cppCompile.contains("-I/sandbox/code"));
+        assertTrue(cppCompile.contains("-pipe"));
         assertEquals(List.of("/sandbox/build/a.out"), runner.buildRunCommand("cpp", cppSpec));
 
         // C
@@ -257,6 +264,7 @@ class DockerRunnerLanguagesTest {
         List<String> cCompile = runner.buildCompileCommand("c", cSpec);
         assertTrue(cCompile.contains("/sandbox/code/main.c"));
         assertTrue(cCompile.contains("/sandbox/code/helper.c"));
+        assertTrue(cCompile.contains("-pipe"));
         assertEquals(List.of("/sandbox/build/a.out"), runner.buildRunCommand("c", cSpec));
 
         // Java
@@ -279,5 +287,190 @@ class DockerRunnerLanguagesTest {
                 List.of(new RunFile("main.js", ""), new RunFile("helper.js", "")),
                 "main.js", "");
         assertEquals(List.of("node", "/sandbox/code/main.js"), runner.buildRunCommand("javascript", jsSpec));
+    }
+
+    @Test
+    @DisplayName("C++ compile container uses compileMemoryMb (1024m) while runtime keeps memoryMb (128m)")
+    void cppCompileContainer_usesCompileMemoryAndHardenedFlags() {
+        limits.setMemoryMb(128);
+        limits.setCompileMemoryMb(1024);
+        List<String> compileCmd = runner.buildCompileCommand("cpp", List.of(new RunFile("main.cpp", "")), false);
+
+        List<String> compileDockerArgs = runner.buildCompileDockerArgs(
+                "test-compile",
+                Path.of("/tmp/ws"),
+                Path.of("/tmp/ws/build"),
+                "collab-sandbox-cpp:0.1.0",
+                compileCmd,
+                false
+        );
+
+        int memIdx = compileDockerArgs.indexOf("--memory");
+        assertEquals("1024m", compileDockerArgs.get(memIdx + 1));
+        int swapIdx = compileDockerArgs.indexOf("--memory-swap");
+        assertEquals("1024m", compileDockerArgs.get(swapIdx + 1));
+        assertTrue(compileDockerArgs.contains("--cap-drop=ALL"));
+        assertTrue(compileDockerArgs.contains("--security-opt=no-new-privileges"));
+        assertTrue(compileDockerArgs.contains("/tmp:rw,noexec,nosuid,size=64m"));
+
+        List<String> runDockerArgs = runner.buildIsolatedContainerProcess(
+                "test-run",
+                Path.of("/tmp/ws"),
+                Path.of("/tmp/ws/metrics"),
+                Path.of("/tmp/ws/build"),
+                "collab-sandbox-cpp:0.1.0",
+                "cpp",
+                List.of("/sandbox/build/a.out"),
+                false
+        ).command();
+        int runMemIdx = runDockerArgs.indexOf("--memory");
+        assertEquals("128m", runDockerArgs.get(runMemIdx + 1));
+    }
+
+    @Test
+    @DisplayName("Batch C++ compile stage also uses compileMemoryMb instead of runtime memoryMb")
+    void batchCppCompileStage_usesCompileMemoryMb() {
+        limits.setMemoryMb(128);
+        limits.setCompileMemoryMb(1024);
+        limits.setMaxQueueLength(10);
+        limits.setQueueRetryAfterSeconds(5);
+        AtomicReference<List<String>> capturedArgs = new AtomicReference<>();
+
+        DockerRunner batchCompileRunner = new DockerRunner(limits, languageProperties) {
+            @Override
+            protected Process startCompileProcess(List<String> dockerArgs) {
+                capturedArgs.set(dockerArgs);
+                return new FakeProcess(true, 1, "error: compile stopped");
+            }
+
+            @Override
+            protected void stopContainer(String containerName) {}
+        };
+
+        BatchRunSpec batchSpec = new BatchRunSpec(
+                "cpp",
+                List.of(new RunFile("main.cpp", "#include <bits/stdc++.h>\nint main(){return 0;}")),
+                "main.cpp",
+                List.of("1", "2")
+        );
+        RunBudget budget = new RunBudget("req-batch-cpp", 5, 10_000, 30, new RunQueueGate(limits));
+
+        List<ExecutionResult> results = batchCompileRunner.executeBatch(batchSpec, budget);
+        assertEquals(2, results.size());
+        assertEquals("compile_error", results.get(0).getFailureKind());
+        List<String> dockerArgs = capturedArgs.get();
+        assertNotNull(dockerArgs);
+        assertEquals("1024m", dockerArgs.get(dockerArgs.indexOf("--memory") + 1));
+    }
+
+    @Test
+    @DisplayName("Compile-stage OOM kill reports oomKilled=true and non_zero_exit per Decision 9")
+    void compileStageOomKill_reportsOomKilledAndMemoryLimitExceeded() {
+        String killedStderr = "g++: fatal error: Killed signal terminated program cc1plus\ncompilation terminated.\n";
+        DockerRunner oomCompileRunner = new DockerRunner(limits, languageProperties) {
+            @Override
+            protected Process startCompileProcess(List<String> dockerArgs) {
+                return new FakeProcess(true, 1, killedStderr);
+            }
+
+            @Override
+            protected boolean inspectOomKilled(String containerName) {
+                return true;
+            }
+
+            @Override
+            protected void stopContainer(String containerName) {}
+        };
+
+        RunSpec spec = new RunSpec(
+                "cpp",
+                List.of(new RunFile("code.cpp", "#include <bits/stdc++.h>\nint main(){return 0;}")),
+                "code.cpp",
+                ""
+        );
+
+        ExecutionResult result = oomCompileRunner.execute(spec);
+        assertTrue(result.isOomKilled());
+        assertFalse(result.isTimedOut());
+        assertEquals("non_zero_exit", result.getFailureKind());
+        assertEquals("Memory limit exceeded", result.getMessage());
+        assertEquals("code.cpp", result.getFailingModule());
+    }
+
+    @Test
+    @DisplayName("Live Docker: C++ with <bits/stdc++.h> compiles and runs under 128m runtime limit (normal, sanitizer, and batch)")
+    void liveDocker_cppBitsStdCpp_normalSanitizerAndBatch() {
+        Assumptions.assumeTrue(dockerCommandSucceeds("info"), "Docker engine is unavailable");
+        Assumptions.assumeTrue(
+                dockerCommandSucceeds("image", "inspect", "collab-sandbox-cpp:0.1.0"),
+                "collab-sandbox-cpp:0.1.0 image is unavailable"
+        );
+
+        String code = """
+                #include <bits/stdc++.h>
+                using namespace std;
+                int main() {
+                    int n = 0;
+                    if (!(cin >> n)) n = 3;
+                    map<string, vector<pair<int, long long>>> mp;
+                    unordered_map<int, set<int>> um;
+                    priority_queue<int> pq;
+                    string s = "hello";
+                    for (int i = 0; i < n; i++) {
+                        pq.push(i);
+                        mp[s].push_back({i, i * 1LL});
+                        um[i].insert(i);
+                    }
+                    cout << pq.top() << endl;
+                    return 0;
+                }
+                """;
+
+        limits.setMemoryMb(128);
+        limits.setCompileMemoryMb(1024);
+        limits.setSanitizerMemoryMb(512);
+        limits.setMaxQueueLength(10);
+        limits.setQueueRetryAfterSeconds(5);
+
+        ExecutionResult normal = runner.execute(new RunSpec("cpp", List.of(new RunFile("code.cpp", code)), "code.cpp", "5\n"));
+        assertEquals(0, normal.getExitCode(), "Normal stderr: " + normal.getStderr());
+        assertEquals("4", normal.getStdout().trim());
+        assertFalse(normal.isOomKilled());
+        assertNull(normal.getFailureKind());
+
+        ExecutionResult sanitizer = runner.execute(new RunSpec(
+                "cpp", List.of(new RunFile("code.cpp", code)), "code.cpp", "5\n", true, List.of("address", "undefined")));
+        assertEquals(0, sanitizer.getExitCode(), "Sanitizer stderr: " + sanitizer.getStderr());
+        assertEquals("4", sanitizer.getStdout().trim());
+        assertFalse(sanitizer.isOomKilled());
+        assertNull(sanitizer.getFailureKind());
+
+        RunBudget budget = new RunBudget("req-live-cpp-batch", 5, 20_000, 30, new RunQueueGate(limits));
+        List<ExecutionResult> batch = runner.executeBatch(new BatchRunSpec(
+                "cpp", List.of(new RunFile("code.cpp", code)), "code.cpp", List.of("3\n", "6\n")), budget);
+        assertEquals(2, batch.size());
+        assertEquals(0, batch.get(0).getExitCode());
+        assertEquals("2", batch.get(0).getStdout().trim());
+        assertEquals(0, batch.get(1).getExitCode());
+        assertEquals("5", batch.get(1).getStdout().trim());
+    }
+
+    private static boolean dockerCommandSucceeds(String... args) {
+        try {
+            List<String> cmd = new java.util.ArrayList<>();
+            cmd.add("docker");
+            cmd.addAll(List.of(args));
+            Process p = new ProcessBuilder(cmd)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            if (!p.waitFor(10, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return false;
+            }
+            return p.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 }
