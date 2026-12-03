@@ -273,11 +273,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const activeModule = workspaceModules.find((m) => m.module_id === activeModuleId)
   const isModuleWriter = roomMode?.mode === 'open'
     ? Boolean(
-        activeModule &&
-        !activeModule.pending &&
-        (activeModule.owner_member_id === myMemberId ||
-         (activeModule.writers || []).includes(myMemberId || ''))
-      )
+      activeModule &&
+      !activeModule.pending &&
+      (activeModule.owner_member_id === myMemberId ||
+        (activeModule.writers || []).includes(myMemberId || ''))
+    )
     : true
   // Run permission (US-60, V2.20): the server's answer for this member, from joined / roster.
   // Unknown (older server) is treated as allowed; the server still checks every run (FR41.4).
@@ -947,7 +947,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
     // Expose awareness on window for browser console inspection (US-05 DoD #5)
     if (typeof window !== 'undefined') {
-      ;(window as unknown as { awareness?: Awareness }).awareness = awareness
+      ; (window as unknown as { awareness?: Awareness }).awareness = awareness
     }
 
     // Listen to remote awareness changes to automatically avoid color collisions once document socket connects
@@ -1977,11 +1977,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
       active: joinStatus === 'joined' && roomMode?.mode === 'open',
       moduleId:
         !isObserver &&
-        isModuleWriter &&
-        activeModule &&
-        !activeModule.pending &&
-        activeModule.dirty &&
-        savingModuleId === null
+          isModuleWriter &&
+          activeModule &&
+          !activeModule.pending &&
+          activeModule.dirty &&
+          savingModuleId === null
           ? activeModule.module_id
           : null,
     }
@@ -2354,11 +2354,11 @@ export default function RoomPage(props: RoomPageProps = {}) {
     : undefined
   const displayRunOutput = runOutput
     ? {
-        ...runOutput,
-        runner: runOutput.runner
-          ? { ...runOutput.runner, display_name: runnerMember?.display_name }
-          : undefined,
-      }
+      ...runOutput,
+      runner: runOutput.runner
+        ? { ...runOutput.runner, display_name: runnerMember?.display_name }
+        : undefined,
+    }
     : null
 
   const [isExporting, setIsExporting] = useState(false)
@@ -2709,583 +2709,585 @@ export default function RoomPage(props: RoomPageProps = {}) {
           subtitle={isOpenMode ? `Open room, ${formatLanguageLabel(workspaceLanguage ?? currentLanguage)}` : 'Pair room'}
           defaultDrawer={isOpenMode ? null : 'people'}
           onOpenInsights={() => setInsightsOpen(true)}
-      onLogoClick={() => navigate('/')}
-      onInvite={async () => {
-        if (!navigator.clipboard?.writeText) {
-          throw new Error('Clipboard API unavailable')
-        }
-        await navigator.clipboard.writeText(window.location.href)
-      }}
-      onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
-      topActions={
-        joinStatus === 'joined' ? (
-          <div className="github-auth-controls" data-testid="github-auth-controls">
-            {githubSession.authenticated && githubSession.github_username ? (
-              <>
-                <span className="github-user-badge" data-testid="github-user-badge">
-                  GitHub: @{githubSession.github_username}
-                </span>
-                <button
-                  type="button"
-                  className="github-auth-button"
-                  data-testid="github-logout-button"
-                  onClick={() => void handleGitHubSignOut()}
-                  disabled={githubAuthBusy}
-                >
-                  {githubAuthBusy ? 'Signing out...' : 'Sign out'}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="github-auth-button"
-                data-testid="github-login-button"
-                onClick={() => void handleGitHubSignIn()}
-                disabled={githubAuthBusy}
-              >
-                {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
-              </button>
-            )}
-            {githubAuthError && (
-              <span
-                className="github-auth-error"
-                data-testid="github-auth-error"
-                role="alert"
-              >
-                {githubAuthError}
-              </span>
-            )}
-            {canImportCode && (
-              <button
-                type="button"
-                className="github-import-open-button"
-                data-testid="github-import-button"
-                onClick={handleOpenImportModal}
-              >
-                Import from GitHub
-              </button>
-            )}
-          </div>
-        ) : null
-      }
-      participants={roster.map((m) => ({ id: m.member_id, name: m.display_name, color: memberColorMap[m.member_id] }))}
-      onExportZip={joinStatus === 'joined' ? () => void handleExportZip() : undefined}
-      exportDisabled={isOpenModeEmpty}
-      exportTitle={
-        isOpenModeEmpty
-          ? 'No modules to export'
-          : isOpenMode
-            ? 'Exports the live text as you see it now; the saved version may be older.'
-            : 'Export the room file as a zip archive'
-      }
-      isExporting={isExporting}
-      modulesPane={
-        isOpenMode ? (
-          <WorkspacePanel
-            roomId={roomId || ''}
-            isHost={isHost}
-            isObserver={isObserver}
-            language={workspaceLanguage}
-            modules={workspaceModules}
-            activeModuleId={activeModuleId}
-            onSelectModule={handleSelectModule}
-            onCreateModule={handleCreateModule}
-            onRequestModule={handleRequestModule}
-            onApproveModule={handleApproveModule}
-            onDeclineModule={handleDeclineModule}
-            onToggleRunnable={handleToggleRunnable}
-            onSetEntry={handleSetEntry}
-            onGrantWriteAccess={handleGrantWriteAccess}
-            onRevokeWriteAccess={handleRevokeWriteAccess}
-            onRenameModule={handleRenameModule}
-            onDeleteModule={handleDeleteModule}
-            onTransferModule={handleTransferModule}
-            creationError={workspaceError}
-            isCreating={isCreatingModule}
-            roster={roster}
-            myMemberId={myMemberId}
-            onSaveModule={handleSaveModule}
-            savingModuleId={savingModuleId}
-            sidebarMode
-            hidePendingPanel={isHost}
-            memberColorMap={memberColorMap}
-          />
-        ) : undefined
-      }
-      modulePane={
-        isOpenMode ? (
-          <OpenModuleDrawer
-            key={activeModule?.module_id ?? 'none'}
-            module={activeModule}
-            language={workspaceLanguage}
-            isHost={isHost}
-            isObserver={isObserver}
-            myMemberId={myMemberId}
-            roster={roster}
-            memberColorMap={memberColorMap}
-            onGrantWriteAccess={handleGrantWriteAccess}
-            onRevokeWriteAccess={handleRevokeWriteAccess}
-            onToggleRunnable={handleToggleRunnable}
-            onSetEntry={handleSetEntry}
-            onRenameModule={handleRenameModule}
-            onTransferModule={handleTransferModule}
-            onDeleteModule={handleDeleteModule}
-            error={workspaceError}
-          />
-        ) : undefined
-      }
-      historyPane={
-        runHistory.length === 0 ? (
-          isOpenMode ? (
-            <div style={{ padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
-              <strong style={{ display: 'block' }}>No runs yet</strong>
-              <div style={{ fontSize: 13, color: 'var(--muted)' }}>Your runs will be listed here.</div>
-            </div>
-          ) : (
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>No runs yet in this session.</p>
-          )
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: isOpenMode ? 0 : 8 }}>
-            {runHistory.map((h) => (
-              <div
-                key={h.id}
-                style={
-                  isOpenMode
-                    ? { padding: '10px 0', borderBottom: '1px solid var(--line)' }
-                    : {
-                        padding: 12,
-                        borderRadius: 14,
-                        background: h.ok ? 'var(--soft)' : 'var(--dangersoft)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4,
-                      }
-                }
-              >
-                {isOpenMode ? (
+          onLogoClick={() => navigate('/')}
+          onInvite={async () => {
+            if (!navigator.clipboard?.writeText) {
+              throw new Error('Clipboard API unavailable')
+            }
+            await navigator.clipboard.writeText(window.location.href)
+          }}
+          onOpenLog={() => { setAuditLogOpen(true); void loadAuditLog() }}
+          topActions={
+            joinStatus === 'joined' ? (
+              <div className="github-auth-controls" data-testid="github-auth-controls">
+                {githubSession.authenticated && githubSession.github_username ? (
                   <>
-                    <strong style={{ color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
-                      {h.ok ? 'Passed' : 'Failed'}{h.detail ? ` — ${h.detail}` : ''}
-                    </strong>
-                    <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-                      {h.who} · {h.time}{typeof h.ms === 'number' ? ` · ${h.ms} ms` : ''}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <strong>{h.who}</strong>
-                      <span style={{ fontWeight: 700, color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
-                        {h.ok ? 'Passed' : 'Failed'} · {h.time}
-                      </span>
-                    </div>
-                    <pre className="mono" style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
-                      {h.detail}
-                    </pre>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        )
-      }
-      bannerPane={
-        isHost && roomMode?.mode === 'pair' && pendingEditRequests.length > 0 ? (
-          <div className="banner" data-testid="edit-access-requests-panel">
-            <span data-testid={`edit-request-${pendingEditRequests[0].member_id}`}>
-              <strong>{pendingEditRequests[0].display_name}</strong> is asking to edit.
-            </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn tonal"
-                style={{ height: 34 }}
-                data-testid={`approve-edit-request-${pendingEditRequests[0].member_id}`}
-                disabled={respondingEditRequestFor === pendingEditRequests[0].member_id}
-                onClick={() => void handleRespondEditRequest(pendingEditRequests[0].member_id, true)}
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                className="btn quiet"
-                style={{ height: 34 }}
-                data-testid={`decline-edit-request-${pendingEditRequests[0].member_id}`}
-                disabled={respondingEditRequestFor === pendingEditRequests[0].member_id}
-                onClick={() => void handleRespondEditRequest(pendingEditRequests[0].member_id, false)}
-              >
-                Not now
-              </button>
-            </div>
-          </div>
-        ) : null
-      }
-      codePane={
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {reconnecting && <RoomStatusCard kind="reconnecting" variant="banner" />}
-          {docError && (
-            <span
-              className="room-doc-error-badge"
-              data-testid="room-doc-error"
-              role="alert"
-              style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}
-            >
-              ⚠️ {docError}
-            </span>
-          )}
-          <div className={`editor-wrap${isOpenMode ? ' open-editor-wrap' : ''}`} style={{ position: 'relative' }}>
-            <div className="editor-bar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <strong className="mono" style={{ color: isOpenMode ? 'var(--text)' : '#fff' }}>
-                  {isOpenMode ? activeModule?.name ?? getEntryFileName(workspaceLanguage ?? currentLanguage) : getEntryFileName(currentLanguage)}
-                </strong>
-                {isOpenMode ? (
-                  activeModule && (
-                    <span className="open-editor-access">
-                      <span className="av sm" style={{ background: memberColorMap[activeModule.owner_member_id] || '#5740d9' }} aria-hidden="true">
-                        {(activeOwnerName || '?')[0].toUpperCase()}
-                      </span>
-                      <span>{activeAccessLabel}</span>
+                    <span className="github-user-badge" data-testid="github-user-badge">
+                      GitHub: @{githubSession.github_username}
                     </span>
-                  )
+                    <button
+                      type="button"
+                      className="github-auth-button"
+                      data-testid="github-logout-button"
+                      onClick={() => void handleGitHubSignOut()}
+                      disabled={githubAuthBusy}
+                    >
+                      {githubAuthBusy ? 'Signing out...' : 'Sign out'}
+                    </button>
+                  </>
                 ) : (
-                  <select
-                    aria-label="Language"
-                    value={currentLanguage}
-                    onChange={(e) => {
-                      const nextLang = e.target.value as typeof currentLanguage
-                      setCurrentLanguage(nextLang)
-                      if (docRef.current && roomModeRef.current?.mode !== 'open') {
-                        docRef.current.getMap<string>('room-meta').set('language', nextLang)
-                      }
-                    }}
-                    style={{
-                      background: '#2b2345',
-                      color: '#fff',
-                      border: '1px solid rgba(255,255,255,0.14)',
-                      borderRadius: 8,
-                      padding: '4px 10px',
-                      fontSize: 12.5,
-                    }}
+                  <button
+                    type="button"
+                    className="github-auth-button"
+                    data-testid="github-login-button"
+                    onClick={() => void handleGitHubSignIn()}
+                    disabled={githubAuthBusy}
                   >
-                    <option value="python">Python</option>
-                    <option value="cpp">C++</option>
-                    <option value="c">C</option>
-                    <option value="java">Java</option>
-                    <option value="javascript">JavaScript</option>
-                  </select>
+                    {githubAuthBusy ? 'Connecting...' : 'Sign in with GitHub'}
+                  </button>
                 )}
-                {lineLockPeer && !isEditorReadOnly && (
+                {githubAuthError && (
                   <span
-                    data-testid="line-lock-indicator"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '2px 9px',
-                      borderRadius: 999,
-                      backgroundColor: 'rgba(251, 191, 36, 0.16)',
-                      border: '1px solid rgba(251, 191, 36, 0.55)',
-                      color: isOpenMode ? '#92400e' : '#fde68a',
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}
+                    className="github-auth-error"
+                    data-testid="github-auth-error"
+                    role="alert"
                   >
-                    Line {lineLockPeer.lineNumber} is being edited by {lineLockPeer.displayName} — moved to an unlocked line
+                    {githubAuthError}
                   </span>
                 )}
-                {isOpenMode && activePresence
-                  .filter(({ member }) => member.member_id !== myMemberId)
-                  .map(({ member, color }) => (
-                    <span key={member.member_id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 9px', borderRadius: 999, backgroundColor: `${color}24`, border: `1px solid ${color}`, color: '#f6f3ff', fontSize: 12, fontWeight: 600 }}>
-                      <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
-                      {member.display_name}
-                    </span>
-                  ))}
+                {canImportCode && (
+                  <button
+                    type="button"
+                    className="github-import-open-button"
+                    data-testid="github-import-button"
+                    onClick={handleOpenImportModal}
+                  >
+                    Import from GitHub
+                  </button>
+                )}
               </div>
-              {isOpenMode ? (
-                <div className="open-editor-actions" ref={openRunMenuRef}>
-                  {activeModuleId && (
-                    <span className={`room-edit-status-badge cc-visually-hidden ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`} data-testid="room-edit-status-badge">
-                      {!isEditorReadOnly ? 'You can edit' : 'Read only'}
-                    </span>
-                  )}
-                  {!isObserver && isModuleWriter && activeModule && !activeModule.pending && (
-                    <button
-                      type="button"
-                      className={`btn editor-save-pill ${activeModule.dirty ? 'is-dirty' : 'is-clean'}`}
-                      data-testid="editor-save-button"
-                      title="Save (Ctrl+S)"
-                      disabled={!activeModule.dirty || savingModuleId === activeModule.module_id}
-                      onClick={() => void handleSaveModule(activeModule.module_id)}
-                    >
-                      {savingModuleId === activeModule.module_id ? 'Saving...' : activeModule.dirty ? 'Save' : 'Saved'}
-                    </button>
-                  )}
-                  <div className="open-run-split">
-                    <button
-                      type="button"
-                      className="open-run-main"
-                      data-testid="open-run-button"
-                      disabled={runDisabled || openRunning || approvedWorkspaceModules.length === 0}
-                      onClick={() => void handleOpenModeRun('entry')}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z" fill="currentColor" /></svg>
-                      <span>{openRunning ? 'Running' : 'Run'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="open-run-caret"
-                      data-testid="open-run-menu-toggle"
-                      aria-label="Choose what to run"
-                      aria-expanded={openRunMenuOpen}
-                      disabled={runDisabled || approvedWorkspaceModules.length === 0}
-                      onClick={() => setOpenRunMenuOpen((v) => !v)}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5l4 4 4-4" /></svg>
-                    </button>
-                  </div>
-                  {openRunMenuOpen && (
-                    <div className="open-run-dropdown" data-testid="open-run-dropdown" role="dialog" aria-label="Run options">
-                      {entryWorkspaceModule ? (
-                        <>
-                          <strong style={{ fontSize: 13 }}>Run <span className="mono">{entryWorkspaceModule.name}</span> with</strong>
-                          {nonEntryWorkspaceModules.map((mod) => (
-                            <label key={mod.module_id} className="open-run-mod-row">
-                              <input
-                                type="checkbox"
-                                checked={!openUntickedIds[mod.module_id]}
-                                onChange={() => setOpenUntickedIds((p) => ({ ...p, [mod.module_id]: !p[mod.module_id] }))}
-                              />
-                              <span className="mono" style={{ fontSize: 13.5, flex: 1 }}>{mod.name}</span>
-                            </label>
-                          ))}
-                        </>
-                      ) : (
-                        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>No entry file set yet.</p>
-                      )}
-                      {canRunActiveStandalone && activeModule && (
-                        <button type="button" className="btn tonal" data-testid="open-run-only-active" style={{ width: '100%', height: 36, marginTop: 8 }} disabled={openRunning} onClick={() => void handleOpenModeRun('module')}>
-                          Run only {activeModule.name}
-                        </button>
-                      )}
-                      <div className="open-run-stdin-block">
-                        <label htmlFor="open-run-stdin" style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>Program input (stdin)</label>
-                        <textarea id="open-run-stdin" data-testid="open-stdin-textarea" className="open-run-stdin mono" rows={2} placeholder="Optional input lines..." value={openStdin} onChange={(e) => setOpenStdin(e.target.value)} />
-                      </div>
-                    </div>
-                  )}
+            ) : null
+          }
+          participants={roster.map((m) => ({ id: m.member_id, name: m.display_name, color: memberColorMap[m.member_id] }))}
+          onExportZip={joinStatus === 'joined' ? () => void handleExportZip() : undefined}
+          exportDisabled={isOpenModeEmpty}
+          exportTitle={
+            isOpenModeEmpty
+              ? 'No modules to export'
+              : isOpenMode
+                ? 'Exports the live text as you see it now; the saved version may be older.'
+                : 'Export the room file as a zip archive'
+          }
+          isExporting={isExporting}
+          modulesPane={
+            isOpenMode ? (
+              <WorkspacePanel
+                roomId={roomId || ''}
+                isHost={isHost}
+                isObserver={isObserver}
+                language={workspaceLanguage}
+                modules={workspaceModules}
+                activeModuleId={activeModuleId}
+                onSelectModule={handleSelectModule}
+                onCreateModule={handleCreateModule}
+                onRequestModule={handleRequestModule}
+                onApproveModule={handleApproveModule}
+                onDeclineModule={handleDeclineModule}
+                onToggleRunnable={handleToggleRunnable}
+                onSetEntry={handleSetEntry}
+                onGrantWriteAccess={handleGrantWriteAccess}
+                onRevokeWriteAccess={handleRevokeWriteAccess}
+                onRenameModule={handleRenameModule}
+                onDeleteModule={handleDeleteModule}
+                onTransferModule={handleTransferModule}
+                creationError={workspaceError}
+                isCreating={isCreatingModule}
+                roster={roster}
+                myMemberId={myMemberId}
+                onSaveModule={handleSaveModule}
+                savingModuleId={savingModuleId}
+                sidebarMode
+                hidePendingPanel={isHost}
+                memberColorMap={memberColorMap}
+              />
+            ) : undefined
+          }
+          modulePane={
+            isOpenMode ? (
+              <OpenModuleDrawer
+                key={activeModule?.module_id ?? 'none'}
+                module={activeModule}
+                language={workspaceLanguage}
+                isHost={isHost}
+                isObserver={isObserver}
+                myMemberId={myMemberId}
+                roster={roster}
+                memberColorMap={memberColorMap}
+                onGrantWriteAccess={handleGrantWriteAccess}
+                onRevokeWriteAccess={handleRevokeWriteAccess}
+                onToggleRunnable={handleToggleRunnable}
+                onSetEntry={handleSetEntry}
+                onRenameModule={handleRenameModule}
+                onTransferModule={handleTransferModule}
+                onDeleteModule={handleDeleteModule}
+                error={workspaceError}
+              />
+            ) : undefined
+          }
+          historyPane={
+            runHistory.length === 0 ? (
+              isOpenMode ? (
+                <div style={{ padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
+                  <strong style={{ display: 'block' }}>No runs yet</strong>
+                  <div style={{ fontSize: 13, color: 'var(--muted)' }}>Your runs will be listed here.</div>
                 </div>
               ) : (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  {activePresence
-                    .filter(({ member }) => member.member_id !== myMemberId)
-                    .map(({ member, color }) => (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>No runs yet in this session.</p>
+              )
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: isOpenMode ? 0 : 8 }}>
+                {runHistory.map((h) => (
+                  <div
+                    key={h.id}
+                    style={
+                      isOpenMode
+                        ? { padding: '10px 0', borderBottom: '1px solid var(--line)' }
+                        : {
+                          padding: 12,
+                          borderRadius: 14,
+                          background: h.ok ? 'var(--soft)' : 'var(--dangersoft)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }
+                    }
+                  >
+                    {isOpenMode ? (
+                      <>
+                        <strong style={{ color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
+                          {h.ok ? 'Passed' : 'Failed'}{h.detail ? ` — ${h.detail}` : ''}
+                        </strong>
+                        <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+                          {h.who} · {h.time}{typeof h.ms === 'number' ? ` · ${h.ms} ms` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                          <strong>{h.who}</strong>
+                          <span style={{ fontWeight: 700, color: h.ok ? 'var(--run)' : 'var(--danger)' }}>
+                            {h.ok ? 'Passed' : 'Failed'} · {h.time}
+                          </span>
+                        </div>
+                        <pre className="mono" style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                          {h.detail}
+                        </pre>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )
+          }
+          bannerPane={
+            isHost && roomMode?.mode === 'pair' && pendingEditRequests.length > 0 ? (
+              <div className="banner" data-testid="edit-access-requests-panel">
+                <span data-testid={`edit-request-${pendingEditRequests[0].member_id}`}>
+                  <strong>{pendingEditRequests[0].display_name}</strong> is asking to edit.
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn tonal"
+                    style={{ height: 34 }}
+                    data-testid={`approve-edit-request-${pendingEditRequests[0].member_id}`}
+                    disabled={respondingEditRequestFor === pendingEditRequests[0].member_id}
+                    onClick={() => void handleRespondEditRequest(pendingEditRequests[0].member_id, true)}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    style={{ height: 34 }}
+                    data-testid={`decline-edit-request-${pendingEditRequests[0].member_id}`}
+                    disabled={respondingEditRequestFor === pendingEditRequests[0].member_id}
+                    onClick={() => void handleRespondEditRequest(pendingEditRequests[0].member_id, false)}
+                  >
+                    Not now
+                  </button>
+                </div>
+              </div>
+            ) : null
+          }
+          codePane={
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {reconnecting && <RoomStatusCard kind="reconnecting" variant="banner" />}
+              {docError && (
+                <span
+                  className="room-doc-error-badge"
+                  data-testid="room-doc-error"
+                  role="alert"
+                  style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}
+                >
+                  ⚠️ {docError}
+                </span>
+              )}
+              <div className={`editor-wrap${isOpenMode ? ' open-editor-wrap' : ''}`} style={{ position: 'relative' }}>
+                <div className="editor-bar">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <strong className="mono" style={{ color: isOpenMode ? 'var(--text)' : '#fff' }}>
+                      {isOpenMode ? activeModule?.name ?? getEntryFileName(workspaceLanguage ?? currentLanguage) : getEntryFileName(currentLanguage)}
+                    </strong>
+                    {isOpenMode ? (
+                      activeModule && (
+                        <span className="open-editor-access">
+                          <span className="av sm" style={{ background: memberColorMap[activeModule.owner_member_id] || '#5740d9' }} aria-hidden="true">
+                            {(activeOwnerName || '?')[0].toUpperCase()}
+                          </span>
+                          <span>{activeAccessLabel}</span>
+                        </span>
+                      )
+                    ) : (
+                      <select
+                        aria-label="Language"
+                        value={currentLanguage}
+                        onChange={(e) => {
+                          const nextLang = e.target.value as typeof currentLanguage
+                          setCurrentLanguage(nextLang)
+                          if (docRef.current && roomModeRef.current?.mode !== 'open') {
+                            docRef.current.getMap<string>('room-meta').set('language', nextLang)
+                          }
+                        }}
+                        style={{
+                          background: '#2b2345',
+                          color: '#fff',
+                          border: '1px solid rgba(255,255,255,0.14)',
+                          borderRadius: 8,
+                          padding: '4px 10px',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <option value="python">Python</option>
+                        <option value="cpp">C++</option>
+                        <option value="c">C</option>
+                        <option value="java">Java</option>
+                        <option value="javascript">JavaScript</option>
+                      </select>
+                    )}
+                    {lineLockPeer && !isEditorReadOnly && (
                       <span
-                        key={member.member_id}
+                        data-testid="line-lock-indicator"
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 6,
                           padding: '2px 9px',
                           borderRadius: 999,
-                          backgroundColor: `${color}24`,
-                          border: `1px solid ${color}`,
-                          color: '#f6f3ff',
+                          backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                          border: '1px solid rgba(251, 191, 36, 0.55)',
+                          color: isOpenMode ? '#92400e' : '#fde68a',
                           fontSize: 12,
                           fontWeight: 600,
                         }}
                       >
-                        <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
-                        {member.display_name}
+                        Line {lineLockPeer.lineNumber} is being edited by {lineLockPeer.displayName} — moved to an unlocked line
                       </span>
-                    ))}
+                    )}
+                    {isOpenMode && activePresence
+                      .filter(({ member }) => member.member_id !== myMemberId)
+                      .map(({ member, color }) => (
+                        <span key={member.member_id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 9px', borderRadius: 999, backgroundColor: `${color}24`, border: `1px solid ${color}`, color: '#f6f3ff', fontSize: 12, fontWeight: 600 }}>
+                          <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
+                          {member.display_name}
+                        </span>
+                      ))}
+                  </div>
+                  {isOpenMode ? (
+                    <div className="open-editor-actions" ref={openRunMenuRef}>
+                      {activeModuleId && (
+                        <span className={`room-edit-status-badge cc-visually-hidden ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`} data-testid="room-edit-status-badge">
+                          {!isEditorReadOnly ? 'You can edit' : 'Read only'}
+                        </span>
+                      )}
+                      {!isObserver && isModuleWriter && activeModule && !activeModule.pending && (
+                        <button
+                          type="button"
+                          className={`btn editor-save-pill ${activeModule.dirty ? 'is-dirty' : 'is-clean'}`}
+                          data-testid="editor-save-button"
+                          title="Save (Ctrl+S)"
+                          disabled={!activeModule.dirty || savingModuleId === activeModule.module_id}
+                          onClick={() => void handleSaveModule(activeModule.module_id)}
+                        >
+                          {savingModuleId === activeModule.module_id ? 'Saving...' : activeModule.dirty ? 'Save' : 'Saved'}
+                        </button>
+                      )}
+                      <div className="open-run-split">
+                        <button
+                          type="button"
+                          className="open-run-main"
+                          data-testid="open-run-button"
+                          disabled={runDisabled || openRunning || approvedWorkspaceModules.length === 0}
+                          onClick={() => void handleOpenModeRun('entry')}
+                        >
+                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1l9 5-9 5z" fill="currentColor" /></svg>
+                          <span>{openRunning ? 'Running' : 'Run'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="open-run-caret"
+                          data-testid="open-run-menu-toggle"
+                          aria-label="Choose what to run"
+                          aria-expanded={openRunMenuOpen}
+                          disabled={runDisabled || approvedWorkspaceModules.length === 0}
+                          onClick={() => setOpenRunMenuOpen((v) => !v)}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 5l4 4 4-4" /></svg>
+                        </button>
+                      </div>
+                      {openRunMenuOpen && (
+                        <div className="open-run-dropdown" data-testid="open-run-dropdown" role="dialog" aria-label="Run options">
+                          {entryWorkspaceModule ? (
+                            <>
+                              <strong style={{ fontSize: 13 }}>Run <span className="mono">{entryWorkspaceModule.name}</span> with</strong>
+                              {nonEntryWorkspaceModules.map((mod) => (
+                                <label key={mod.module_id} className="open-run-mod-row">
+                                  <input
+                                    type="checkbox"
+                                    checked={!openUntickedIds[mod.module_id]}
+                                    onChange={() => setOpenUntickedIds((p) => ({ ...p, [mod.module_id]: !p[mod.module_id] }))}
+                                  />
+                                  <span className="mono" style={{ fontSize: 13.5, flex: 1 }}>{mod.name}</span>
+                                </label>
+                              ))}
+                            </>
+                          ) : (
+                            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--muted)' }}>No entry file set yet.</p>
+                          )}
+                          {canRunActiveStandalone && activeModule && (
+                            <button type="button" className="btn tonal" data-testid="open-run-only-active" style={{ width: '100%', height: 36, marginTop: 8 }} disabled={openRunning} onClick={() => void handleOpenModeRun('module')}>
+                              Run only {activeModule.name}
+                            </button>
+                          )}
+                          <div className="open-run-stdin-block">
+                            <label htmlFor="open-run-stdin" style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>Program input (stdin)</label>
+                            <textarea id="open-run-stdin" data-testid="open-stdin-textarea" className="open-run-stdin mono" rows={2} placeholder="Optional input lines..." value={openStdin} onChange={(e) => setOpenStdin(e.target.value)} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      {activePresence
+                        .filter(({ member }) => member.member_id !== myMemberId)
+                        .map(({ member, color }) => (
+                          <span
+                            key={member.member_id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '2px 9px',
+                              borderRadius: 999,
+                              backgroundColor: `${color}24`,
+                              border: `1px solid ${color}`,
+                              color: '#f6f3ff',
+                              fontSize: 12,
+                              fontWeight: 600,
+                            }}
+                          >
+                            <span style={{ width: 7, height: 7, borderRadius: '50%', backgroundColor: color }} />
+                            {member.display_name}
+                          </span>
+                        ))}
 
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: !isEditorReadOnly ? '#34d399' : '#a59bc2', fontWeight: 600 }}>
-                    <span aria-hidden="true">●</span>
-                    <span
-                      className={`room-edit-status-badge ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`}
-                      data-testid="room-edit-status-badge"
-                    >
-                      {!isEditorReadOnly ? 'You can edit' : 'Read only'}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: !isEditorReadOnly ? '#34d399' : '#a59bc2', fontWeight: 600 }}>
+                        <span aria-hidden="true">●</span>
+                        <span
+                          className={`room-edit-status-badge ${!isEditorReadOnly ? 'can-edit' : 'read-only'}`}
+                          data-testid="room-edit-status-badge"
+                        >
+                          {!isEditorReadOnly ? 'You can edit' : 'Read only'}
+                        </span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              <div className="room-editor">
+                <Editor
+                  height="100%"
+                  theme={isOpenMode && uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
+                  beforeMount={(monaco) => {
+                    monacoRef.current = monaco
+                    monaco.editor.defineTheme('velvet-dark', {
+                      base: 'vs-dark',
+                      inherit: true,
+                      rules: [],
+                      colors: {
+                        'editor.background': isOpenMode ? '#161224' : '#171326',
+                        'editorLineNumber.foreground': '#6f658f',
+                        'editorLineNumber.activeForeground': '#c9bfe6',
+                      },
+                    });
+                    monaco.editor.defineTheme('velvet-light', {
+                      base: 'vs',
+                      inherit: true,
+                      rules: [],
+                      colors: {
+                        'editor.background': '#f8f5fe',
+                        'editorLineNumber.foreground': '#8e84ad',
+                        'editorLineNumber.activeForeground': '#171126',
+                      },
+                    });
+                  }}
+                  language={currentLanguage}
+                  defaultLanguage="python"
+                  defaultValue=""
+                  options={{
+                    readOnly: isEditorReadOnly,
+                    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+                    fontSize: isOpenMode ? 15 : 14,
+                    lineHeight: isOpenMode ? 28 : 22,
+                    fontLigatures: false,
+                    minimap: { enabled: false },
+                    occurrencesHighlight: 'off',
+                    padding: { top: 8, bottom: 16 },
+                    hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
+                    ...(isOpenMode ? { fixedOverflowWidgets: true } : {}),
+                  }}
+                  onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
+                    if (monacoArg) monacoRef.current = monacoArg
+                    editorRef.current = editor
+                    editor.getModel()?.setEOL?.(monacoArg?.editor?.EndOfLineSequence?.LF ?? 0)
+                    editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || lineLockPeerRef.current !== null })
+                    const doc = getActiveDoc()
+                    bindEditorToDoc(doc)
+                    if (typeof editor.onDidChangeModelContent === 'function') {
+                      authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
+                    }
+                    if (typeof editor.onDidChangeCursorSelection === 'function') {
+                      authorHoverDisposablesRef.current.push(editor.onDidChangeCursorSelection(() => evaluateLineLock()))
+                    }
+                    if (typeof editor.onKeyDown === 'function') {
+                      authorHoverDisposablesRef.current.push(
+                        editor.onKeyDown((e) => {
+                          if (isEditorReadOnlyRef.current) return
+                          evaluateLineLock()
+                          const model = editor.getModel()
+                          const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
+                          if (!model || !pos) return
+                          const keyCode = e.keyCode
+                          const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
+                          const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
+
+                          if (keyCode === backspaceKey && pos.column === 1 && pos.lineNumber > 1) {
+                            const prevPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber - 1)
+                            if (prevPeer) {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              return
+                            }
+                          }
+
+                          if (keyCode === deleteKey && pos.column === model.getLineMaxColumn(pos.lineNumber) && pos.lineNumber < model.getLineCount()) {
+                            const nextPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber + 1)
+                            if (nextPeer) {
+                              e.preventDefault()
+                              e.stopPropagation()
+                            }
+                          }
+                        }),
+                      )
+                    }
+                    const monaco = monacoRef.current
+                    if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
+                    const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {
+                      const source = authorDocRef.current
+                      if (!authorsEnabledRef.current || !source || editor.getModel() !== model) return null
+                      const line = model.getLineContent(position.lineNumber)
+                      const tracker = ensureLineAttribution(source, () => myMemberIdRef.current)
+                      const start = model.getOffsetAt({ lineNumber: position.lineNumber, column: 1 })
+                      const memberId = tracker.getLineAuthor(start, line)
+                      const member = rosterRef.current.find((m) => m.member_id === memberId)
+                      const label = (member?.display_name ?? 'Author unknown')
+                      // Escape Markdown punctuation in user-controlled display names.
+                      const safeLabel = label.replace(/([\\`*_{ }[\]()#+.!|>~-])/g, '\\$1')
+                      const updatedAt = tracker.getLineUpdatedAt(start, line)
+                      const updatedLabel = updatedAt === null ? 'Unknown' : new Date(updatedAt).toLocaleString('en-IN', {
+                        day: '2-digit', month: 'short', year: 'numeric',
+                        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+                      })
+                      return {
+                        contents: [{
+                          value: '**Written by:** ' + safeLabel + '\n\n**Last updated:** ' + updatedLabel,
+                          isTrusted: false,
+                        }],
+                        range: new monaco.Range(position.lineNumber, 1, position.lineNumber, model.getLineMaxColumn(position.lineNumber))
+                      }
+                    }
+                    for (const language of ['python', 'cpp', 'c', 'java', 'javascript']) {
+                      authorHoverDisposablesRef.current.push(monaco.languages.registerHoverProvider(language, { provideHover }))
+                    }
+                    authorHoverDisposablesRef.current.push(editor.onMouseMove((event) => {
+                      const line = authorsEnabledRef.current ? event.target.position?.lineNumber : undefined
+                      const source = authorDocRef.current
+                      const model = editor.getModel()
+                      const text = line && model ? model.getLineContent(line) : ''
+                      const start = line && model ? model.getOffsetAt({ lineNumber: line, column: 1 }) : 0
+                      const author = source && line
+                        ? ensureLineAttribution(source, () => myMemberIdRef.current).getLineAuthor(start, text)
+                        : null
+                      const index = rosterRef.current.findIndex((m) => m.member_id === author)
+                      authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, line ? [{
+                        range: new monaco.Range(line, 1, line, 1),
+                        options: {
+                          isWholeLine: true,
+                          className: 'us53-hover-line',
+                          linesDecorationsClassName: index >= 0 ? 'us53-author-color-' + (index % 5) : undefined,
+                        },
+                      }] : [])
+                    }))
+                    authorHoverDisposablesRef.current.push(editor.onMouseLeave(() => {
+                      authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
+                    }))
+                  }}
+                />
+              </div>
+              {firstPending && (
+                <div className="open-pending-overlay">
+                  <div role="alertdialog" aria-label="Module request" className="pending-request-toast" data-testid={`floating-pending-${firstPending.module_id}`}>
+                    <span className="av" style={{ background: memberColorMap[firstPending.owner_member_id] || '#a21caf' }} aria-hidden="true">
+                      {(roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || '?')[0].toUpperCase()}
                     </span>
-                  </span>
+                    <span style={{ fontSize: 13.5 }}>
+                      <strong>{roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || firstPending.owner_member_id}</strong> wants a module <span className="mono">{firstPending.name}</span>
+                    </span>
+                    {eligiblePendingOwners.length > 0 && (
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                        Owner
+                        <select
+                          className="open-field"
+                          style={{ height: 34, width: 'auto' }}
+                          aria-label="Assign owner"
+                          value={selectedPendingOwner}
+                          onChange={(e) => setPendingApproveOwners((p) => ({ ...p, [firstPending.module_id]: e.target.value }))}
+                        >
+                          {eligiblePendingOwners.map((o) => <option key={o.member_id} value={o.member_id}>{o.display_name}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <button type="button" className="btn primary" style={{ height: 34, fontSize: 13.5, borderRadius: 10 }} data-testid={`floating-approve-${firstPending.module_id}`} onClick={() => void handleApproveModule(firstPending.module_id, selectedPendingOwner)}>
+                      Approve
+                    </button>
+                    <button type="button" className="btn quiet" style={{ height: 34, padding: '0 10px' }} data-testid={`floating-decline-${firstPending.module_id}`} onClick={() => void handleDeclineModule(firstPending.module_id)}>
+                      Not now
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
-            <div className="room-editor">
-              <Editor
-                height="100%"
-                theme={isOpenMode && uiTheme === 'light' ? 'velvet-light' : 'velvet-dark'}
-                beforeMount={(monaco) => {
-                  monacoRef.current = monaco
-                  monaco.editor.defineTheme('velvet-dark', {
-                    base: 'vs-dark',
-                    inherit: true,
-                    rules: [],
-                    colors: {
-                      'editor.background': isOpenMode ? '#161224' : '#171326',
-                      'editorLineNumber.foreground': '#6f658f',
-                      'editorLineNumber.activeForeground': '#c9bfe6',
-                    },
-                  });
-                  monaco.editor.defineTheme('velvet-light', {
-                    base: 'vs',
-                    inherit: true,
-                    rules: [],
-                    colors: {
-                      'editor.background': '#f8f5fe',
-                      'editorLineNumber.foreground': '#8e84ad',
-                      'editorLineNumber.activeForeground': '#171126',
-                    },
-                  });
-                }}
-                language={currentLanguage}
-                defaultLanguage="python"
-                defaultValue=""
-                options={{
-                  readOnly: isEditorReadOnly,
-                  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                  fontSize: isOpenMode ? 15 : 14,
-                  lineHeight: isOpenMode ? 28 : 22,
-                  fontLigatures: false,
-                  minimap: { enabled: false },
-                  occurrencesHighlight: 'off',
-                  padding: { top: 8, bottom: 16 },
-                  hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
-                  ...(isOpenMode ? { fixedOverflowWidgets: true } : {}),
-                }}
-                onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
-                  if (monacoArg) monacoRef.current = monacoArg
-                  editorRef.current = editor
-                  editor.getModel()?.setEOL?.(monacoArg?.editor?.EndOfLineSequence?.LF ?? 0)
-                  editor.updateOptions({ readOnly: isEditorReadOnlyRef.current || lineLockPeerRef.current !== null })
-                  const doc = getActiveDoc()
-                  bindEditorToDoc(doc)
-                  if (typeof editor.onDidChangeModelContent === 'function') {
-                    authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
-                  }
-                  if (typeof editor.onDidChangeCursorSelection === 'function') {
-                    authorHoverDisposablesRef.current.push(editor.onDidChangeCursorSelection(() => evaluateLineLock()))
-                  }
-                  if (typeof editor.onKeyDown === 'function') {
-                    authorHoverDisposablesRef.current.push(
-                      editor.onKeyDown((e) => {
-                        if (isEditorReadOnlyRef.current) return
-                        evaluateLineLock()
-                        const model = editor.getModel()
-                        const pos = typeof editor.getPosition === 'function' ? editor.getPosition() : null
-                        if (!model || !pos) return
-                        const keyCode = e.keyCode
-                        const backspaceKey = monacoArg?.KeyCode?.Backspace ?? 1
-                        const deleteKey = monacoArg?.KeyCode?.Delete ?? 20
-
-                        if (keyCode === backspaceKey && pos.column === 1 && pos.lineNumber > 1) {
-                          const prevPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber - 1)
-                          if (prevPeer) {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            return
-                          }
-                        }
-
-                        if (keyCode === deleteKey && pos.column === model.getLineMaxColumn(pos.lineNumber) && pos.lineNumber < model.getLineCount()) {
-                          const nextPeer = findEditingPeerOnLine(remoteCursorsRef.current, pos.lineNumber + 1)
-                          if (nextPeer) {
-                            e.preventDefault()
-                            e.stopPropagation()
-                          }
-                        }
-                      }),
-                    )
-                  }
-                  const monaco = monacoRef.current
-                  if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
-                  const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {
-                    const source = authorDocRef.current
-                    if (!authorsEnabledRef.current || !source || editor.getModel() !== model) return null
-                    const line = model.getLineContent(position.lineNumber)
-                    const tracker = ensureLineAttribution(source, () => myMemberIdRef.current)
-                    const start = model.getOffsetAt({ lineNumber: position.lineNumber, column: 1 })
-                    const memberId = tracker.getLineAuthor(start, line)
-                    const member = rosterRef.current.find((m) => m.member_id === memberId)
-                    const label = (member?.display_name ?? 'Author unknown')
-                    // Escape Markdown punctuation in user-controlled display names.
-                    const safeLabel = label.replace(/([\\`*_{}[\]()#+.!|>~-])/g, '\\$1')
-                    const updatedAt = tracker.getLineUpdatedAt(start, line)
-                    const updatedLabel = updatedAt === null ? 'Unknown' : new Date(updatedAt).toLocaleString('en-IN', {
-                      day: '2-digit', month: 'short', year: 'numeric',
-                      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
-                    })
-                    return { contents: [{
-                      value: '**Written by:** ' + safeLabel + '\n\n**Last updated:** ' + updatedLabel,
-                      isTrusted: false,
-                    }],
-                      range: new monaco.Range(position.lineNumber, 1, position.lineNumber, model.getLineMaxColumn(position.lineNumber)) }
-                  }
-                  for (const language of ['python', 'cpp', 'c', 'java', 'javascript']) {
-                    authorHoverDisposablesRef.current.push(monaco.languages.registerHoverProvider(language, { provideHover }))
-                  }
-                  authorHoverDisposablesRef.current.push(editor.onMouseMove((event) => {
-                    const line = authorsEnabledRef.current ? event.target.position?.lineNumber : undefined
-                    const source = authorDocRef.current
-                    const model = editor.getModel()
-                    const text = line && model ? model.getLineContent(line) : ''
-                    const start = line && model ? model.getOffsetAt({ lineNumber: line, column: 1 }) : 0
-                    const author = source && line
-                      ? ensureLineAttribution(source, () => myMemberIdRef.current).getLineAuthor(start, text)
-                      : null
-                    const index = rosterRef.current.findIndex((m) => m.member_id === author)
-                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, line ? [{
-                      range: new monaco.Range(line, 1, line, 1),
-                      options: {
-                        isWholeLine: true,
-                        className: 'us53-hover-line',
-                        linesDecorationsClassName: index >= 0 ? 'us53-author-color-' + (index % 5) : undefined,
-                      },
-                    }] : [])
-                  }))
-                  authorHoverDisposablesRef.current.push(editor.onMouseLeave(() => {
-                    authorDecorationsRef.current = editor.deltaDecorations(authorDecorationsRef.current, [])
-                  }))
-                }}
-              />
             </div>
-            {firstPending && (
-              <div className="open-pending-overlay">
-                <div role="alertdialog" aria-label="Module request" className="pending-request-toast" data-testid={`floating-pending-${firstPending.module_id}`}>
-                  <span className="av" style={{ background: memberColorMap[firstPending.owner_member_id] || '#a21caf' }} aria-hidden="true">
-                    {(roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || '?')[0].toUpperCase()}
-                  </span>
-                  <span style={{ fontSize: 13.5 }}>
-                    <strong>{roster.find((p) => p.member_id === firstPending.owner_member_id)?.display_name || firstPending.owner_member_id}</strong> wants a module <span className="mono">{firstPending.name}</span>
-                  </span>
-                  {eligiblePendingOwners.length > 0 && (
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                      Owner
-                      <select
-                        className="open-field"
-                        style={{ height: 34, width: 'auto' }}
-                        aria-label="Assign owner"
-                        value={selectedPendingOwner}
-                        onChange={(e) => setPendingApproveOwners((p) => ({ ...p, [firstPending.module_id]: e.target.value }))}
-                      >
-                        {eligiblePendingOwners.map((o) => <option key={o.member_id} value={o.member_id}>{o.display_name}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  <button type="button" className="btn primary" style={{ height: 34, fontSize: 13.5, borderRadius: 10 }} data-testid={`floating-approve-${firstPending.module_id}`} onClick={() => void handleApproveModule(firstPending.module_id, selectedPendingOwner)}>
-                    Approve
-                  </button>
-                  <button type="button" className="btn quiet" style={{ height: 34, padding: '0 10px' }} data-testid={`floating-decline-${firstPending.module_id}`} onClick={() => void handleDeclineModule(firstPending.module_id)}>
-                    Not now
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      }
+          }
       outputPane={
         isOpenMode ? (
           <section className="open-output-card" aria-label="Console" aria-live="polite">
@@ -3734,9 +3736,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
           {hostActionError && <p role="alert" data-testid="host-action-error">{hostActionError}</p>}
         </div>
       }
-    />
-      </div>
-      {insightsOpen && (
+        />
+    </div >
+      { insightsOpen && (
         <InsightsView
           roomId={roomId || ''}
           language={isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage}
@@ -3760,27 +3762,27 @@ export default function RoomPage(props: RoomPageProps = {}) {
             const res = await executeRun(
               isOpenMode
                 ? {
-                    roomId,
-                    savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
-                    language: lang,
-                    stdin: activeStdin,
-                    task: 'slowdown',
-                    consent,
-                    sessionId: sid,
-                    executionApiUrl: wsOptions?.executionApiUrl,
-                    fetchFn: wsOptions?.fetchFn,
-                  }
+                  roomId,
+                  savedSource: { kind: 'saved', target: 'entry', module_ids: 'all' },
+                  language: lang,
+                  stdin: activeStdin,
+                  task: 'slowdown',
+                  consent,
+                  sessionId: sid,
+                  executionApiUrl: wsOptions?.executionApiUrl,
+                  fetchFn: wsOptions?.fetchFn,
+                }
                 : {
-                    roomId,
-                    code: getActiveDoc()?.getText('monaco').toString() ?? '',
-                    language: lang,
-                    stdin: activeStdin,
-                    task: 'slowdown',
-                    consent,
-                    sessionId: sid,
-                    executionApiUrl: wsOptions?.executionApiUrl,
-                    fetchFn: wsOptions?.fetchFn,
-                  },
+                  roomId,
+                  code: getActiveDoc()?.getText('monaco').toString() ?? '',
+                  language: lang,
+                  stdin: activeStdin,
+                  task: 'slowdown',
+                  consent,
+                  sessionId: sid,
+                  executionApiUrl: wsOptions?.executionApiUrl,
+                  fetchFn: wsOptions?.fetchFn,
+                },
             )
             if (!res.ok) throw new Error(res.error)
             showRunResult(res.data)
@@ -3814,24 +3816,25 @@ export default function RoomPage(props: RoomPageProps = {}) {
             if (!response.ok) throw new Error('Could not save test case')
           }}
         />
-      )}
-    <GitHubImportModal
-      key={importModalKey}
-      open={importModalOpen}
-      hasExistingText={importHasExistingText}
-      targetLabel={
-        roomMode?.mode === 'open'
-          ? activeModule?.name ?? 'Active module'
-          : getEntryFileName(currentLanguage)
-      }
-      busy={importBusy}
-      error={importError}
-      onClose={() => {
-        setImportModalOpen(false)
-        setImportError(null)
-      }}
-      onSubmit={handleSubmitGitHubImport}
-    />
+      )
+}
+<GitHubImportModal
+  key={importModalKey}
+  open={importModalOpen}
+  hasExistingText={importHasExistingText}
+  targetLabel={
+    roomMode?.mode === 'open'
+      ? activeModule?.name ?? 'Active module'
+      : getEntryFileName(currentLanguage)
+  }
+  busy={importBusy}
+  error={importError}
+  onClose={() => {
+    setImportModalOpen(false)
+    setImportError(null)
+  }}
+  onSubmit={handleSubmitGitHubImport}
+/>
     </>
   )
 }
