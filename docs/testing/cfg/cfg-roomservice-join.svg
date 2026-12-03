@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="638" height="1096" viewBox="0 0 638 1096" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+<defs><marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="30" y="1086" fill="#555" font-size="11">CFG: RoomService.join(roomId, sessionId, displayName, ownerToken, requireHost)  [sync-service]</text>
+<polyline points="125.0,74.0 125.0,107.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="235.0,140.0 280.0,140.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="137.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,173.0 125.0,195.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="177.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,228.0 280.0,228.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="225.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,261.0 125.0,283.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="265.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,316.0 280.0,316.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="313.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,349.0 125.0,371.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="353.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,404.0 280.0,404.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="401.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,437.0 125.0,459.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="441.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,492.0 280.0,492.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="489.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,525.0 125.0,547.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="529.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,580.0 280.0,580.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="577.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,613.0 125.0,635.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="617.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="235.0,668.0 280.0,668.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="254.8" y="665.0" fill="#b03030" font-weight="bold">T</text>
+<polyline points="470.0,140.0 512.5,140.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,228.0 512.5,228.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,316.0 512.5,316.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,404.0 512.5,404.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,492.0 512.5,492.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,580.0 512.5,580.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="470.0,668.0 512.5,668.0 512.5,1020.0 225.0,1020.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="125.0,701.0 125.0,723.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="705.7" fill="#b03030" font-weight="bold">F</text>
+<polyline points="175.6,773.8 312.5,822.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="227.5" y="787.7" fill="#b03030" font-weight="bold">T</text>
+<polyline points="125.0,789.0 125.0,822.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="129.0" y="797.5" fill="#b03030" font-weight="bold">F</text>
+<polyline points="312.5,866.0 187.5,910.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="125.0,866.0 125.0,910.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<polyline points="125.0,954.0 125.0,998.0" fill="none" stroke="#333" stroke-width="1.3" marker-end="url(#a)"/>
+<rect x="25.0" y="30.0" width="200" height="44" rx="22" fill="#e3eefc" stroke="#2a5db0"/>
+<text x="125.0" y="56.0" text-anchor="middle" font-weight="bold">Start</text>
+<polygon points="125.0,107.0 235.0,140.0 125.0,173.0 15.0,140.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="137.8" text-anchor="middle" font-weight="bold" font-size="11">D1 (L92)</text>
+<text x="125.0" y="150.2" text-anchor="middle" font-size="11">room==null || closed</text>
+<rect x="280.0" y="118.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="144.0" text-anchor="middle" font-weight="bold">return ROOM_CLOSED</text>
+<polygon points="125.0,195.0 235.0,228.0 125.0,261.0 15.0,228.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="225.8" text-anchor="middle" font-weight="bold" font-size="11">D2 (L98)</text>
+<text x="125.0" y="238.2" text-anchor="middle" font-size="11">room.isBlocked(session)</text>
+<rect x="280.0" y="206.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="232.0" text-anchor="middle" font-weight="bold">return USER_BLOCKED</text>
+<polygon points="125.0,283.0 235.0,316.0 125.0,349.0 15.0,316.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="313.8" text-anchor="middle" font-weight="bold" font-size="11">D3 (L105)</text>
+<text x="125.0" y="326.2" text-anchor="middle" font-size="11">existing != null</text>
+<rect x="280.0" y="294.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="320.0" text-anchor="middle" font-weight="bold">return joined(existing)</text>
+<polygon points="125.0,371.0 235.0,404.0 125.0,437.0 15.0,404.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="395.5" text-anchor="middle" font-weight="bold" font-size="11">D4 (L110)</text>
+<text x="125.0" y="408.0" text-anchor="middle" font-size="11">requireHost &amp;&amp; PAIR &amp;&amp;</text>
+<text x="125.0" y="420.5" text-anchor="middle" font-size="11">!owner &amp;&amp; !hostPresent</text>
+<rect x="280.0" y="382.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="408.0" text-anchor="middle" font-weight="bold">return HOST_NOT_PRESENT</text>
+<polygon points="125.0,459.0 235.0,492.0 125.0,525.0 15.0,492.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="489.8" text-anchor="middle" font-weight="bold" font-size="11">D5 (L117)</text>
+<text x="125.0" y="502.2" text-anchor="middle" font-size="11">name already taken</text>
+<rect x="280.0" y="470.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="496.0" text-anchor="middle" font-weight="bold">return NAME_TAKEN</text>
+<polygon points="125.0,547.0 235.0,580.0 125.0,613.0 15.0,580.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="571.5" text-anchor="middle" font-weight="bold" font-size="11">D6 (L124)</text>
+<text x="125.0" y="584.0" text-anchor="middle" font-size="11">max&gt;0 &amp;&amp; size&gt;=max</text>
+<text x="125.0" y="596.5" text-anchor="middle" font-size="11">&amp;&amp; !owner</text>
+<rect x="280.0" y="558.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="584.0" text-anchor="middle" font-weight="bold">return ROOM_FULL</text>
+<polygon points="125.0,635.0 235.0,668.0 125.0,701.0 15.0,668.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="665.8" text-anchor="middle" font-weight="bold" font-size="11">D7 (L132)</text>
+<text x="125.0" y="678.2" text-anchor="middle" font-size="11">requiresApproval</text>
+<rect x="280.0" y="646.0" width="190" height="44" rx="6" fill="#fde8e8" stroke="#b03030"/>
+<text x="375.0" y="672.0" text-anchor="middle" font-weight="bold">return APPROVAL_PENDING</text>
+<rect x="25.0" y="998.0" width="200" height="44" rx="22" fill="#e3eefc" stroke="#2a5db0"/>
+<text x="125.0" y="1024.0" text-anchor="middle" font-weight="bold">End: return joined(member)</text>
+<polygon points="125.0,723.0 235.0,756.0 125.0,789.0 15.0,756.0" fill="#fff4d6" stroke="#a07000"/>
+<text x="125.0" y="753.8" text-anchor="middle" font-weight="bold" font-size="11">D8 (L136)</text>
+<text x="125.0" y="766.2" text-anchor="middle" font-size="11">isOwner(token) ?</text>
+<rect x="280.0" y="822.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="375.0" y="848.0" text-anchor="middle" font-weight="bold">role = HOST</text>
+<rect x="30.0" y="822.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="125.0" y="848.0" text-anchor="middle" font-weight="bold">role = PARTICIPANT</text>
+<rect x="30.0" y="910.0" width="190" height="44" rx="6" fill="#eef7ee" stroke="#2f7d32"/>
+<text x="125.0" y="929.8" text-anchor="middle" font-weight="bold">L137-142 canRun, canEdit,</text>
+<text x="125.0" y="942.2" text-anchor="middle">new Member, persist, add</text>
+</svg>
