@@ -368,7 +368,8 @@ describe('Open mode editor fixes', () => {
 
     // Bob moves into mod_a: his label shows.
     await publish('mod_a')
-    expect(labels().map((d) => d.options.after.content)).toEqual([' Bob · participant'])
+    expect(labels().map((d) => d.options.after.content)).toEqual(['Bob'])
+    expect(labels()[0].options.hoverMessage.value).toBe('Bob · participant')
   })
 
   it('clears stale remote carets from the module being left and the one being opened, and retracts the local selection', async () => {

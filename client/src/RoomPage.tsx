@@ -300,6 +300,8 @@ export default function RoomPage(props: RoomPageProps = {}) {
     isObserver ||
     (roomMode?.mode === 'pair' && !isHost && myCanEdit === false) ||
     (roomMode?.mode === 'open' && !isModuleWriter)
+  const isEditorReadOnlyRef = useRef(isEditorReadOnly)
+  isEditorReadOnlyRef.current = isEditorReadOnly
   const runDisabled = isObserver || myCanRun === false
   const runDisabledReason = runDisabled
     ? isObserver
@@ -384,6 +386,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
 
     const ytext = doc.getText('monaco')
     const decorations: MonacoEditor.IModelDeltaDecoration[] = []
+    const currentOpenMod = roomModeRef.current?.mode === 'open'
+      ? workspaceModulesRef.current.find((m) => m.module_id === activeModuleIdRef.current)
+      : undefined
 
     awareness.getStates().forEach((state, clientID) => {
       if (clientID === awareness.clientID) return
@@ -429,6 +434,14 @@ export default function RoomPage(props: RoomPageProps = {}) {
       if (!absolutePosition || absolutePosition.type !== ytext) return
 
       const position = model.getPositionAt(absolutePosition.index)
+      const isWriting = member.role.toLowerCase() !== 'observer' && (
+        roomModeRef.current?.mode === 'open'
+          ? Boolean(currentOpenMod && !currentOpenMod.pending && (
+              currentOpenMod.owner_member_id === member.member_id ||
+              (currentOpenMod.writers || []).includes(member.member_id)
+            ))
+          : member.permissions?.can_edit !== false
+      )
 
       decorations.push({
         range: {
@@ -438,9 +451,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
           endColumn: position.column,
         },
         options: {
+          before: {
+            content: '\u200B',
+            inlineClassName: `remote-cursor-caret remote-cursor-caret-${colorIndex}`,
+          },
           after: {
-            content: ` ${member.display_name} · ${member.role.toLowerCase()}`,
-            inlineClassName: `remote-cursor-label remote-cursor-label-${colorIndex}`,
+            content: member.display_name,
+            inlineClassName: `remote-cursor-label remote-cursor-label-${colorIndex}${isWriting ? '' : ' is-idle'}`,
+          },
+          hoverMessage: {
+            value: `${member.display_name} · ${member.role.toLowerCase()}`,
           },
         },
       })
@@ -841,6 +861,27 @@ export default function RoomPage(props: RoomPageProps = {}) {
                     const existingIds = new Set(allMods.map((m) => m.module_id))
                     const additions = pendingRes.data.filter((m) => !existingIds.has(m.module_id))
                     allMods = [...allMods, ...additions]
+                  }
+                }
+                if (allMods.filter((m) => !m.pending).length === 0 && joined.role?.toLowerCase() === 'host') {
+                  const defaultName = getEntryFileName((openLang || currentLanguageRef.current) as SupportedLanguage)
+                  const created = await createModule(
+                    { roomId, sessionId, ownerToken: token, baseUrl: syncBase, fetchFn: wsOptions?.fetchFn },
+                    defaultName,
+                  )
+                  if (created.ok && created.data?.module_id) {
+                    let defaultMod = created.data
+                    if (!defaultMod.is_entry) {
+                      const entryRes = await setModuleEntry(
+                        { roomId, sessionId, ownerToken: token, baseUrl: syncBase, fetchFn: wsOptions?.fetchFn },
+                        defaultMod.module_id,
+                        true,
+                      )
+                      if (entryRes.ok && entryRes.data?.module_id) defaultMod = entryRes.data
+                    }
+                    allMods = allMods.some((m) => m.module_id === defaultMod.module_id)
+                      ? allMods.map((m) => (m.module_id === defaultMod.module_id ? defaultMod : m))
+                      : [defaultMod, ...allMods]
                   }
                 }
                 setWorkspaceModules(allMods)
@@ -1591,7 +1632,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
     if (roomMode?.mode === 'open' && editorRef.current) {
       scheduleRemoteCursorLabels()
     }
-  }, [activeModuleId, roomMode?.mode, scheduleRemoteCursorLabels])
+  }, [activeModuleId, roomMode?.mode, scheduleRemoteCursorLabels, workspaceModules])
 
   const handleSelectModule = useCallback(
     (moduleId: string) => {
@@ -1996,9 +2037,21 @@ export default function RoomPage(props: RoomPageProps = {}) {
     })
   }, [])
 
+  const isProtectedDefaultMain = useCallback(
+    (moduleId: string) => {
+      const mod = workspaceModulesRef.current.find((m) => m.module_id === moduleId)
+      return Boolean(mod && mod.name === getEntryFileName(workspaceLanguage ?? currentLanguageRef.current))
+    },
+    [workspaceLanguage],
+  )
+
   const handleRenameModule = useCallback(
     async (moduleId: string, newName: string): Promise<boolean> => {
       if (!roomId) return false
+      if (isProtectedDefaultMain(moduleId)) {
+        setWorkspaceError('Default main module cannot be renamed.')
+        return false
+      }
       setWorkspaceError(null)
       const res = await renameModule(getModuleManageContext(), moduleId, newName)
       if (!res.ok) {
@@ -2008,12 +2061,16 @@ export default function RoomPage(props: RoomPageProps = {}) {
       upsertWorkspaceModule(res.data)
       return true
     },
-    [getModuleManageContext, roomId, upsertWorkspaceModule],
+    [getModuleManageContext, isProtectedDefaultMain, roomId, upsertWorkspaceModule],
   )
 
   const handleDeleteModule = useCallback(
     async (moduleId: string): Promise<boolean> => {
       if (!roomId) return false
+      if (isProtectedDefaultMain(moduleId)) {
+        setWorkspaceError('Default main module cannot be deleted.')
+        return false
+      }
       setWorkspaceError(null)
       const res = await deleteModule(getModuleManageContext(), moduleId)
       if (!res.ok) {
@@ -2035,7 +2092,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       cleanupModuleEditorState(moduleId)
       return true
     },
-    [bindEditorToDoc, cleanupModuleEditorState, getModuleDoc, getModuleManageContext, roomId],
+    [bindEditorToDoc, cleanupModuleEditorState, getModuleDoc, getModuleManageContext, isProtectedDefaultMain, roomId],
   )
 
   const handleTransferModule = useCallback(
@@ -2833,17 +2890,18 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   minimap: { enabled: false },
                   occurrencesHighlight: 'off',
                   padding: { top: 8, bottom: 16 },
-                  ...(isOpenMode ? {
-                    fixedOverflowWidgets: true,
-                    hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
-                  } : {}),
+                  hover: { enabled: 'on' as const, above: false, delay: 200, sticky: false },
+                  ...(isOpenMode ? { fixedOverflowWidgets: true } : {}),
                 }}
                 onMount={(editor: MonacoEditor.IStandaloneCodeEditor, monacoArg) => {
                   if (monacoArg) monacoRef.current = monacoArg
                   editorRef.current = editor
-                  editor.updateOptions({ readOnly: isEditorReadOnly })
+                  editor.updateOptions({ readOnly: isEditorReadOnlyRef.current })
                   const doc = getActiveDoc()
                   bindEditorToDoc(doc)
+                  if (typeof editor.onDidChangeModelContent === 'function') {
+                    authorHoverDisposablesRef.current.push(editor.onDidChangeModelContent(() => scheduleRemoteCursorLabels()))
+                  }
                   const monaco = monacoRef.current
                   if (!monaco?.languages?.registerHoverProvider || typeof editor.onMouseMove !== 'function' || typeof editor.onMouseLeave !== 'function') return
                   const provideHover = (model: MonacoEditor.ITextModel, position: { lineNumber: number }) => {

@@ -1,21 +1,30 @@
 // @vitest-environment happy-dom
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import RoomPage from './RoomPage'
 import { ownerTokenKey } from './createRoom'
 
+const editorMountState = vi.hoisted(() => ({
+  delayMs: 0,
+  updateOptions: vi.fn(),
+}))
+
 vi.mock('@monaco-editor/react', () => ({
-  default: ({ onMount }: any) => {
-    setTimeout(() => {
-      onMount?.({
-        getModel: () => ({}),
-        updateOptions: vi.fn(),
-        deltaDecorations: vi.fn().mockReturnValue([]),
-      })
-    }, 0)
+  default: function MockEditor({ onMount }: any) {
+    useEffect(() => {
+      const id = setTimeout(() => {
+        onMount?.({
+          getModel: () => ({}),
+          updateOptions: editorMountState.updateOptions,
+          deltaDecorations: vi.fn().mockReturnValue([]),
+        })
+      }, editorMountState.delayMs)
+      return () => clearTimeout(id)
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
     return <div data-testid="mock-monaco-editor" />
   },
 }))
@@ -96,6 +105,8 @@ describe('Screen 4 OpenRoomShell & Open mode UI', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     MockControlSocket.instances = []
+    editorMountState.delayMs = 0
+    editorMountState.updateOptions.mockClear()
     window.history.replaceState({}, '', `/room/${ROOM_ID}`)
     localStorage.setItem(ownerTokenKey(ROOM_ID), 'host-token-123')
   })
@@ -246,6 +257,9 @@ describe('Screen 4 OpenRoomShell & Open mode UI', () => {
       moduleRailBtn.click()
     })
     expect(container.querySelector('[data-testid="open-module-drawer"]')?.textContent).toContain('Who can write')
+    expect(container.querySelector('[data-testid="drawer-main-protected"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="drawer-rename-input"]')).toBeNull()
+    expect(container.querySelector('[data-testid="drawer-delete-btn"]')).toBeNull()
 
     // Toggle + New module opens the create-module-form
     const addForm = container.querySelector('[data-testid="create-module-form"]')!
@@ -329,6 +343,87 @@ describe('Screen 4 OpenRoomShell & Open mode UI', () => {
       })
 
       expect(container.querySelector('[data-testid="room-doc-error"]')).toBeNull()
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('auto-creates default main.py on empty Open room join and keeps only non-main modules renamable/deletable', async () => {
+    const createdNames: string[] = []
+    let mods: Array<Record<string, unknown>> = []
+    const autoFetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('pending=true')) return { ok: true, status: 200, json: async () => [] }
+      if (url.endsWith('/modules') && init?.method === 'POST') {
+        const body = JSON.parse(init.body as string) as { name: string }
+        createdNames.push(body.name)
+        const next = {
+          module_id: `mod_${createdNames.length}`,
+          name: body.name,
+          owner_member_id: 'm_host',
+          writers: [],
+          runnable: true,
+          is_entry: body.name === 'main.py',
+          version: 0,
+          pending: false,
+        }
+        mods = [...mods, next]
+        return { ok: true, status: 201, json: async () => next }
+      }
+      if (url.endsWith('/modules')) return { ok: true, status: 200, json: async () => mods }
+      return { ok: true, status: 200, json: async () => ({}) }
+    })
+
+    const origFetch = globalThis.fetch
+    globalThis.fetch = autoFetch as unknown as typeof fetch
+    editorMountState.delayMs = 25
+    try {
+      root = createRoot(container)
+      act(() => {
+        root?.render(
+          <RoomPage
+            wsOptions={{
+              WebSocketClass: MockControlSocket as unknown as typeof WebSocket,
+              sessionId: SESSION_ID,
+              fetchFn: autoFetch as unknown as typeof fetch,
+            }}
+          />,
+        )
+      })
+
+      submitName('Aarav')
+
+      await vi.waitFor(() => {
+        expect(createdNames).toEqual(['main.py'])
+        expect(container.querySelector('[data-testid="module-mod_1"]')?.textContent).toContain('main.py')
+        expect(editorMountState.updateOptions).toHaveBeenLastCalledWith({ readOnly: false })
+      })
+
+      act(() => {
+        ;(container.querySelector('[data-testid="rail-btn-module"]') as HTMLButtonElement).click()
+      })
+      expect(container.querySelector('[data-testid="drawer-main-protected"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="drawer-rename-input"]')).toBeNull()
+      expect(container.querySelector('[data-testid="drawer-delete-btn"]')).toBeNull()
+
+      act(() => {
+        ;(container.querySelector('[data-testid="toggle-new-module-button"]') as HTMLButtonElement).click()
+      })
+      const nameInput = container.querySelector('[data-testid="new-module-name-input"]') as HTMLInputElement
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      await act(async () => {
+        setter?.call(nameInput, 'helper.py')
+        nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+        container.querySelector('[data-testid="create-module-form"]')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="select-module-mod_2"]')).not.toBeNull()
+      })
+      act(() => {
+        ;(container.querySelector('[data-testid="select-module-mod_2"]') as HTMLButtonElement).click()
+      })
+      expect(container.querySelector('[data-testid="drawer-rename-input"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="drawer-delete-btn"]')).not.toBeNull()
     } finally {
       globalThis.fetch = origFetch
     }

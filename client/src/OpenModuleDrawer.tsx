@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { getEntryFileName } from './runCode'
 import { validateModuleName, type WorkspaceModule } from './workspaceApi'
 
 export interface OpenModuleDrawerProps {
@@ -50,9 +51,11 @@ export default function OpenModuleDrawer({
   const isMine = !isObserver && Boolean(myMemberId && mod.owner_member_id === myMemberId)
   const canManageWriters = !isObserver && (isHost || isMine)
   const isRunnable = mod.runnable !== false
+  const isDefaultMain = mod.name === getEntryFileName(language ?? 'python')
   const eligibleTransfers = roster.filter((p) => p.role.toLowerCase() !== 'observer' && p.member_id !== mod.owner_member_id)
 
   const handleRename = async () => {
+    if (isDefaultMain) return
     const trimmed = renameDraft.trim()
     const check = validateModuleName(trimmed, language)
     if (!check.valid) return setRenameError(check.error ?? 'Choose a valid module name.')
@@ -130,23 +133,31 @@ export default function OpenModuleDrawer({
       {isMine && (
         <div className="open-drawer-manage">
           <strong>Manage</strong>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input
-              type="text"
-              className="open-field"
-              data-testid="drawer-rename-input"
-              aria-label="New name"
-              placeholder="New name"
-              value={renameDraft}
-              disabled={busy}
-              onChange={(e) => { setRenameDraft(e.target.value); setRenameError(null) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleRename() } }}
-            />
-            <button type="button" className="btn tonal" style={{ height: 38, padding: '0 14px' }} disabled={busy} onClick={() => void handleRename()}>
-              Rename
-            </button>
-          </div>
-          {renameError && <p role="alert" className="display-name-error" style={{ margin: 0 }}>{renameError}</p>}
+          {isDefaultMain ? (
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }} data-testid="drawer-main-protected">
+              Default main module cannot be renamed or deleted.
+            </p>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  className="open-field"
+                  data-testid="drawer-rename-input"
+                  aria-label="New name"
+                  placeholder="New name"
+                  value={renameDraft}
+                  disabled={busy}
+                  onChange={(e) => { setRenameDraft(e.target.value); setRenameError(null) }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void handleRename() } }}
+                />
+                <button type="button" className="btn tonal" style={{ height: 38, padding: '0 14px' }} disabled={busy} onClick={() => void handleRename()}>
+                  Rename
+                </button>
+              </div>
+              {renameError && <p role="alert" className="display-name-error" style={{ margin: 0 }}>{renameError}</p>}
+            </>
+          )}
           {eligibleTransfers.length > 0 && (
             <select
               className="open-field"
@@ -164,21 +175,23 @@ export default function OpenModuleDrawer({
               {eligibleTransfers.map((p) => <option key={p.member_id} value={p.member_id}>{p.display_name}</option>)}
             </select>
           )}
-          <button
-            type="button"
-            className="btn quiet"
-            data-testid="drawer-delete-btn"
-            style={{ color: 'var(--danger)', justifyContent: 'center', width: '100%' }}
-            disabled={busy}
-            onClick={async () => {
-              if (!armedDelete) return setArmedDelete(true)
-              setArmedDelete(false)
-              setBusy(true)
-              try { await onDeleteModule(mod.module_id) } finally { setBusy(false) }
-            }}
-          >
-            {armedDelete ? 'Press again to delete' : 'Delete module'}
-          </button>
+          {!isDefaultMain && (
+            <button
+              type="button"
+              className="btn quiet"
+              data-testid="drawer-delete-btn"
+              style={{ color: 'var(--danger)', justifyContent: 'center', width: '100%' }}
+              disabled={busy}
+              onClick={async () => {
+                if (!armedDelete) return setArmedDelete(true)
+                setArmedDelete(false)
+                setBusy(true)
+                try { await onDeleteModule(mod.module_id) } finally { setBusy(false) }
+              }}
+            >
+              {armedDelete ? 'Press again to delete' : 'Delete module'}
+            </button>
+          )}
         </div>
       )}
 
