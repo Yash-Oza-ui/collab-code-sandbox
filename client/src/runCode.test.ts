@@ -8,6 +8,7 @@ import {
   getLanguageOption,
   isLanguageSupported,
   parseRunResultFrame,
+  runNotAllowedMessage,
   shareRun,
   validateRunResponse,
 } from './runCode'
@@ -735,5 +736,86 @@ describe('shareRun (US-49 / T-17 V2.10)', () => {
 
     expect(result.ok).toBe(false)
     expect(result.code).toBe('NETWORK_ERROR')
+  })
+
+  it('covers pre-aborted executeRun, UNSUPPORTED_LANGUAGE, randomness unavailability, default extension, and attribution/share fallbacks', async () => {
+    expect(getLanguageExtension('unknownlang')).toBe('py')
+    expect(runNotAllowedMessage('something_else')).toBe('You do not have permission to run code in this room.')
+
+    const badRunnerAttr = validateRunResponse(
+      {
+        request_id: requestId,
+        room_id: 'r1',
+        language: 'python',
+        stdout: '',
+        stderr: '',
+        exit_code: 0,
+        execution_time_ms: 1,
+        peak_memory_mb: 1,
+        runner: { display_name: '' },
+      },
+      { requireAttribution: true },
+    )
+    expect(badRunnerAttr.valid).toBe(false)
+
+    const abortedController = new AbortController()
+    abortedController.abort()
+    const abortedRes = await executeRun({
+      roomId: 'r1',
+      code: 'x=1',
+      language: 'python',
+      signal: abortedController.signal,
+    })
+    expect(abortedRes).toMatchObject({ ok: false, code: 'REQUEST_ABORTED' })
+
+    const unsupFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 422,
+      json: async () => ({ error: { code: 'UNSUPPORTED_LANGUAGE', message: 'nope' } }),
+    })
+    const unsupRes = await executeRun({
+      roomId: 'r1',
+      code: 'x=1',
+      language: 'python',
+      fetchFn: unsupFetch as unknown as typeof fetch,
+    })
+    expect(unsupRes).toMatchObject({
+      ok: false,
+      code: 'UNSUPPORTED_LANGUAGE',
+      error: 'Language "python" is not supported by the runner.',
+    })
+
+    const qFullNoRetry = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { code: 'QUEUE_FULL' } }),
+    })
+    const qRes = await executeRun({
+      roomId: 'r1',
+      code: 'x=1',
+      language: 'python',
+      fetchFn: qFullNoRetry as unknown as typeof fetch,
+    })
+    expect(qRes).toMatchObject({
+      ok: false,
+      error: 'System is busy. Please try again shortly.',
+    })
+
+    // ShareRun fallback error body & default executionApiUrl
+    const shareBadJson = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => {
+        throw new Error('non-json')
+      },
+    })
+    const shareErr = await shareRun({ requestId, sessionId, fetchFn: shareBadJson as unknown as typeof fetch })
+    expect(shareErr).toMatchObject({ ok: false, status: 500, code: 'SHARE_FAILED', error: 'Could not share run result.' })
+
+    // Missing crypto fails cleanly inside executeRun
+    vi.stubGlobal('crypto', {})
+    const noRandRes = await executeRun({ roomId: 'r1', code: 'x=1', language: 'python' })
+    expect(noRandRes).toMatchObject({ ok: false, code: 'RANDOMNESS_UNAVAILABLE' })
+    vi.unstubAllGlobals()
   })
 })
