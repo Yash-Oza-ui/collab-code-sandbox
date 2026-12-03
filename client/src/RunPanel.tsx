@@ -55,6 +55,10 @@ export function RunPanel({
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    setLanguage(initialLanguage);
+  }, [initialLanguage]);
+
+  useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
