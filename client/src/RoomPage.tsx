@@ -378,6 +378,18 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const authorHoverDisposablesRef = useRef<Array<{ dispose(): void }>>([])
   const authorsEnabledRef = useRef(false)
   const remoteCursorDecorationsRef = useRef<string[]>([])
+  const remoteCursorWidgetsRef = useRef<
+    Map<
+      number,
+      {
+        widget: MonacoEditor.IContentWidget
+        domNode: HTMLDivElement
+        caretNode: HTMLSpanElement
+        labelNode: HTMLSpanElement
+        position: { lineNumber: number; column: number }
+      }
+    >
+  >(new Map())
   const lastRemoteCursorSignatureRef = useRef<string>('')
   const pendingRemoteCursorTimerRef = useRef<number | null>(null)
   const isApplyingDecorationsRef = useRef(false)
@@ -498,7 +510,81 @@ export default function RoomPage(props: RoomPageProps = {}) {
       .map((c) => `${c.clientId}:${c.headLine}:${c.headColumn}:${c.colorIndex}:${c.isWriting ? 1 : 0}:${c.displayName}`)
       .join('|')
 
-    if (signature !== lastRemoteCursorSignatureRef.current) {
+    if (typeof editor.addContentWidget === 'function' && typeof editor.layoutContentWidget === 'function') {
+      const CARET_PALETTE = ['#5b86ff', '#ff8a55', '#34d399', '#a78bfa', '#f472b6', '#22d3ee', '#fbbf24', '#818cf8', '#f87171', '#2dd4bf']
+      const LABEL_PALETTE = ['#2f5fe0', '#c2410c', '#059669', '#7c3aed', '#db2777', '#0891b2', '#d97706', '#4f46e5', '#dc2626', '#0d9488']
+      const activeIds = new Set<number>()
+
+      for (const cursor of remoteCursors) {
+        if (!cursor.isWriting) continue
+        activeIds.add(cursor.clientId)
+        const caretColor = CARET_PALETTE[cursor.colorIndex] ?? '#5b86ff'
+        const labelColor = LABEL_PALETTE[cursor.colorIndex] ?? '#2f5fe0'
+        const existing = remoteCursorWidgetsRef.current.get(cursor.clientId)
+        if (existing) {
+          const posChanged =
+            existing.position.lineNumber !== cursor.headLine ||
+            existing.position.column !== cursor.headColumn
+          existing.position = { lineNumber: cursor.headLine, column: cursor.headColumn }
+          if (existing.labelNode.textContent !== cursor.displayName) {
+            existing.labelNode.textContent = cursor.displayName
+          }
+          existing.caretNode.style.backgroundColor = caretColor
+          existing.labelNode.style.backgroundColor = labelColor
+          if (posChanged) {
+            editor.layoutContentWidget(existing.widget)
+          }
+        } else {
+          const domNode = document.createElement('div')
+          domNode.className = 'remote-cursor-widget'
+          const caretNode = document.createElement('span')
+          caretNode.className = `remote-cursor-widget-caret remote-cursor-caret-${cursor.colorIndex}`
+          caretNode.style.backgroundColor = caretColor
+          const labelNode = document.createElement('span')
+          labelNode.className = `remote-cursor-widget-label remote-cursor-label-${cursor.colorIndex}`
+          labelNode.style.backgroundColor = labelColor
+          labelNode.textContent = cursor.displayName
+          domNode.appendChild(caretNode)
+          domNode.appendChild(labelNode)
+
+          const entry: {
+            domNode: HTMLDivElement
+            caretNode: HTMLSpanElement
+            labelNode: HTMLSpanElement
+            position: { lineNumber: number; column: number }
+            widget: MonacoEditor.IContentWidget
+          } = {
+            domNode,
+            caretNode,
+            labelNode,
+            position: { lineNumber: cursor.headLine, column: cursor.headColumn },
+            widget: {
+              getId: () => `remote-cursor-widget-${cursor.clientId}`,
+              getDomNode: () => domNode,
+              getPosition: () => ({
+                position: entry.position,
+                preference: [monacoRef.current?.editor?.ContentWidgetPositionPreference?.EXACT ?? 0],
+              }),
+              allowEditorOverflow: true,
+            },
+          }
+          remoteCursorWidgetsRef.current.set(cursor.clientId, entry)
+          editor.addContentWidget(entry.widget)
+          editor.layoutContentWidget(entry.widget)
+        }
+      }
+
+      for (const [clientId, entry] of Array.from(remoteCursorWidgetsRef.current.entries())) {
+        if (!activeIds.has(clientId)) {
+          editor.removeContentWidget?.(entry.widget)
+          remoteCursorWidgetsRef.current.delete(clientId)
+        }
+      }
+
+      if (remoteCursorDecorationsRef.current.length > 0 && typeof editor.deltaDecorations === 'function') {
+        remoteCursorDecorationsRef.current = editor.deltaDecorations(remoteCursorDecorationsRef.current, [])
+      }
+    } else if (signature !== lastRemoteCursorSignatureRef.current) {
       lastRemoteCursorSignatureRef.current = signature
       isApplyingDecorationsRef.current = true
       try {
@@ -650,6 +736,10 @@ export default function RoomPage(props: RoomPageProps = {}) {
           }
           remoteCursorDecorationsRef.current = []
           lastRemoteCursorSignatureRef.current = ''
+          if (typeof editor.removeContentWidget === 'function') {
+            remoteCursorWidgetsRef.current.forEach((w) => editor.removeContentWidget(w.widget))
+          }
+          remoteCursorWidgetsRef.current.clear()
           if (authorDecorationsRef.current.length > 0) {
             if (oldModel && typeof oldModel.deltaDecorations === 'function') {
               oldModel.deltaDecorations(authorDecorationsRef.current, [])
@@ -776,6 +866,15 @@ export default function RoomPage(props: RoomPageProps = {}) {
       monacoRef.current.editor.setModelLanguage(model, currentLanguage)
     }
   }, [currentLanguage])
+
+  // Clear stale "not_module_writer" permission errors when the user becomes a writer or switches modules
+  useEffect(() => {
+    if (roomMode?.mode === 'open' && isModuleWriter) {
+      setDocError((prev) =>
+        prev === 'You are not a registered writer for this module.' ? null : prev,
+      )
+    }
+  }, [roomMode?.mode, isModuleWriter, activeModuleId])
 
   // Manage Awareness instance lifecycle tied to active Y.Doc and WebSocket relay
   useEffect(() => {
@@ -1236,6 +1335,21 @@ export default function RoomPage(props: RoomPageProps = {}) {
           }))
         },
         onEditRejected: (msg) => {
+          if (roomModeRef.current?.mode === 'open') {
+            if (msg.doc_id && msg.doc_id !== activeModuleIdRef.current) {
+              return
+            }
+            const mod = workspaceModulesRef.current.find((m) => m.module_id === activeModuleIdRef.current)
+            const myId = myMemberIdRef.current
+            if (
+              msg.reason === 'not_module_writer' &&
+              mod &&
+              myId &&
+              (mod.owner_member_id === myId || (mod.writers || []).includes(myId))
+            ) {
+              return
+            }
+          }
           let reasonText = 'You do not have permission to edit this document.'
           if (msg.reason === 'observer') {
             reasonText = 'Observers cannot edit in this room.'
@@ -1288,6 +1402,10 @@ export default function RoomPage(props: RoomPageProps = {}) {
       if (editor && typeof editor.deltaDecorations === 'function') {
         editor.deltaDecorations(remoteCursorDecorationsRef.current, [])
       }
+      if (editor && typeof editor.removeContentWidget === 'function') {
+        remoteCursorWidgetsRef.current.forEach((w) => editor.removeContentWidget(w.widget))
+      }
+      remoteCursorWidgetsRef.current.clear()
 
       remoteCursorDecorationsRef.current = []
       authorDocRef.current = null
@@ -3252,7 +3370,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
       peoplePane={
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <section className="room-participants" aria-label="Room participants">
-            <h3 className={isOpenMode ? 'cc-visually-hidden' : undefined}>Participants ({roster.length})</h3>
+            <h3 className="cc-visually-hidden">Participants ({roster.length})</h3>
             {roster.length === 0 ? (
               <p>No participant information available.</p>
             ) : (
@@ -3265,63 +3383,36 @@ export default function RoomPage(props: RoomPageProps = {}) {
                   const presenceColor =
                     activePresence.find((p) => p.member.member_id === member.member_id)?.color ??
                     ['#2f5fe0', '#c2410c', '#0f7a55', '#7c3aed', '#db2777'][idx % 5]
-                  const roleLabel = isOpenMode
-                    ? `${member.role[0].toUpperCase()}${member.role.slice(1).toLowerCase()}`
-                    : member.role
+                  const roleLabel = member.role.toLowerCase()
 
                   return (
                     <li
                       key={member.member_id}
                       data-testid={`participant-${member.member_id}`}
-                      style={
-                        isOpenMode
-                          ? {
-                              padding: '8px 0',
-                              background: 'transparent',
-                              border: 0,
-                              borderRadius: 0,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'stretch',
-                              gap: 8,
-                            }
-                          : {
-                              padding: 12,
-                              borderRadius: 14,
-                              background: 'var(--soft)',
-                              border: 0,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'stretch',
-                              gap: 8,
-                            }
-                      }
+                      style={{
+                        padding: '8px 0',
+                        background: 'transparent',
+                        border: 0,
+                        borderRadius: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'stretch',
+                        gap: 8,
+                      }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: isOpenMode ? 12 : 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <span className="av" style={{ background: presenceColor }} aria-hidden="true">
                           {(member.display_name || '?')[0].toUpperCase()}
                         </span>
-                        {isOpenMode ? (
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ fontWeight: 600 }}>
-                              {member.display_name}
-                              {isSelf ? ' (you)' : ''}
-                            </div>
-                            <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-                              {roleLabel}{isMemberObserver ? ' · Read-only' : ''}
-                            </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 600 }}>
+                            {member.display_name}
+                            {isSelf ? ' (you)' : ''}
                           </div>
-                        ) : (
-                          <>
-                            <strong>
-                              {member.display_name}
-                              {isSelf ? ' (You)' : ''}
-                            </strong>
-                            <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                              {roleLabel}
-                            </span>
-                          </>
-                        )}
+                          <div style={{ fontSize: 13, color: 'var(--muted)', textTransform: 'capitalize' }}>
+                            {roleLabel}{isMemberObserver ? ' · Read-only' : ''}
+                          </div>
+                        </div>
 
                         {canShowActions && (
                           <button
@@ -3341,10 +3432,6 @@ export default function RoomPage(props: RoomPageProps = {}) {
                           </button>
                         )}
                       </div>
-
-                      {!isOpenMode && isMemberObserver && (
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Read-only</span>
-                      )}
 
                       {canShowActions && (
                         <div className={isExpanded ? 'participant-actions' : 'participant-actions is-collapsed'}>
@@ -3443,7 +3530,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
               </ul>
             )}
 
-            <div className={`active-presence${isOpenMode ? ' cc-visually-hidden' : ''}`} data-testid="active-presence">
+            <div className="active-presence cc-visually-hidden" data-testid="active-presence">
               <h4>Active now ({activePresence.length})</h4>
               {activePresence.length === 0 ? (
                 <p>No active collaborators.</p>

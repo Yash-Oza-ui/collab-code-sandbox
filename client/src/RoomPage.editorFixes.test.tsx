@@ -267,5 +267,10 @@ describe('RoomPage editor fixes', () => {
     })
     expect(container.querySelector('[data-testid="line-lock-indicator"]')).toBeNull()
     expect(mockState.updateOptions).toHaveBeenLastCalledWith({ readOnly: false })
+
+    // Unified People palette in Pair mode matches Open mode (role lowercase with CSS capitalize, (you) lowercase)
+    const hostRow = container.querySelector('[data-testid="participant-m_oza"]')
+    expect(hostRow?.textContent).toContain('Oza (you)')
+    expect(hostRow?.textContent).toContain('host')
   })
 })
