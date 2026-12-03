@@ -60,6 +60,8 @@ CR05 is satisfied: import never runs in the execution sandbox, and sandbox conta
 
 ## 6. Reviews
 
+> **T-26 status check:** This ADR is **Accepted** (PR #39 merged, #8 closed). All Sprint 1–5 platform features (`T-10`, `T-20`, `US-28`, `US-29`, `US-30`, `US-52`, `US-58`, `US-59`, `US-72`) are implemented in `sync-service/` and `ai-ml-service/` per the tables above; the original review checklist items below were left unchecked at merge time and are preserved for historical record (formal sign-offs from Femina, Het, and Jay remain unrecorded in this file).
+
 - [ ] Femina (D): the table above
 - [ ] Het (A): room and owner state as the client will use it
 - [ ] Jay (B): nothing platform-related lands in `execution-service`

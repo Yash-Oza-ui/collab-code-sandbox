@@ -4,7 +4,7 @@
 **Branch:** `docs/T-23-two-room-modes-adr`
 **Author:** Femina Rathod (Category D)
 **Date:** 31 October 2026
-**Status:** Proposed. Becomes Accepted when the reviewers below approve the PR.
+**Status:** Accepted (Implemented on `main` across `sync-service`, `execution-service`, `ai-ml-service`, and `client`; original category confirmation checkboxes below remain open for formal sign-off).
 **Reviewers:** Yash Oza (D, wrote `platform-home.md`). FYI: one person each from Category A (client), B (execution), C (AI/ML) confirms their part is stated correctly.
 **Sources:** Requirements v2, Backlog v2 (US-34 to US-38 Pair mode, US-39 to US-51 Open mode), [CHG-01](../CHG_01.md), [service contracts T-17](../api-contracts.md).
 
@@ -76,7 +76,7 @@ Written service by service, so each team knows what it owns.
 
 ## 6. Confirmations
 
-Reviewed by Yash Oza (D). One person each from Category A, B and C confirms that their part is stated correctly:
+Reviewed by Yash Oza (D). T-17 contracts and Pair/Open mode implementations are merged on `main`. One person each from Category A, B and C confirms their part is accurately reflected below:
 
 - [ ] **Het (A, client):** the two workspaces (Pair: one file + Host controls; Open: module list with per-module ownership) and that roles/labels come from `roster`.
 - [ ] **Jay (B, execution):** Open-mode runs use saved versions read as one snapshot, and execution-service keeps no permission state.
