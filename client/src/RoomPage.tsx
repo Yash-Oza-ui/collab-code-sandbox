@@ -234,7 +234,9 @@ export default function RoomPage(props: RoomPageProps = {}) {
   const [currentLanguage, setCurrentLanguage] = useState<SupportedLanguage>('python')
   const currentLanguageRef = useRef<SupportedLanguage>('python')
   const [runOutput, setRunOutput] = useState<RunResponseData | null>(null)
+  const latestRunRequestIdRef = useRef<string | null>(null)
   const [analysisResults, setAnalysisResults] = useState<Record<string, AnalysisResultMessage>>({})
+  const crashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runRequestId: string | null } | null>(null)
   // Role from the server's `joined` or `roster` message (T-10 Host badge / US-27 Observer mode)
   const [roomMode, setRoomMode] = useState<{ mode: string; detail?: string } | null>(null)
   const roomModeRef = useRef<{ mode: string; detail?: string } | null>(null)
@@ -894,9 +896,28 @@ export default function RoomPage(props: RoomPageProps = {}) {
     [roomId],
   )
 
+  const clearTaskAnalysisResults = useCallback((task: string) => {
+    if (task === 'crash_explanation') {
+      crashSnapshotRef.current = null
+    }
+    setAnalysisResults((prev) => {
+      const hasTask = Object.values(prev).some((item) => item.task === task)
+      if (!hasTask) return prev
+      const next: Record<string, AnalysisResultMessage> = {}
+      for (const [k, v] of Object.entries(prev)) {
+        if (v.task !== task) next[k] = v
+      }
+      return next
+    })
+  }, [])
+
   const showRunResult = useCallback((data: RunResponseData) => {
     // Run history lists every result this client is shown, including runs started by
     // other people (the run-result frame), not only the ones started here.
+    if (latestRunRequestIdRef.current !== data.request_id) {
+      latestRunRequestIdRef.current = data.request_id
+      clearTaskAnalysisResults('crash_explanation')
+    }
     const passed = !data.timed_out && !data.oom_killed && data.exit_code === 0
     const runnerId = data.runner?.member_id
     const rosterName = runnerId
@@ -932,7 +953,23 @@ export default function RoomPage(props: RoomPageProps = {}) {
       shown.push(data.request_id)
       if (shown.length > 50) shown.shift()
     }
-  }, [])
+  }, [clearTaskAnalysisResults])
+
+  useEffect(() => {
+    const latestCrash = Object.values(analysisResults).reverse().find((item) => item.task === 'crash_explanation')
+    if (!latestCrash) {
+      crashSnapshotRef.current = null
+      return
+    }
+    if (crashSnapshotRef.current?.requestId !== latestCrash.request_id) {
+      crashSnapshotRef.current = {
+        requestId: latestCrash.request_id,
+        code: getActiveDoc()?.getText('monaco').toString() ?? '',
+        language: roomMode?.mode === 'open' ? (workspaceLanguage ?? currentLanguage) : currentLanguage,
+        runRequestId: runOutput?.request_id ?? null,
+      }
+    }
+  }, [analysisResults, currentLanguage, getActiveDoc, roomMode?.mode, runOutput?.request_id, workspaceLanguage])
 
   useEffect(() => {
     onDisplayNameAcceptedRef.current = onDisplayNameAccepted
@@ -2696,7 +2733,18 @@ export default function RoomPage(props: RoomPageProps = {}) {
           roomTitle={roomId ?? ''}
           subtitle={isOpenMode ? `Open room, ${formatLanguageLabel(workspaceLanguage ?? currentLanguage)}` : 'Pair room'}
           defaultDrawer={isOpenMode ? null : 'people'}
-          onOpenInsights={() => setInsightsOpen(true)}
+          onOpenInsights={() => {
+            const snap = crashSnapshotRef.current
+            if (snap) {
+              const currentCode = getActiveDoc()?.getText('monaco').toString() ?? ''
+              const currentLang = isOpenMode ? (workspaceLanguage ?? currentLanguage) : currentLanguage
+              const currentRunId = runOutput?.request_id ?? null
+              if (snap.code !== currentCode || snap.language !== currentLang || snap.runRequestId !== currentRunId) {
+                clearTaskAnalysisResults('crash_explanation')
+              }
+            }
+            setInsightsOpen(true)
+          }}
           onLogoClick={() => navigate('/')}
           onInvite={async () => {
             if (!navigator.clipboard?.writeText) {
@@ -3731,6 +3779,7 @@ export default function RoomPage(props: RoomPageProps = {}) {
           fetchFn={wsOptions?.fetchFn}
           getSessionId={() => sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()}
           onBack={() => setInsightsOpen(false)}
+          onClearTaskResult={clearTaskAnalysisResults}
           onRunSlowdownCheck={async (consent) => {
             const sid = sessionIdRef.current ?? wsOptions?.sessionId ?? getCollabSessionId()
             if (!roomId || !sid) throw new Error('Not joined to a room')

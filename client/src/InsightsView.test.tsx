@@ -550,4 +550,219 @@ describe('Screen 5 InsightsView', () => {
       'AI analysis could not be completed right now.',
     )
   })
+
+  it('keeps the crash action button visible after an AI explanation renders and allows rechecking', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({ request_id: 'r-recheck', analysis_id: 'a-recheck', status: 'accepted' }),
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-recheck"
+          language="cpp"
+          getCode={() => 'std::vector<int> v(3);\nfor (int i = 0; i <= 3; ++i) v[i] = i;'}
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={{
+            request_id: 'run-1',
+            room_id: 'room-crash-recheck',
+            language: 'cpp',
+            stdout: '',
+            stderr: '',
+            exit_code: 0,
+            execution_time_ms: 4,
+            peak_memory_mb: 1,
+            timed_out: false,
+            oom_killed: false,
+            failure_kind: null,
+            output_truncated: false,
+            message: null,
+            compile_time_ms: 80,
+          }}
+          analysisResults={{
+            c1: {
+              type: 'analysis-result',
+              request_id: 'c1',
+              analysis_id: 'ac-recheck',
+              room_id: 'room-crash-recheck',
+              task: 'crash_explanation',
+              status: 'ok',
+              ai_step: { status: 'ok', error_code: null },
+              message: 'Detected heap-buffer-overflow at line 2.',
+              result: {
+                error_type: 'heap-buffer-overflow',
+                line_number: 2,
+                summary: 'Detected heap-buffer-overflow at line 2.',
+                explanation: 'The loop condition i <= 3 writes past the 3-element vector.',
+                suggested_fix: 'for (int i = 0; i < 3; ++i) v[i] = i;',
+              },
+            },
+          }}
+          executionApiUrl="http://exec.test"
+          getSessionId={() => 'sess-recheck'}
+          fetchFn={fetchMock as unknown as typeof fetch}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-tile-crash"]') as HTMLButtonElement).click()
+    })
+
+    expect(container.textContent).toContain('The loop condition i <= 3 writes past the 3-element vector.')
+    expect(container.textContent).toContain('for (int i = 0; i < 3; ++i) v[i] = i;')
+
+    const recheckBtn = container.querySelector('[data-testid="insight-action-crash"]') as HTMLButtonElement | null
+    expect(recheckBtn).not.toBeNull()
+    expect(recheckBtn?.disabled).toBe(false)
+    expect(recheckBtn?.textContent).toBe('Recheck with AI')
+
+    await act(async () => {
+      recheckBtn?.click()
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string)).toMatchObject({
+      task: 'crash_explanation',
+      consent: true,
+    })
+  })
+
+  it('clears stale crash explanation when activeRun or code changes and resets to ready-to-check state', async () => {
+    const onClearTaskResult = vi.fn()
+    const buggyCode = 'std::vector<int> v(3);\nfor (int i = 0; i <= 3; ++i) v[i] = i;'
+    const fixedCode = 'std::vector<int> v(3);\nfor (int i = 0; i < 3; ++i) v[i] = i;'
+    const staleCrashResults = {
+      c1: {
+        type: 'analysis-result' as const,
+        request_id: 'c1',
+        analysis_id: 'ac-stale',
+        room_id: 'room-crash-reset',
+        task: 'crash_explanation',
+        status: 'ok' as const,
+        ai_step: { status: 'ok' as const, error_code: null },
+        message: 'Detected heap-buffer-overflow at line 2.',
+        result: {
+          error_type: 'heap-buffer-overflow',
+          line_number: 2,
+          summary: 'Detected heap-buffer-overflow at line 2.',
+          explanation: 'Out-of-bounds vector write on line 2.',
+          suggested_fix: 'for (int i = 0; i < 3; ++i) v[i] = i;',
+        },
+      },
+    }
+    const makeRun = (id: string) => ({
+      request_id: id,
+      room_id: 'room-crash-reset',
+      language: 'cpp',
+      stdout: '',
+      stderr: '',
+      exit_code: 0,
+      execution_time_ms: 4,
+      peak_memory_mb: 1,
+      timed_out: false,
+      oom_killed: false,
+      failure_kind: null,
+      output_truncated: false,
+      message: null,
+      compile_time_ms: 80,
+    })
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-reset"
+          language="cpp"
+          getCode={() => buggyCode}
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={makeRun('run-1')}
+          analysisResults={staleCrashResults}
+          onClearTaskResult={onClearTaskResult}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    act(() => {
+      ;(container.querySelector('[data-testid="insight-tile-crash"]') as HTMLButtonElement).click()
+    })
+    expect(container.textContent).toContain('Out-of-bounds vector write on line 2.')
+
+    // Case 1: New run completes (activeRun changes to run-2) -> clears stale explanation
+    await act(async () => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-reset"
+          language="cpp"
+          getCode={() => buggyCode}
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={makeRun('run-2')}
+          analysisResults={staleCrashResults}
+          onClearTaskResult={onClearTaskResult}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(onClearTaskResult).toHaveBeenCalledWith('crash_explanation')
+    expect(container.textContent).not.toContain('Out-of-bounds vector write on line 2.')
+    expect(container.querySelector('[data-testid="insight-action-crash"]')?.textContent).toBe('Explain and suggest a fix with AI')
+
+    // Case 2: New crash result arrives for run-2, then user edits code -> clears stale explanation
+    onClearTaskResult.mockClear()
+    const freshResults = {
+      c2: {
+        ...staleCrashResults.c1,
+        request_id: 'c2',
+        result: {
+          ...staleCrashResults.c1.result,
+          explanation: 'Second explanation before edit.',
+        },
+      },
+    }
+    await act(async () => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-reset"
+          language="cpp"
+          getCode={() => buggyCode}
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={makeRun('run-2')}
+          analysisResults={freshResults}
+          onClearTaskResult={onClearTaskResult}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+    expect(container.textContent).toContain('Second explanation before edit.')
+
+    await act(async () => {
+      root?.render(
+        <InsightsView
+          roomId="room-crash-reset"
+          language="cpp"
+          getCode={() => fixedCode}
+          consent={true}
+          roomAiEnabled={true}
+          activeRun={makeRun('run-2')}
+          analysisResults={freshResults}
+          onClearTaskResult={onClearTaskResult}
+          onBack={vi.fn()}
+        />,
+      )
+    })
+
+    expect(onClearTaskResult).toHaveBeenCalledWith('crash_explanation')
+    expect(container.textContent).not.toContain('Second explanation before edit.')
+    expect(container.querySelector('[data-testid="insight-action-crash"]')?.textContent).toBe('Explain and suggest a fix with AI')
+  })
 })
