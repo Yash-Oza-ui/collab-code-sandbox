@@ -18,12 +18,14 @@ The AI/ML microservice for **Collab Code Sandbox** (IT-314, Group 32). This serv
   - See [docs/host-config.md](../docs/host-config.md) for details on host configuration and overrides. Final per-host values are determined only after host benchmarking.
 - **Endpoints:**
   - `GET /health`: Liveness probe for container orchestration and smoke tests.
-  - `POST /v1/analyses/complexity`: Rules-first time complexity analysis with verified AI fallback and empirical log-log regression (FR36, US-65, US-17, US-22).
-  - `POST /v1/analyses/slowdown`: Statistical slowdown detection against empirical Median and MAD baseline (FR37, US-68).
-  - `POST /v1/analyses/crash-explanation`: Deterministic C/C++ sanitizer parser with crash explanation fallback (FR39, DR5).
+  - `POST /v1/analyses/complexity`: Rules-first time complexity analysis with verified AI fallback and empirical log-log regression (FR36, US-65, US-66, US-67, US-17, US-22).
+  - `POST /v1/analyses/slowdown`: Statistical slowdown detection against empirical Median and MAD baseline with per-line SHA-256 changed-line highlights (FR37, US-68, US-69).
+  - `POST /v1/analyses/failing-input`: Deterministic edge-case & sandboxed test-batch failing-input search and delta minimization (FR38, US-70, US-72).
+  - `POST /v1/analyses/crash-explanation`: Deterministic C/C++ sanitizer parser with crash explanation fallback (FR39, DR5, US-73, US-74).
   - `POST /v1/explain`: Execution failure explainer behind consent, normalized caching, and rate limits (T-16, US-22).
-  - `GET /v1/usage`: Aggregate AI telemetry counters (T-18 v2).
-  - `DELETE /v1/rooms/{room_id}/state`: Purges room-scoped cache entries, measurement history, and rate-limit state (US-22, US-56, FR32).
+  - `GET /v1/usage` (and `GET /v1/analyses/usage`): Aggregate AI telemetry counters, or room-scoped with `?room_id=...` (T-18 v2, US-75).
+  - `GET /v1/rooms/{room_id}/usage`: Room-scoped AI telemetry counters (US-75).
+  - `DELETE /v1/rooms/{room_id}/state`: Purges room-scoped cache entries, measurement history, line hashes, usage counters, and rate-limit state (US-22, US-56, FR32).
 
 ## Local Development Setup
 
@@ -200,26 +202,9 @@ docker build -t collab-ai-ml-service .
 docker run -p 8000:8000 collab-ai-ml-service
 ```
 
-## Synthetic Dataset (T-12)
+## Synthetic Dataset (T-12, Retired)
 
-The offline generator creates labelled synthetic execution metrics for T-15 training. Dataset generation is separate from the running API service.
-
-See [dataset documentation](docs/synthetic-dataset.md) for column definitions, generation rules, class ratio, and regeneration commands.
-
-Run these commands from `ai-ml-service/`:
-
-```bash
-python generate_dataset.py --seed 42 --rows 5000 --out runs.csv
-python -m unittest discover -s tests -v
-```
-
-The default dataset contains 5,000 rows: 80% normal and 20% anomalous. It covers all five languages: C++, Python, C, Java, and JavaScript.
-
-The generator uses the eight T-13 features plus a label column. It contains only synthetic metrics, with no real user code or user data.
-
-The dataset generator and its unittest checks require only the Python standard library. The API service requires the dependencies listed above.
-
-Keep generated CSV files out of commits. The production anomaly score threshold will be chosen during Sprint 3 validation.
+The T-12 synthetic dataset generator and offline T-15 `AnomalyScorer` prototype were retired from the v2 codebase during v2 cleanup (see [docs/ai-ml-contract.md](../docs/ai-ml-contract.md) §13 Decision 3 and [evaluation-report.md](docs/evaluation-report.md)). Historical evaluation metrics are preserved below for reference only; live regression detection is handled by `POST /v1/analyses/slowdown` (Median/MAD).
 
 ## Empirical Time Complexity Measurement & Regression (US-65, FR36.1, FR36.2)
 
@@ -801,7 +786,7 @@ Both prompt size and completion output tokens are strictly configurable to preve
 | Setting | Environment Variable | Default | Purpose |
 |---|---|---|---|
 | `AI_MAX_PROMPT_LENGTH` | `AI_MAX_PROMPT_LENGTH` | `4000` | Upper bound on input prompt length in characters |
-| `LLM_MAX_OUTPUT_TOKENS` | `LLM_MAX_OUTPUT_TOKENS` | `256` | Maximum token budget requested from the external LLM provider |
+| `AI_MAX_TOKENS_PER_REQUEST` | `AI_MAX_TOKENS_PER_REQUEST` (alias `LLM_MAX_OUTPUT_TOKENS`) | `4096` | Maximum token budget requested from the external LLM provider |
 
 - **Relevant-Code Extraction Shortening (US-76, FR40.2):** When a constructed prompt exceeds `AI_MAX_PROMPT_LENGTH`, the central chain calls `extract_relevant_section()` on the source code to extract only the target function or bounded error line window.
 - **Safety Omission Guarantee:** If the prompt cannot be shortened below `AI_MAX_PROMPT_LENGTH`, the paid model call is safely skipped with `status="skipped"` and `error_code="PROVIDER_ERROR"` (with `metadata.reason="prompt_too_large"` conforming strictly to contract schemas) rather than transmitting an oversized payload.

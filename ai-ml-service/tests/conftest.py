@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.cache import clear_analysis_cache
+from app.config import settings
 from app.counters import reset_counters
 from app.internal_runner import StubMeasurementRunner, set_measurement_runner
 from app.limiter import clear_room_rate_limiter
@@ -14,7 +15,9 @@ from app.limiter import clear_room_rate_limiter
 
 @pytest.fixture(autouse=True)
 def isolate_service_state():
-    """Reset in-memory cache, usage counters, rate limits, and inject test stub runner."""
+    """Reset in-memory cache, usage counters, rate limits, API key, and inject test stub runner."""
+    orig_api_key = settings.LLM_API_KEY
+    settings.LLM_API_KEY = None
     reset_counters()
     clear_analysis_cache()
     clear_room_rate_limiter()
@@ -31,8 +34,11 @@ def isolate_service_state():
             },
         )
     )
-    yield
-    set_measurement_runner(None)
-    reset_counters()
-    clear_analysis_cache()
-    clear_room_rate_limiter()
+    try:
+        yield
+    finally:
+        set_measurement_runner(None)
+        reset_counters()
+        clear_analysis_cache()
+        clear_room_rate_limiter()
+        settings.LLM_API_KEY = orig_api_key

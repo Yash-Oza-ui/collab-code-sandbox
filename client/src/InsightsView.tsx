@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AnalysisResultMessage } from './awarenessWs'
 import { CollabCodeLogo } from './CollabCodeLogo'
 import { config } from './config'
@@ -22,6 +22,7 @@ export interface InsightsViewProps {
   fetchFn?: typeof fetch
   getSessionId?: () => string
   onBack: () => void
+  onClearTaskResult?: (task: string) => void
   onSaveTestCase?: (candidate: SavedTestCandidate) => Promise<void>
   onRunSlowdownCheck?: (consent: boolean) => Promise<string | void>
   onVerifyFixInSandbox?: (fixedCode: string) => Promise<{ ok: boolean; ms?: number; message?: string }>
@@ -56,6 +57,7 @@ export default function InsightsView({
   fetchFn = fetch,
   getSessionId,
   onBack,
+  onClearTaskResult,
   onSaveTestCase,
   onRunSlowdownCheck,
   onVerifyFixInSandbox,
@@ -76,6 +78,9 @@ export default function InsightsView({
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [checkedSanitizer, setCheckedSanitizer] = useState(false)
   const [verifyState, setVerifyState] = useState<{ busy: boolean; text: string | null }>({ busy: false, text: null })
+  const [invalidatedCrashIds, setInvalidatedCrashIds] = useState<Record<string, true>>({})
+  const crashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
+  const pendingCrashSnapshotRef = useRef<{ requestId: string; code: string; language: string; runId: string | null } | null>(null)
 
   const latestByTask = (task: string) =>
     Object.values(analysisResults).reverse().find((r) => r.task === task)
@@ -83,9 +88,12 @@ export default function InsightsView({
   const complexityRes = latestByTask('complexity')
   const slowdownRes = latestByTask('slowdown')
   const failingRes = latestByTask('failing_input')
-  const crashRes = latestByTask('crash_explanation')
+  const rawCrashRes = latestByTask('crash_explanation')
+  const crashRes = rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id] ? rawCrashRes : undefined
+  const activeRunId = ((activeRun as { run_id?: string } | null)?.run_id ?? activeRun?.request_id) ?? null
+  const currentCode = getCode()
   const activeTabTask = TILES.find((t) => t.id === tab)?.task ?? 'complexity'
-  const hasLiveAnalysis = Boolean(latestByTask(activeTabTask))
+  const hasLiveAnalysis = Boolean(activeTabTask === 'crash_explanation' ? crashRes : latestByTask(activeTabTask))
 
   useEffect(() => {
     const completedTasks = Object.entries(pendingRequestIds)
@@ -118,6 +126,80 @@ export default function InsightsView({
   useEffect(() => {
     setVerifyState({ busy: false, text: null })
   }, [complexityRes?.request_id])
+
+  useEffect(() => {
+    const pendingSnap = pendingCrashSnapshotRef.current
+    if (
+      pendingSnap &&
+      pendingRequestIds.crash_explanation === pendingSnap.requestId &&
+      (pendingSnap.code !== currentCode ||
+        pendingSnap.language !== language ||
+        (activeRunId !== null && pendingSnap.runId !== activeRunId))
+    ) {
+      pendingCrashSnapshotRef.current = null
+      setInvalidatedCrashIds((prev) => (prev[pendingSnap.requestId] ? prev : { ...prev, [pendingSnap.requestId]: true }))
+      setPendingRequestIds((prev) => {
+        if (!prev.crash_explanation) return prev
+        const next = { ...prev }
+        delete next.crash_explanation
+        return next
+      })
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+
+    if (rawCrashRes && !invalidatedCrashIds[rawCrashRes.request_id]) {
+      const snap = crashSnapshotRef.current
+      if (!snap || snap.requestId !== rawCrashRes.request_id) {
+        if (
+          pendingSnap?.requestId === rawCrashRes.request_id &&
+          (pendingSnap.code !== currentCode ||
+            pendingSnap.language !== language ||
+            (activeRunId !== null && pendingSnap.runId !== activeRunId))
+        ) {
+          crashSnapshotRef.current = null
+          pendingCrashSnapshotRef.current = null
+          setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+          setCheckedSanitizer(false)
+          setStatusMsg('')
+          onClearTaskResult?.('crash_explanation')
+          return
+        }
+        crashSnapshotRef.current = {
+          requestId: rawCrashRes.request_id,
+          code: currentCode,
+          language,
+          runId: activeRunId,
+        }
+        return
+      }
+
+      if (
+        snap.code !== currentCode ||
+        snap.language !== language ||
+        (activeRunId !== null && snap.runId !== activeRunId)
+      ) {
+        crashSnapshotRef.current = null
+        setInvalidatedCrashIds((prev) => (prev[rawCrashRes.request_id] ? prev : { ...prev, [rawCrashRes.request_id]: true }))
+        setPendingRequestIds((prev) => {
+          if (!prev.crash_explanation) return prev
+          const next = { ...prev }
+          delete next.crash_explanation
+          return next
+        })
+        setCheckedSanitizer(false)
+        setStatusMsg('')
+        onClearTaskResult?.('crash_explanation')
+      }
+      return
+    }
+
+    if (!rawCrashRes && crashSnapshotRef.current !== null) {
+      crashSnapshotRef.current = null
+      setCheckedSanitizer(false)
+      setStatusMsg('')
+    }
+  }, [activeRunId, currentCode, invalidatedCrashIds, language, onClearTaskResult, pendingRequestIds.crash_explanation, rawCrashRes])
 
   const submitAnalysis = async (task: string, withConsent: boolean, rulesFirst?: boolean) => {
     if (withConsent && roomAiEnabled === false) {
@@ -156,6 +238,14 @@ export default function InsightsView({
           setStatusMsg(body?.error?.message || `Could not start analysis (HTTP ${res.status}).`)
         }
       } else {
+        if (task === 'crash_explanation') {
+          pendingCrashSnapshotRef.current = {
+            requestId,
+            code: getCode(),
+            language,
+            runId: activeRunId,
+          }
+        }
         setPendingRequestIds((prev) => ({ ...prev, [task]: requestId }))
         setStatusMsg('Analysis started. Results will appear as soon as it finishes.')
       }
@@ -697,7 +787,7 @@ export default function InsightsView({
                 <div className="insights-row">
                   <button
                     type="button"
-                    className="btn primary"
+                    className="btn tonal"
                     data-testid="insight-action-memory-check"
                     disabled={busyTask === 'crash_explanation'}
                     onClick={() => {
@@ -706,6 +796,20 @@ export default function InsightsView({
                     }}
                   >
                     {busyTask === 'crash_explanation' ? 'Checking...' : 'Run with memory checks'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    data-testid="insight-action-crash"
+                    disabled={busyTask === 'crash_explanation'}
+                    onClick={() =>
+                      runWithAiConsent(() => {
+                        setCheckedSanitizer(true)
+                        void submitAnalysis('crash_explanation', true)
+                      })
+                    }
+                  >
+                    {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
                   </button>
                 </div>
               ) : (
@@ -726,24 +830,27 @@ export default function InsightsView({
                       {crashRes.message}
                     </p>
                   )}
-                  {(crashExpl || crashFix) ? (
+                  {(crashExpl || crashFix) && (
                     <div style={{ padding: '16px 20px', borderRadius: 16, background: 'var(--brandsoft)', display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {crashExpl && <p>{crashExpl}</p>}
                       {crashFix && <pre className="insights-code mono">{crashFix}</pre>}
                     </div>
-                  ) : (
-                    <div className="insights-row">
-                      <button
-                        type="button"
-                        className="btn primary"
-                        data-testid="insight-action-crash"
-                        disabled={busyTask === 'crash_explanation'}
-                        onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
-                      >
-                        {busyTask === 'crash_explanation' ? 'Explaining...' : 'Explain and suggest a fix with AI'}
-                      </button>
-                    </div>
                   )}
+                  <div className="insights-row">
+                    <button
+                      type="button"
+                      className={crashExpl || crashFix ? 'btn tonal' : 'btn primary'}
+                      data-testid="insight-action-crash"
+                      disabled={busyTask === 'crash_explanation'}
+                      onClick={() => runWithAiConsent(() => void submitAnalysis('crash_explanation', true))}
+                    >
+                      {busyTask === 'crash_explanation'
+                        ? 'Explaining...'
+                        : (crashExpl || crashFix)
+                          ? 'Recheck with AI'
+                          : 'Explain and suggest a fix with AI'}
+                    </button>
+                  </div>
                 </>
               )}
             </>
