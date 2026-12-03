@@ -11,14 +11,38 @@ jobs:
     steps:
       - name: Pull latest main and rebuild containers on collab-vm
         uses: appleboy/ssh-action@v1.2.0
+        env:
+          # GitHub does not allow repository secrets whose names start with GITHUB_, hence the OAUTH_ prefix.
+          OAUTH_GITHUB_CLIENT_ID: ${{ secrets.OAUTH_GITHUB_CLIENT_ID }}
+          OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
+          OAUTH_GITHUB_REDIRECT_URI: ${{ secrets.OAUTH_GITHUB_REDIRECT_URI }}
         with:
           host: ${{ secrets.AZURE_VM_HOST }}
           username: ${{ secrets.AZURE_VM_USER }}
           key: ${{ secrets.AZURE_VM_SSH_KEY }}
+          envs: OAUTH_GITHUB_CLIENT_ID,OAUTH_GITHUB_CLIENT_SECRET,OAUTH_GITHUB_REDIRECT_URI
           script: |
             set -e
             cd ~/collab-code-sandbox
             git fetch origin main
             git checkout -B main origin/main
             git reset --hard origin/main
+
+            # GitHub sign-in (US-29): docker compose reads these from ~/collab-code-sandbox/.env.
+            # Written only when the repository secret is set, so a value already in the VM's .env is
+            # never blanked by a missing secret. Without them sync-service answers
+            # "GitHub login is not configured on this server."
+            touch .env
+            chmod 600 .env
+            set_env() {
+              [ -n "$2" ] || return 0
+              grep -v "^$1=" .env > .env.tmp || true
+              printf '%s=%s\n' "$1" "$2" >> .env.tmp
+              mv .env.tmp .env
+              chmod 600 .env
+            }
+            set_env GITHUB_CLIENT_ID "$OAUTH_GITHUB_CLIENT_ID"
+            set_env GITHUB_CLIENT_SECRET "$OAUTH_GITHUB_CLIENT_SECRET"
+            set_env APP_GITHUB_REDIRECT_URI "$OAUTH_GITHUB_REDIRECT_URI"
+
             bash tests/integration/up.sh
